@@ -27,8 +27,7 @@ jobs:
         with:
           workspaces: site
       - uses: udoprog/actions@trug
-      - run: trug build -c site/Trug.toml --release --public-url /quickcfg/
-      - run: cp site/install.sh site/dist/install.sh
+      - run: trug build -c site/Trug.toml --release --locked --public-url /quickcfg/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
         with:
