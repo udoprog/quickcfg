@@ -51,82 +51,67 @@ pub trait Vars {
 
 impl Template {
     /// Parse a template string, with variables delimited with `{var}`.
-    pub fn parse(mut input: &str) -> Result<Template, Error> {
+    pub fn parse(input: &str) -> Result<Template, Error> {
         let mut parts = Vec::new();
 
-        if let Some(index) = input.find("://") {
-            parts.push(Part::Protocol(input[..index].to_string()));
-            input = &input[index + 3..];
+        let mut rest = input;
+
+        if let Some((proto, tail)) = input.split_once("://") {
+            parts.push(Part::Protocol(proto.to_string()));
+            rest = tail;
         }
 
-        let mut it = input.char_indices();
+        // Both delimiters are single bytes, so splitting around them is always on a char boundary.
+        while let Some(index) = rest.find(['{', '$']) {
+            let (head, tail) = rest
+                .split_at_checked(index)
+                .ok_or_else(|| anyhow!("bad index"))?;
+            let tail = tail.get(1..).ok_or_else(|| anyhow!("bad index"))?;
 
-        let mut start = 0;
+            if !head.is_empty() {
+                parts.push(Part::Static(head.to_string()));
+            }
 
-        while let Some((index, c)) = it.next() {
-            match c {
-                '{' => {
-                    if index != start {
-                        parts.push(Part::Static(input[start..index].to_string()));
-                    }
+            if rest.get(index..).is_some_and(|s| s.starts_with('{')) {
+                let Some(end) = tail.find('}') else {
+                    // Hide '}' in this error message from the formatting machinery in bail macro
+                    let msg = "missing closing '}'";
+                    bail!(msg)
+                };
 
-                    let (end, var) = var(input, &mut it)?;
-                    start = end;
-                    parts.push(Part::Variable(var.to_string()));
+                let (name, after) = tail
+                    .split_at_checked(end)
+                    .ok_or_else(|| anyhow!("bad index"))?;
+
+                if name.is_empty() {
+                    bail!("empty variable");
                 }
-                '$' => {
-                    if index != start {
-                        parts.push(Part::Static(input[start..index].to_string()));
-                    }
 
-                    let (end, e) = environ(input, &mut it)?;
-                    start = end;
-                    parts.push(Part::Environ(e.to_string()));
+                parts.push(Part::Variable(name.to_string()));
+                rest = after.get(1..).ok_or_else(|| anyhow!("bad index"))?;
+            } else {
+                let end = tail
+                    .find(|c: char| !(c.is_uppercase() || c == '_'))
+                    .unwrap_or(tail.len());
+
+                let (name, after) = tail
+                    .split_at_checked(end)
+                    .ok_or_else(|| anyhow!("bad index"))?;
+
+                if name.is_empty() {
+                    bail!("empty environment variable");
                 }
-                _ => {}
+
+                parts.push(Part::Environ(name.to_string()));
+                rest = after;
             }
         }
 
-        if !input[start..].is_empty() {
-            parts.push(Part::Static(input[start..].to_string()));
+        if !rest.is_empty() {
+            parts.push(Part::Static(rest.to_string()));
         }
 
-        return Ok(Template { parts });
-
-        fn var(
-            input: &str,
-            mut it: impl Iterator<Item = (usize, char)>,
-        ) -> Result<(usize, &str), Error> {
-            let (start, _) = it.next().ok_or_else(|| anyhow!("missing char"))?;
-
-            for (index, c) in it {
-                if c == '}' {
-                    // '}' is a single byte, so the template continues right after it.
-                    return Ok((index + 1, &input[start..index]));
-                }
-            }
-
-            // Hide '}' in this error message from the formatting machinery in bail macro
-            let msg = "missing closing '}'";
-            bail!(msg)
-        }
-
-        fn environ(
-            input: &str,
-            mut it: impl Iterator<Item = (usize, char)>,
-        ) -> Result<(usize, &str), Error> {
-            let (start, _) = it.next().ok_or_else(|| anyhow!("missing char"))?;
-
-            for (index, c) in it {
-                match c {
-                    _ if c.is_uppercase() => continue,
-                    '_' => continue,
-                    _ => return Ok((index, &input[start..index])),
-                }
-            }
-
-            Ok((input.len(), &input[start..]))
-        }
+        Ok(Template { parts })
     }
 
     /// Render as a relative path buffer.
@@ -261,6 +246,29 @@ mod tests {
             t.render(&facts, &environment, |_| Ok(())).unwrap(),
             Some("db/fedora".to_string())
         );
+    }
+
+    #[test]
+    fn test_parse_adjacent() {
+        let t = Template::parse("$HOME{distro}$USER").unwrap();
+
+        assert_eq!(
+            t.parts,
+            vec![
+                Environ("HOME".to_string()),
+                Variable("distro".to_string()),
+                Environ("USER".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_parse_errors() {
+        assert!(Template::parse("a/{}/b}").is_err());
+        assert!(Template::parse("{").is_err());
+        assert!(Template::parse("{abc").is_err());
+        assert!(Template::parse("$").is_err());
+        assert!(Template::parse("é/{é}$X").is_ok());
     }
 
     #[test]
