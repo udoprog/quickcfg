@@ -3,7 +3,7 @@ name = "quickcfg"
 version = "0.6.3"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.99"
 description = "Do basic configuration of a system, declaratively and quickly."
 documentation = "https://docs.rs/quickcfg"
 readme = "README.md"
@@ -39,7 +39,6 @@ directories = "6.0.0"
 fxhash = "0.2.1"
 humantime = "2.1.0"
 reqwest = { version = "0.13.3", features = ["blocking"] }
-filetime = "0.2.21"
 git2 = { version = "0.21.0", optional = true, features = ["https", "ssh"] }
 serde_json = "1.0.154"
 similar = "3.2.1"

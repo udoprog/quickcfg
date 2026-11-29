@@ -382,12 +382,11 @@ impl<'a> FileSystem<'a> {
 
     /// Update timestamps for the given path.
     pub fn touch(path: &Path, timestamp: &SystemTime) -> Result<(), Error> {
-        use filetime::FileTime;
+        let times = fs::FileTimes::new()
+            .set_accessed(*timestamp)
+            .set_modified(*timestamp);
 
-        let accessed = FileTime::from_system_time(*timestamp);
-        let modified = accessed;
-
-        filetime::set_file_times(path, accessed, modified)
+        fs::set_times(path, times)
             .with_context(|| anyhow!("Failed to update timestamps for: {}", path.display()))?;
         Ok(())
     }
