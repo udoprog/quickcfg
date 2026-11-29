@@ -43,6 +43,9 @@ filetime = "0.2.21"
 git2 = { version = "0.21.0", optional = true, features = ["https", "ssh"] }
 serde_json = "1.0.154"
 similar = "3.2.1"
+anstream = "1.0.0"
+anstyle = "1.0.14"
+indicatif = "0.18.6"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61.2"

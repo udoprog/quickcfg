@@ -8,13 +8,16 @@ use quickcfg::{
     hierarchy::{self, Data},
     opts::{self, Opts, PlanFormat},
     packages,
-    plan::{Plan, PlanInput},
+    plan::{Plan, PlanInput, TextOptions},
+    progress::{self, Progress},
     stage, system,
     unit::{SystemUnit, UnitAllocator, UnitInput},
 };
 use std::collections::HashSet;
 use std::fs;
+use std::io::IsTerminal as _;
 use std::path::Path;
+use std::time::Instant;
 
 fn report_error(e: Error) {
     let mut it = e.chain();
@@ -52,9 +55,11 @@ fn main() {
 }
 
 fn try_main() -> Result<(), Error> {
-    pretty_env_logger::formatted_builder()
+    let logger = pretty_env_logger::formatted_builder()
         .parse_filters("trace")
-        .init();
+        .build();
+    progress::init_logger(Box::new(logger))?;
+    log::set_max_level(log::LevelFilter::Trace);
 
     let base_dirs = BaseDirs::new();
 
@@ -255,9 +260,22 @@ fn try_apply_config(
         return print_plan(&plan, opts, &data, state);
     }
 
-    execute(
-        &pool, plan, config, now, &data, &packages, state, git_system,
-    )
+    let live = !opts.non_interactive && std::io::stdout().is_terminal();
+
+    // Progress lines replace the info logged by each unit.
+    if !opts.debug {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
+
+    let result = execute(
+        &pool, plan, live, config, now, &data, &packages, state, git_system,
+    );
+
+    if !opts.debug {
+        log::set_max_level(log::LevelFilter::Info);
+    }
+
+    result
 }
 
 /// Print the plan in the requested format.
@@ -266,14 +284,21 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
 
     let report = plan.report(data, state)?;
     let stdout = std::io::stdout();
-    let mut out = stdout.lock();
 
     match opts.plan_format.unwrap_or_default() {
-        PlanFormat::Text => report.write_text(&mut out)?,
+        PlanFormat::Text => {
+            let options = TextOptions {
+                full_diff: opts.full_diff,
+            };
+
+            report.write_text(&mut anstream::AutoStream::auto(stdout.lock()), &options)?;
+        }
         PlanFormat::Json => {
+            let mut out = stdout.lock();
             serde_json::to_writer_pretty(&mut out, &report)?;
             writeln!(out)?;
         }
+        PlanFormat::Dot => report.write_dot(&mut stdout.lock())?,
     }
 
     Ok(())
@@ -286,6 +311,7 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
 fn execute(
     pool: &rayon::ThreadPool,
     plan: Plan,
+    live: bool,
     config: &Config,
     now: Timestamp,
     data: &Data,
@@ -299,13 +325,36 @@ fn execute(
     let mut errors = Vec::new();
     let mut skipped = Vec::new();
 
+    let stages = plan.schedule.stages.len();
+    let units = plan
+        .schedule
+        .stages
+        .iter()
+        .flat_map(|s| &s.units)
+        .chain(&plan.schedule.unscheduled)
+        .filter(|u| u.unit().kind() != "System")
+        .count();
+
+    let progress = Progress::new(live, units, stages);
+
     for (i, stage) in (1usize..).zip(plan.schedule.stages) {
         let (ready, blocked): (Vec<SystemUnit>, Vec<SystemUnit>) = stage
             .units
             .into_iter()
             .partition(|u| u.dependencies.iter().all(|d| provided.contains(d)));
 
+        for unit in &blocked {
+            progress.skip(unit);
+        }
+
         skipped.extend(blocked);
+
+        if ready.is_empty() {
+            continue;
+        }
+
+        let count = progress.stage(i, stage.thread_local, &ready);
+        let started = Instant::now();
 
         if log::log_enabled!(log::Level::Trace) {
             log::trace!(
@@ -326,13 +375,15 @@ fn execute(
             for unit in ready {
                 let mut s = State::new(config, now);
 
-                let res = unit.apply(UnitInput {
-                    data,
-                    packages,
-                    read_state: state,
-                    state: &mut s,
-                    now,
-                    git_system,
+                let res = progress.run(&unit, || {
+                    unit.apply(UnitInput {
+                        data,
+                        packages,
+                        read_state: state,
+                        state: &mut s,
+                        now,
+                        git_system,
+                    })
                 });
 
                 state.extend(s);
@@ -347,13 +398,15 @@ fn execute(
                     .map(|unit| {
                         let mut s = State::new(config, now);
 
-                        let res = unit.apply(UnitInput {
-                            data,
-                            packages,
-                            read_state: state,
-                            state: &mut s,
-                            now,
-                            git_system,
+                        let res = progress.run(&unit, || {
+                            unit.apply(UnitInput {
+                                data,
+                                packages,
+                                read_state: state,
+                                state: &mut s,
+                                now,
+                                git_system,
+                            })
                         });
 
                         (res, unit, s)
@@ -377,7 +430,15 @@ fn execute(
                 Err(e) => errors.push((unit, e)),
             }
         }
+
+        progress.stage_done(i, stage.thread_local, count, started.elapsed());
     }
+
+    for unit in &plan.schedule.unscheduled {
+        progress.skip(unit);
+    }
+
+    progress.finish();
 
     if !errors.is_empty() {
         for (i, (unit, e)) in errors.into_iter().enumerate() {

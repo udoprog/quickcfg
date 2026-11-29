@@ -38,8 +38,9 @@
 //! ```
 //!
 //! To see what would change, with content diffs and the order things run in,
-//! without changing anything (`--plan-format json` for a machine-readable
-//! plan):
+//! without changing anything (`--full-diff` to show diffs untruncated,
+//! `--plan-format json` for a machine-readable plan, `--plan-format dot` for a
+//! graphviz graph of the units):
 //!
 //! ```bash
 //! qc --plan
@@ -343,6 +344,7 @@ pub mod opts;
 mod os;
 pub mod packages;
 pub mod plan;
+pub mod progress;
 mod rustup;
 pub mod stage;
 mod state;

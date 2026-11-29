@@ -17,9 +17,12 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+mod render;
+
+pub use self::render::{TextOptions, action_style};
 
 /// Files larger than this are not read for checksums or content diffs.
 const MAX_CONTENT: u64 = 1 << 20;
@@ -438,182 +441,6 @@ impl Report {
             .flat_map(|s| s.units.iter())
             .chain(self.unscheduled.iter())
     }
-
-    /// Write the report as plain text.
-    pub fn write_text(&self, out: &mut dyn Write) -> io::Result<()> {
-        for (index, system) in self.systems.iter().enumerate() {
-            write!(out, "system #{index}: {}", system.description)?;
-
-            if !system.requires.is_empty() {
-                write!(out, " (requires: {})", system.requires.join(", "))?;
-            }
-
-            writeln!(out)?;
-
-            for unit in self.units().filter(|u| u.system == Some(index)) {
-                match &unit.change {
-                    Some(change) => {
-                        write!(out, "  {:<11} {}", change.action, change.path.display())?;
-                        write_meta_change(out, change)?;
-                        writeln!(out)?;
-                    }
-                    None if unit.kind != "System" => {
-                        writeln!(out, "  {:<11} {}", "run", unit.description)?;
-                    }
-                    None => {}
-                }
-            }
-
-            if !system.unchanged.is_empty() {
-                writeln!(
-                    out,
-                    "  {:<11} {} path(s)",
-                    Action::Unchanged,
-                    system.unchanged.len()
-                )?;
-            }
-        }
-
-        writeln!(out)?;
-        writeln!(out, "stages:")?;
-
-        for (index, stage) in (1usize..).zip(&self.stages) {
-            let kind = if stage.thread_local {
-                "thread-local"
-            } else {
-                "parallel"
-            };
-
-            write!(out, "  {index}. {kind}:")?;
-
-            for unit in &stage.units {
-                write!(out, " #{}", unit.id)?;
-            }
-
-            writeln!(out)?;
-        }
-
-        writeln!(out)?;
-        writeln!(out, "units:")?;
-
-        for unit in self.units() {
-            write!(out, "  #{} {}", unit.id, unit.description)?;
-
-            if let Some(system) = unit.system {
-                write!(out, " [system #{system}]")?;
-            }
-
-            if !unit.depends_on.is_empty() {
-                let deps = unit
-                    .depends_on
-                    .iter()
-                    .map(|id| format!("#{id}"))
-                    .collect::<Vec<_>>();
-                write!(out, " <- {}", deps.join(", "))?;
-            }
-
-            if !unit.missing.is_empty() {
-                write!(out, " (never provided: {})", unit.missing.join(", "))?;
-            }
-
-            writeln!(out)?;
-        }
-
-        for unit in self.units() {
-            let Some(change) = &unit.change else {
-                continue;
-            };
-
-            match &change.content {
-                Some(Content::Text { old, new }) => {
-                    let path = change.path.display().to_string();
-                    let old = old.as_deref().unwrap_or("");
-                    let diff = similar::TextDiff::from_lines(old, new.as_str());
-
-                    if diff.ratio() < 1.0 {
-                        writeln!(out)?;
-                        write!(
-                            out,
-                            "{}",
-                            diff.unified_diff().context_radius(3).header(&path, &path)
-                        )?;
-                    }
-                }
-                Some(Content::Binary) => {
-                    writeln!(out)?;
-                    writeln!(out, "binary file changed: {}", change.path.display())?;
-                }
-                None => {}
-            }
-        }
-
-        writeln!(out)?;
-
-        let counts = self
-            .summary
-            .iter()
-            .map(|(action, count)| format!("{count} {action}"))
-            .collect::<Vec<_>>();
-
-        let units = self.units().filter(|u| u.kind != "System").count();
-
-        write!(
-            out,
-            "summary: {} unit(s) in {} stage(s)",
-            units,
-            self.stages.len()
-        )?;
-
-        if !counts.is_empty() {
-            write!(out, "; paths: {}", counts.join(", "))?;
-        }
-
-        writeln!(out)?;
-
-        if !self.unscheduled.is_empty() {
-            writeln!(
-                out,
-                "warning: {} unit(s) can never be scheduled",
-                self.unscheduled.len()
-            )?;
-        }
-
-        Ok(())
-    }
-}
-
-fn write_meta_change(out: &mut dyn Write, change: &Change) -> io::Result<()> {
-    let old = change.old.as_ref();
-    let new = change.new.as_ref();
-
-    if let Some(link) = new.and_then(|m| m.link.as_ref()) {
-        match old.and_then(|m| m.link.as_ref()) {
-            Some(old) => write!(out, " ({} -> {})", old.display(), link.display())?,
-            None => write!(out, " -> {}", link.display())?,
-        }
-
-        return Ok(());
-    }
-
-    let mut parts = Vec::new();
-
-    match (old.and_then(|m| m.size), new.and_then(|m| m.size)) {
-        (Some(a), Some(b)) if a != b => parts.push(format!("{a} -> {b} bytes")),
-        (None, Some(b)) => parts.push(format!("{b} bytes")),
-        _ => {}
-    }
-
-    match (old.and_then(|m| m.mode), new.and_then(|m| m.mode)) {
-        (Some(a), Some(b)) if a != b => parts.push(format!("mode {a:o} -> {b:o}")),
-        (None, Some(b)) => parts.push(format!("mode {b:o}")),
-        _ => {}
-    }
-
-    if !parts.is_empty() {
-        write!(out, " ({})", parts.join(", "))?;
-    }
-
-    Ok(())
 }
 
 /// Describe what the given unit does to the filesystem, if anything.

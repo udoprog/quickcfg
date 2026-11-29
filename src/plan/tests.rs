@@ -51,6 +51,13 @@ fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
 }
 
 impl Planned {
+    fn text(&self, options: TextOptions) -> String {
+        let mut text = Vec::new();
+        self.report.write_text(&mut text, &options).unwrap();
+        let text = String::from_utf8(text).unwrap();
+        anstream::adapter::strip_str(&text).to_string()
+    }
+
     fn change(&self, path: &Path) -> &Change {
         self.report
             .units()
@@ -177,10 +184,87 @@ fn template_diff() {
         })
     );
 
-    let mut text = Vec::new();
-    p.report.write_text(&mut text).unwrap();
-    let text = String::from_utf8(text).unwrap();
-    assert!(text.contains("-no\n+yes\n"), "{text}");
+    let text = p.text(TextOptions::default());
+    assert!(text.contains("│ -no\n      │ +yes\n"), "{text}");
+}
+
+#[test]
+fn text_truncates_diffs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let long = (0..100).map(|n| format!("{n}\n")).collect::<String>();
+    write(&root.join("src/long.txt"), &long);
+
+    let p = plan(
+        root,
+        &["--plan"],
+        "- type: copy-dir\n  from: src\n  to: dst\n",
+    );
+
+    let short = p.text(TextOptions::default());
+    assert!(short.contains("+ create"), "{short}");
+    assert!(short.contains("│ +38\n"), "{short}");
+    assert!(!short.contains("│ +39\n"), "{short}");
+    assert!(
+        short.contains("61 more line(s), use --full-diff"),
+        "{short}"
+    );
+
+    let full = p.text(TextOptions { full_diff: true });
+    assert!(full.contains("│ +99\n"), "{full}");
+    assert!(!full.contains("more line(s)"), "{full}");
+
+    assert!(
+        short.contains("stages\n├─ 1 parallel (1 unit(s))\n"),
+        "{short}"
+    );
+    assert!(
+        short.contains("\n└─ 2 parallel (1 unit(s))\n   └─ #1 create "),
+        "{short}"
+    );
+    assert!(
+        short.contains("summary: 2 unit(s) in 2 stage(s); 2 create"),
+        "{short}"
+    );
+}
+
+#[test]
+fn dot_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    write(&root.join("one/sub/x"), "x");
+    write(&root.join("two/y"), "y");
+
+    let yaml = "\
+- type: copy-dir
+  id: first
+  from: one
+  to: out1
+- type: copy-dir
+  requires: [first]
+  from: two
+  to: out2
+";
+    let p = plan(root, &["--plan"], yaml);
+
+    let mut dot = Vec::new();
+    p.report.write_dot(&mut dot).unwrap();
+    let dot = String::from_utf8(dot).unwrap();
+
+    assert!(dot.starts_with("digraph quickcfg {\n"), "{dot}");
+    assert!(dot.contains("subgraph cluster_0 {"), "{dot}");
+    assert!(dot.contains("subgraph cluster_1 {"), "{dot}");
+
+    let mkdir = p.unit_for(&root.join("out1/sub"));
+    let x = p.unit_for(&root.join("out1/sub/x"));
+    assert!(
+        dot.contains(&format!("u{} -> u{};", mkdir.id, x.id)),
+        "{dot}"
+    );
+    assert!(dot.contains("fillcolor=palegreen"), "{dot}");
+    assert!(dot.contains("shape=diamond"), "{dot}");
 }
 
 #[cfg(unix)]

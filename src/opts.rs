@@ -38,6 +38,9 @@ pub struct Opts {
     /// Format of the printed plan. Implies `--plan`.
     #[arg(long, value_enum, name = "format")]
     pub plan_format: Option<PlanFormat>,
+    /// Show content diffs in the plan in full, rather than truncated.
+    #[arg(long)]
+    pub full_diff: bool,
 }
 
 /// Output format for `--plan`.
@@ -46,6 +49,8 @@ pub enum PlanFormat {
     #[default]
     Text,
     Json,
+    /// The unit graph in graphviz dot format.
+    Dot,
 }
 
 /// Parse command-line options.
