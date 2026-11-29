@@ -1,5 +1,6 @@
 use crate::{
     environment as e,
+    hierarchy::Data,
     system::{System, SystemInput, SystemUnit, Translation},
     unit,
 };
@@ -19,7 +20,34 @@ system_struct! {
 impl FromDb {
     system_defaults!(translate);
 
-    /// Copy one directory to another.
+    /// Load the list of systems from the hierarchy key `key`.
+    ///
+    /// For compatibility with configurations written against the old lookup,
+    /// which read the key named by `system`, fall back to that key if `key` is
+    /// not present in the hierarchy.
+    fn load(&self, data: &Data) -> Result<Vec<serde_yaml::Mapping>> {
+        let systems = data.load_array::<serde_yaml::Mapping>(&self.key)?;
+
+        if !systems.is_empty() || self.key == self.system {
+            return Ok(systems);
+        }
+
+        let fallback = data.load_array::<serde_yaml::Mapping>(&self.system)?;
+
+        if !fallback.is_empty() {
+            log::warn!(
+                "from-db: hierarchy key `{}` not found, falling back to `{}` (the `system` name); \
+                 this fallback is deprecated, put the list under `{}`",
+                self.key,
+                self.system,
+                self.key
+            );
+        }
+
+        Ok(fallback)
+    }
+
+    /// Instantiate the systems from the database.
     pub fn apply<E>(&self, input: SystemInput<E>) -> Result<Vec<SystemUnit>>
     where
         E: Copy + e::Environment,
@@ -35,7 +63,7 @@ impl FromDb {
             key: self.key.clone(),
         });
 
-        let systems = data.load_array::<serde_yaml::Mapping>(&self.system)?;
+        let systems = self.load(data)?;
         let mut out = Vec::new();
 
         for mut system in systems {
@@ -75,5 +103,42 @@ impl fmt::Display for FromDb {
             "system `{}` from database key `{}`",
             self.system, self.key
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FromDb;
+    use crate::hierarchy::Data;
+    use serde_yaml::Mapping;
+
+    fn data(yaml: &str) -> Data {
+        let m: Mapping = serde_yaml::from_str(yaml).unwrap();
+        Data::new(None, vec![m])
+    }
+
+    fn from_db() -> FromDb {
+        FromDb {
+            id: None,
+            requires: Vec::new(),
+            system: "git-sync".to_string(),
+            key: "my-repos".to_string(),
+        }
+    }
+
+    #[test]
+    fn reads_key() {
+        let d =
+            data("my-repos:\n  - path: a\n    remote: b\ngit-sync:\n  - path: c\n    remote: d\n");
+        let l = from_db().load(&d).unwrap();
+        assert_eq!(1, l.len());
+        assert_eq!("a", l[0].get("path").unwrap().as_str().unwrap());
+    }
+
+    #[test]
+    fn falls_back_to_system() {
+        let d = data("git-sync:\n  - path: c\n    remote: d\n");
+        let l = from_db().load(&d).unwrap();
+        assert_eq!("c", l[0].get("path").unwrap().as_str().unwrap());
     }
 }

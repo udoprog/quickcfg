@@ -261,8 +261,9 @@ git-sync:
 ```
 
 * `system` (required): the type of the systems in the list.
-* `key` (required): the hierarchy key holding the list. Currently the list is
-  read from the key named by `system` instead, so set them to the same name.
+* `key` (required): the hierarchy key holding the list. For compatibility
+  with older configurations, if `key` is not found but a key named like
+  `system` is, that list is used and a warning is logged.
 
 Each entry takes the fields of a `system` system, without `type`. The entries
 are collected from every hierarchy file which has the key (see [Looking values
