@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-sockel = { version = "0.4.4", default-features = false, features = ["button", "layout", "tabs", "head", "code-snippet", "card-grid"] }
+sockel = { version = "0.6.1", default-features = false, features = ["button", "layout", "tabs", "head", "code-snippet", "card-grid", "manual"] }
 trug-manual = { version = "0.2.0", default-features = false }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
@@ -12,8 +12,8 @@ web-sys = { version = "0.3.107", features = ["Clipboard", "Document", "Element",
 yew = { version = "0.23.0", features = ["csr"] }
 
 [build-dependencies]
-sockel-build = "0.4.4"
+sockel-build = "0.6.1"
 trug-include = "0.2.0"
 
 [dev-dependencies]
-sockel-build = "0.4.4"
+sockel-build = "0.6.1"

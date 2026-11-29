@@ -1,6 +1,6 @@
 // The site's own styles, after sockel's: the colours sockel reads (light and
-// dark), the page frame, the landing page's sections and the manual. Every
-// class starts `site-`.
+// dark), the page frame, the landing page's sections and the manual's frame.
+// Every class starts `site-`.
 
 @use "sockel" as p;
 
@@ -159,116 +159,9 @@ a {
     max-width: 48rem;
 }
 
-// The manual: its contents beside the page, above it on a phone.
+// The manual's frame: sockel's Manual, the width of the landing page.
 .site-manual {
-    display: grid;
-    grid-template-columns: 17rem minmax(0, 1fr);
-    gap: var(--space-7);
     max-width: var(--site-width);
     margin: 0 auto;
     padding: var(--space-6) var(--space-5);
-
-    @include p.below("medium") {
-        grid-template-columns: minmax(0, 1fr);
-    }
-}
-
-.site-manual-nav {
-    position: sticky;
-    top: var(--site-anchor-room);
-    align-self: start;
-    max-height: calc(100vh - var(--site-anchor-room));
-    overflow-y: auto;
-
-    @include p.below("medium") {
-        position: static;
-        max-height: none;
-    }
-}
-
-// The pages listed under a navigation entry, indented below it.
-.site-nav-branch {
-    margin-inline-start: var(--space-3);
-    padding-inline-start: var(--space-2);
-    border-inline-start: 1px solid var(--border);
-}
-
-.site-manual-page {
-    min-width: 0;
-    max-width: 48rem;
-}
-
-// A manual page rendered from markdown, whose elements carry no classes: its
-// own parts are styled by element.
-.site-markdown {
-    h1,
-    h2,
-    h3,
-    h4 {
-        line-height: 1.25;
-        margin: var(--space-7) 0 var(--space-3);
-        scroll-margin-top: var(--site-anchor-room);
-    }
-
-    h1 {
-        margin-top: 0;
-        font-size: var(--text-2xl);
-    }
-
-    h2 {
-        font-size: var(--text-xl);
-        padding-bottom: var(--space-1);
-        border-bottom: 1px solid var(--border);
-    }
-
-    h3 {
-        font-size: var(--text-lg);
-    }
-
-    code {
-        padding: 0.1em 0.3em;
-        border-radius: var(--radius-xs);
-        background: color-mix(in srgb, var(--text) 8%, transparent);
-        font-size: 0.9em;
-    }
-
-    pre {
-        padding: var(--space-3) var(--space-4);
-        overflow-x: auto;
-        background: var(--terminal-bg);
-        color: var(--terminal-text);
-        border-radius: var(--radius-sm);
-        font-size: var(--text-sm);
-        line-height: 1.5;
-    }
-
-    pre code {
-        padding: 0;
-        background: none;
-        font-size: inherit;
-    }
-
-    img {
-        max-width: 100%;
-    }
-
-    table {
-        border-collapse: collapse;
-        display: block;
-        overflow-x: auto;
-    }
-
-    th,
-    td {
-        padding: var(--space-1) var(--space-3);
-        border: 1px solid var(--border);
-        text-align: left;
-    }
-
-    blockquote {
-        margin: 0;
-        padding-left: var(--space-4);
-        border-left: 3px solid var(--border);
-        color: var(--muted);
-    }
 }

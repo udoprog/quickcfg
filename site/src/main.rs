@@ -2,7 +2,6 @@
 //! `manual/` by the trug-manual module and compiled in.
 
 mod home;
-mod manual;
 mod route;
 
 /// The site's own classes (`style/`), from sockel-build.
@@ -21,7 +20,6 @@ use yew::prelude::*;
 
 use sockel::{Cluster, Gap, Justify};
 
-use manual::ManualPage;
 use route::Route;
 
 fn current_route() -> Route {
@@ -87,7 +85,9 @@ fn App() -> Html {
     let page = match &*route {
         Route::Home { .. } => html! { <home::Home /> },
         Route::Manual { page, .. } => html! {
-            <ManualPage manual={trug_manual::include!()} route={AttrValue::from(page.clone())} />
+            <main class={class::MANUAL}>
+                <sockel::Manual manual={trug_manual::include!()} route={AttrValue::from(page.clone())} />
+            </main>
         },
     };
 
