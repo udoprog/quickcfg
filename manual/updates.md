@@ -19,9 +19,13 @@ It takes a [humantime](https://docs.rs/humantime) duration such as `12h`,
 
 1. asks whether to check for updates (`--non-interactive` answers yes);
 2. fetches the current branch from the `origin` remote;
-3. if the fetched commit is not already part of your branch, brings the
-   checkout up to date with it. With `--force` it resets the checkout to the
-   fetched commit instead, throwing away local changes (`git reset --hard`).
+3. if the fetched commit is ahead of your branch, fast-forwards the checkout
+   to it. It never creates a merge commit: if your branch has commits that
+   aren't on `origin`, it warns that the branch has diverged, leaves the
+   checkout as it is and carries on. Local changes that would be overwritten
+   make the run fail without touching anything. With `--force` it resets the
+   checkout to the fetched commit instead, throwing away local commits and
+   changes (`git reset --hard`).
 
 Then it applies the configuration as usual. The time of the check is
 recorded in `.state.yml` (see [State and change detection](state.md)), also
@@ -30,8 +34,8 @@ recording it, so you are asked again next time. A plan (`--plan`) never checks
 for updates.
 
 The check needs the configuration root to be a git repository with an `origin`
-remote; without one the run stops with an error. If no working git is found
-the check is skipped with a warning.
+remote; without one it warns and applies the local configuration. If no
+working git is found the check is skipped with a warning.
 
 quickcfg talks to git through libgit2, built in by default. Built with
 `--no-default-features` it runs your `git` command instead.
