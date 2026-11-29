@@ -1,9 +1,51 @@
 use crate::{
-    FileSystem, environment as e, system::SystemInput, template::Template, unit::SystemUnit,
+    FileSystem, environment as e,
+    system::SystemInput,
+    template::{Template, jinja},
+    unit::{CopyTemplate, SystemUnit},
 };
-use anyhow::{Error, bail};
+use anyhow::{Context as _, Error, anyhow, bail};
+use serde::{Deserialize, Deserializer, de};
 use std::fmt;
 use std::fs;
+
+/// How a copy-dir treats the files it copies.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Templates {
+    /// Copied as they are.
+    #[default]
+    None,
+    /// Rendered as handlebars templates, with a `quickcfg:` header.
+    Handlebars,
+    /// Rendered as jinja templates.
+    Jinja,
+}
+
+impl<'de> Deserialize<'de> for Templates {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Bool(bool),
+            Name(String),
+        }
+
+        match Raw::deserialize(deserializer)? {
+            Raw::Bool(false) => Ok(Templates::None),
+            Raw::Bool(true) => Ok(Templates::Handlebars),
+            Raw::Name(name) => match name.as_str() {
+                "handlebars" => Ok(Templates::Handlebars),
+                "jinja" => Ok(Templates::Jinja),
+                _ => Err(de::Error::custom(format!(
+                    "expected `true`, `false`, `handlebars` or `jinja`, but found `{name}`"
+                ))),
+            },
+        }
+    }
+}
 
 system_struct! {
     #[doc = "Builds one unit for every directory and file that needs to be copied."]
@@ -13,8 +55,8 @@ system_struct! {
         #[doc="Where to copy to."]
         pub to: Template,
         #[serde(default)]
-        #[doc="If we should treat files as templates."]
-        pub templates: bool,
+        #[doc="If and how files are treated as templates."]
+        pub templates: Templates,
     }
 }
 
@@ -30,6 +72,7 @@ impl CopyDir {
             root,
             base_dirs,
             facts,
+            data,
             environment,
             file_system,
             ..
@@ -78,13 +121,33 @@ impl CopyDir {
             }
 
             if source_type.is_file() {
-                let unit = file_system.copy_file(
-                    from_path,
-                    from,
-                    &to_path,
-                    to.as_ref(),
-                    self.templates,
-                )?;
+                let unit = match self.templates {
+                    Templates::None => {
+                        file_system.copy_file(from_path, from, &to_path, to.as_ref(), false)?
+                    }
+                    Templates::Handlebars => {
+                        // Checked even when it would not be rendered, so a broken
+                        // template fails the plan.
+                        CopyTemplate::check(from_path, data)?;
+                        file_system.copy_file(from_path, from, &to_path, to.as_ref(), true)?
+                    }
+                    Templates::Jinja => {
+                        let source = fs::read_to_string(from_path)
+                            .with_context(|| anyhow!("failed to read: {}", from_path.display()))?;
+                        let name = from_path.display().to_string();
+                        let content = jinja::render(&name, &source, data, environment)
+                            .with_context(|| {
+                                anyhow!("failed to render template: {}", from_path.display())
+                            })?;
+                        file_system.write_template(
+                            from_path,
+                            &from,
+                            &to_path,
+                            to.as_ref(),
+                            content.into_bytes(),
+                        )?
+                    }
+                };
 
                 match unit {
                     Some(unit) => units.push(unit),

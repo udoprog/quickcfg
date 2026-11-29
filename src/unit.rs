@@ -122,6 +122,7 @@ unit![
     FromDb,
     CopyFile,
     CopyTemplate,
+    WriteTemplate,
     CopyPermissions,
     Symlink,
     CreateDir,
@@ -325,9 +326,7 @@ impl CopyTemplate {
     }
 
     /// Read the template source and the hierarchy data it asks for.
-    pub(crate) fn load(&self, data: &Data) -> Result<(String, Mapping), Error> {
-        let from = &self.from;
-
+    pub(crate) fn load(from: &Path, data: &Data) -> Result<(String, Mapping), Error> {
         let content = std::fs::read_to_string(from)
             .map_err(|e| anyhow!("failed to read path: {}: {}", from.display(), e))?;
 
@@ -343,7 +342,7 @@ impl CopyTemplate {
     }
 
     /// Render the template source with the given data.
-    pub(crate) fn render(&self, content: &str, data: &Mapping) -> Result<Vec<u8>, Error> {
+    pub(crate) fn render(from: &Path, content: &str, data: &Mapping) -> Result<Vec<u8>, Error> {
         use handlebars::{Context, Handlebars, Output, RenderContext, Renderable, Template};
         use std::io::{self, Cursor, Write};
 
@@ -352,7 +351,7 @@ impl CopyTemplate {
         let mut out = Vec::<u8>::new();
 
         let mut tpl = Template::compile(content)?;
-        tpl.name = Some(self.from.display().to_string());
+        tpl.name = Some(from.display().to_string());
 
         tpl.render(
             &reg,
@@ -376,6 +375,14 @@ impl CopyTemplate {
         }
     }
 
+    /// Load and render the template at `from`, failing if it cannot be.
+    pub(crate) fn check(from: &Path, data: &Data) -> Result<(), Error> {
+        let (content, values) = Self::load(from, data)?;
+        Self::render(from, &content, &values)
+            .with_context(|| anyhow!("failed to render template: {}", from.display()))?;
+        Ok(())
+    }
+
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
         use std::fs::File;
         use std::io::Write;
@@ -396,7 +403,7 @@ impl CopyTemplate {
 
         // Reading the template up front tells us which hierarchy variables it
         // uses, and so whether rendering can be skipped.
-        let (content, data) = self.load(data)?;
+        let (content, data) = Self::load(from, data)?;
 
         let id = self.id();
         let hash = (&data, &content);
@@ -409,7 +416,7 @@ impl CopyTemplate {
             return FileSystem::touch(to, from_modified);
         }
 
-        let out = self.render(&content, &data)?;
+        let out = Self::render(from, &content, &data)?;
 
         log::info!("{} -> {} (template)", from.display(), to.display());
         File::create(to)?.write_all(&out)?;
@@ -422,6 +429,47 @@ impl CopyTemplate {
 impl From<CopyTemplate> for Unit {
     fn from(value: CopyTemplate) -> Unit {
         Unit::CopyTemplate(value)
+    }
+}
+
+/// A unit to write a template which was rendered while planning.
+#[derive(Debug, Hash)]
+pub struct WriteTemplate {
+    /// The template file.
+    pub from: PathBuf,
+    /// The destination file.
+    pub to: PathBuf,
+    /// The rendered contents.
+    pub content: Vec<u8>,
+}
+
+impl fmt::Display for WriteTemplate {
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+        write!(
+            fmt,
+            "template file {} -> {}",
+            self.from.display(),
+            self.to.display()
+        )
+    }
+}
+
+impl WriteTemplate {
+    fn apply(&self, _: UnitInput) -> Result<(), Error> {
+        log::info!(
+            "{} -> {} (template)",
+            self.from.display(),
+            self.to.display()
+        );
+        std::fs::write(&self.to, &self.content)
+            .with_context(|| anyhow!("failed to write: {}", self.to.display()))?;
+        os::copy_permissions(&self.from, &self.to)
+    }
+}
+
+impl From<WriteTemplate> for Unit {
+    fn from(value: WriteTemplate) -> Unit {
+        Unit::WriteTemplate(value)
     }
 }
 

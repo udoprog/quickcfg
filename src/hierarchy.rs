@@ -7,6 +7,7 @@ use std::env;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::{Template, environment as e, facts::Facts};
@@ -18,7 +19,7 @@ pub struct Data {
     /// The last modification timestamp for a file in the hierarchy.
     pub last_modified: Option<SystemTime>,
     /// The hierarchy with data.
-    hierarchy: Vec<Mapping>,
+    hierarchy: Arc<[Mapping]>,
 }
 
 impl Data {
@@ -28,6 +29,11 @@ impl Data {
             last_modified,
             hierarchy: data.into_iter().collect(),
         }
+    }
+
+    /// The layers of the hierarchy, first to last.
+    pub(crate) fn layers(&self) -> &Arc<[Mapping]> {
+        &self.hierarchy
     }
 
     /// Load all matching values from all elements in the hierarchy as a
@@ -85,7 +91,7 @@ impl Data {
 
     /// Load the given key.
     fn load(&self, key: &str, mut found: impl FnMut(&Value) -> Result<()>) -> Result<()> {
-        for m in &self.hierarchy {
+        for m in self.hierarchy.iter() {
             let mut it = key.split('.');
             let last = it.next_back();
             let mut value = Some::<&Mapping>(m);

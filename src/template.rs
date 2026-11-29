@@ -7,6 +7,8 @@ use serde::de;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod jinja;
+
 /// A loaded template string.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Template {

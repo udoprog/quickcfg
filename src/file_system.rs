@@ -5,7 +5,7 @@ use crate::opts::Opts;
 use crate::os;
 use crate::unit::{
     CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
-    UnitAllocator,
+    UnitAllocator, WriteTemplate,
 };
 use anyhow::{Context as _, Error, anyhow, bail};
 use fxhash::FxHashMap;
@@ -177,6 +177,45 @@ impl<'a> FileSystem<'a> {
                 to_exists: to_meta.is_some(),
             })
         };
+
+        if let Some(parent) = to.parent()
+            && !parent.is_dir()
+        {
+            unit.dependencies.push(self.dir_dependency(parent)?);
+        }
+
+        unit.provides.push(self.file_dependency(to)?);
+        Ok(Some(unit))
+    }
+
+    /// Set up writing a rendered template, unless the destination already has
+    /// the same contents.
+    pub fn write_template(
+        &self,
+        from: &Path,
+        from_meta: &fs::Metadata,
+        to: &Path,
+        to_meta: Option<&fs::Metadata>,
+        content: Vec<u8>,
+    ) -> Result<Option<SystemUnit>, Error> {
+        if let Some(to_meta) = to_meta {
+            if !to_meta.is_file() {
+                bail!("Exists but is not a file: {}", to.display());
+            }
+
+            let existing =
+                fs::read(to).with_context(|| anyhow!("failed to read: {}", to.display()))?;
+
+            if existing == content {
+                return self.copy_permissions(from, from_meta, to, Some(to_meta));
+            }
+        }
+
+        let mut unit = self.allocator.unit(WriteTemplate {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            content,
+        });
 
         if let Some(parent) = to.parent()
             && !parent.is_dir()

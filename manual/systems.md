@@ -33,7 +33,8 @@ templates: true
 * `from` (required): the directory to copy from.
 * `to` (required): the directory to copy into.
 * `templates` (default `false`): treat every file as a
-  [template](templating.md).
+  [template](templating.md): `true` (or `handlebars`) for handlebars
+  templates, `jinja` for [jinja templates](templating.md#jinja-templates).
 
 Hidden files are copied too. Files excluded by a `.gitignore` or `.ignore`
 file are not, so build output and editor files in your repository stay

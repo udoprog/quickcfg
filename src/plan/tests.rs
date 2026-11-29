@@ -9,12 +9,16 @@ struct Planned {
 }
 
 fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
+    try_plan(root, args, yaml, Data::new(None, [])).unwrap()
+}
+
+/// Plan, returning the first system error.
+fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planned, String> {
     let opts = Opts::try_parse_from(["qc"].iter().chain(args)).unwrap();
     let config = Config::default();
     let now = Timestamp::now();
     let state = State::new(&config, now);
     let facts = Facts::new([]);
-    let data = Data::new(None, []);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
     let file_system = FileSystem::new(&opts, &root.join(".state"), &allocator, &data);
@@ -29,7 +33,7 @@ fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
             base_dirs: None,
             facts: &facts,
             data: &data,
-            environment: &HashMap::<String, String>::new(),
+            environment: &HashMap::from([("HOME".to_string(), "/home/me".to_string())]),
             packages: &packages,
             allocator: &allocator,
             file_system: &file_system,
@@ -42,12 +46,12 @@ fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
     .unwrap();
 
     if let Some(e) = errors.first() {
-        panic!("{}: {:?}", e.system, e.error);
+        return Err(format!("{}: {:?}", e.system, e.error));
     }
 
     file_system.validate().unwrap();
     let report = plan.report(&data, &state).unwrap();
-    Planned { plan, report }
+    Ok(Planned { plan, report })
 }
 
 impl Planned {
@@ -186,6 +190,79 @@ fn template_diff() {
 
     let text = p.text(TextOptions::default());
     assert!(text.contains("│ -no\n      │ +yes\n"), "{text}");
+}
+
+#[test]
+fn templates_checked_when_fresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    // The destination is as new as the template, so it would not be rendered.
+    write(&root.join("src/t.txt"), "{{#if true}}broken\n");
+    write(&root.join("dst/t.txt"), "broken\n");
+    sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
+
+    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n  templates: true\n";
+    let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+        .err()
+        .unwrap();
+    assert!(error.contains("t.txt"), "{error}");
+
+    write(&root.join("src/t.txt"), "# quickcfg: name\n");
+    sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
+    let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+        .err()
+        .unwrap();
+    assert!(error.contains("missing key `name`"), "{error}");
+}
+
+fn hierarchy(yaml: &str) -> Data {
+    Data::new(None, [serde_yaml::from_str(yaml).unwrap()])
+}
+
+#[test]
+fn jinja_templates() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    write(
+        &root.join("src/new.txt"),
+        "{{ git.email }} {{ env.HOME }}\n{% for h in all.hobbies %}\n- {{ h }}\n{% endfor %}\n",
+    );
+    write(&root.join("src/same.txt"), "{{ git.email }}\n");
+    write(&root.join("dst/same.txt"), "me@example.com\n");
+    write(&root.join("src/changed.txt"), "<{{ git.email }}>\n");
+    write(&root.join("dst/changed.txt"), "old\n");
+
+    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n  templates: jinja\n";
+    let data = || hierarchy("git:\n  email: me@example.com\nhobbies: [a, b]\n");
+    let p = try_plan(root, &["--plan"], yaml, data()).unwrap();
+
+    let new = p.change(&root.join("dst/new.txt"));
+    assert_eq!(new.action, Action::Create);
+    assert_eq!(
+        new.content,
+        Some(Content::Text {
+            old: None,
+            new: "me@example.com /home/me\n- a\n- b\n".into()
+        })
+    );
+
+    let changed = p.change(&root.join("dst/changed.txt"));
+    assert_eq!(changed.action, Action::Update);
+    assert_eq!(
+        changed.content,
+        Some(Content::Text {
+            old: Some("old\n".into()),
+            new: "<me@example.com>\n".into()
+        })
+    );
+
+    assert_eq!(p.report.systems[0].unchanged, [root.join("dst/same.txt")]);
+
+    write(&root.join("src/same.txt"), "{{ git.emial }}\n");
+    let error = try_plan(root, &["--plan"], yaml, data()).err().unwrap();
+    assert!(error.contains("same.txt"), "{error}");
 }
 
 #[test]

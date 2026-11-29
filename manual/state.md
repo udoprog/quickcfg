@@ -46,6 +46,9 @@ If `.state.yml` can't be read, `qc` says so and asks whether to remove it
   and permissions are synced. That is why an edit made by hand to a rendered
   file isn't always overwritten: change the template or its values to have
   it rendered again.
+* **Jinja templates** are rendered on every run and written when the result
+  differs from the destination's contents; otherwise only permissions are
+  synced. Neither timestamps nor `hashes` are used for them.
 * **Directories** are created when missing.
 * **Symlinks** ([`link`](systems.md#link), [`link-dir`](systems.md#link-dir),
   symlinks inside a `copy-dir`) are created when missing and left alone when

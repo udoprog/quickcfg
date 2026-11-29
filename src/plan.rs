@@ -456,7 +456,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
         Unit::CopyTemplate(u) => {
             let (source, _) = inspect_source(&u.from)?;
             let (old, old_bytes) = inspect(&u.to)?;
-            let (template, values) = u.load(data)?;
+            let (template, values) = unit::CopyTemplate::load(&u.from, data)?;
 
             if u.to_exists && state.is_hash_fresh(&u.id(), (&values, &template))? {
                 let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
@@ -464,7 +464,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
                 return Ok(Some(file_change(&u.to, Action::Touch, old, new, None)));
             }
 
-            let rendered = u.render(&template, &values)?;
+            let rendered = unit::CopyTemplate::render(&u.from, &template, &values)?;
 
             let new = Meta {
                 kind: Kind::File,
@@ -476,6 +476,22 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
 
             let action = content_action(old.as_ref(), &new);
             let content = content(old_bytes.as_deref(), Some(&rendered));
+            file_change(&u.to, action, old, new, content)
+        }
+        Unit::WriteTemplate(u) => {
+            let (source, _) = inspect_source(&u.from)?;
+            let (old, old_bytes) = inspect(&u.to)?;
+
+            let new = Meta {
+                kind: Kind::File,
+                size: u64::try_from(u.content.len()).ok(),
+                mode: source.mode,
+                link: None,
+                checksum: Some(checksum(&u.content)),
+            };
+
+            let action = content_action(old.as_ref(), &new);
+            let content = content(old_bytes.as_deref(), Some(&u.content));
             file_change(&u.to, action, old, new, content)
         }
         Unit::CopyPermissions(u) => {

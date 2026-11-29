@@ -92,7 +92,9 @@ provided, are listed as unscheduled.
 Content diffs are shown for text files and cut off after 40 lines; pass
 `--full-diff` to see them whole. Binary files and files over 1 MiB are listed
 without a diff. Templates are rendered for the diff, so you see the file as it
-would be written.
+would be written. Every template is rendered while planning, also those
+which are up to date, so a broken template fails the plan (and the run)
+before anything changes.
 
 A plan changes nothing: it doesn't check for configuration updates, write
 state or run package managers' install or list commands (an `install` lists
