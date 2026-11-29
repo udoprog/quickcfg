@@ -20,7 +20,7 @@ windows = { note = ["Windows is not supported by this script; download the zip f
 
 [[module]]
 package = "trug-manual"
-version = "0.2"
+version = "0.3"
 root = ".."
 read = ["manual/**/*.md", "gfx/**"]
 config = { source = "manual", blob = "https://github.com/udoprog/quickcfg/blob/main/" }

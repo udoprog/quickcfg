@@ -121,7 +121,7 @@ fn App() -> Html {
 }
 
 fn main() {
-    // Decoded before the first render, which then fits in one of yew's frames: past its 16 ms
+    // Built before the first render, which then fits in one of yew's frames: past its 16 ms
     // deadline yew paints before running effects, and a deep link would show the page's top
     // before scrolling to its heading.
     let _ = trug_manual::include!();
