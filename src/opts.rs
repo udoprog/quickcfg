@@ -32,6 +32,20 @@ pub struct Opts {
     /// Only run if there are updates.
     #[arg(long)]
     pub updates_only: bool,
+    /// Print what would be done without changing anything.
+    #[arg(long, alias = "dry-run")]
+    pub plan: bool,
+    /// Format of the printed plan. Implies `--plan`.
+    #[arg(long, value_enum, name = "format")]
+    pub plan_format: Option<PlanFormat>,
+}
+
+/// Output format for `--plan`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
+pub enum PlanFormat {
+    #[default]
+    Text,
+    Json,
 }
 
 /// Parse command-line options.
@@ -41,6 +55,11 @@ pub fn opts() -> Result<Opts> {
 }
 
 impl Opts {
+    /// Test if we should only plan, without changing anything.
+    pub fn dry_run(&self) -> bool {
+        self.plan || self.plan_format.is_some()
+    }
+
     /// Find root directory based on options.
     pub fn root(&self, base_dirs: Option<&BaseDirs>) -> Result<PathBuf> {
         match self.root.as_ref() {

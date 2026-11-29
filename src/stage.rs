@@ -1,7 +1,6 @@
 //! Utilities to process a set of units into a set of inter-dependent stages.
 
 use std::collections::HashSet;
-use std::mem;
 
 use crate::unit::{Dependency, SystemUnit};
 
@@ -12,82 +11,120 @@ pub struct Stage {
     pub units: Vec<SystemUnit>,
 }
 
-/// Stager that incrementally schedules stages to be run.
-pub struct Stager {
-    units: Vec<SystemUnit>,
-    provided: HashSet<Dependency>,
-    thread_locals: Vec<SystemUnit>,
-    stage: Vec<SystemUnit>,
+/// Units ordered into stages, computed before anything runs.
+pub struct Schedule {
+    pub stages: Vec<Stage>,
+    /// Units whose dependencies are never provided.
+    pub unscheduled: Vec<SystemUnit>,
 }
 
-impl Stager {
-    /// Construct a new stager out of an iterator of units.
-    pub fn new(units: impl IntoIterator<Item = SystemUnit>) -> Self {
-        Stager {
-            units: units.into_iter().collect::<Vec<_>>(),
-            provided: HashSet::new(),
-            thread_locals: Vec::new(),
-            stage: Vec::new(),
-        }
-    }
+/// Order units into stages, assuming every unit succeeds.
+///
+/// Parallel stages are preferred: thread-local units only form a stage once no
+/// parallel unit is ready.
+pub fn schedule(units: impl IntoIterator<Item = SystemUnit>) -> Schedule {
+    let mut pending = units.into_iter().collect::<Vec<_>>();
+    let mut provided = HashSet::new();
+    let mut thread_locals = Vec::new();
+    let mut stages = Vec::new();
 
-    /// Plans and returns the next stage to run.
-    pub fn stage(&mut self) -> Option<Stage> {
-        let Stager {
-            ref mut units,
-            ref provided,
-            ref mut thread_locals,
-            ref mut stage,
-        } = *self;
+    loop {
+        let mut parallel = Vec::new();
+        let mut next = Vec::new();
 
-        loop {
-            // Units that roll over into the next scheduling phase.
-            let mut next = Vec::new();
-
-            for unit in units.drain(..) {
-                if !unit.dependencies.iter().all(|d| provided.contains(d)) {
-                    next.push(unit);
-                    continue;
-                }
-
-                if unit.thread_local {
-                    thread_locals.push(unit);
-                } else {
-                    stage.push(unit);
-                }
+        for unit in pending.drain(..) {
+            if !unit.dependencies.iter().all(|d| provided.contains(d)) {
+                next.push(unit);
+                continue;
             }
 
-            units.extend(next);
-
-            if !stage.is_empty() {
-                return Some(Stage {
-                    thread_local: false,
-                    units: mem::take(stage),
-                });
-            }
-
-            if !thread_locals.is_empty() {
-                return Some(Stage {
-                    thread_local: true,
-                    units: mem::take(thread_locals),
-                });
-            }
-
-            if thread_locals.is_empty() && stage.is_empty() {
-                return None;
+            if unit.thread_local {
+                thread_locals.push(unit);
+            } else {
+                parallel.push(unit);
             }
         }
+
+        pending = next;
+
+        let stage = if !parallel.is_empty() {
+            Stage {
+                thread_local: false,
+                units: parallel,
+            }
+        } else if !thread_locals.is_empty() {
+            Stage {
+                thread_local: true,
+                units: std::mem::take(&mut thread_locals),
+            }
+        } else {
+            break;
+        };
+
+        for unit in &stage.units {
+            provide(&mut provided, unit);
+        }
+
+        stages.push(stage);
     }
 
-    /// Mark the specified unit as successfully processed.
-    pub fn mark(&mut self, unit: SystemUnit) {
-        log::trace!("Mark: {unit}");
-        self.provided.extend(unit.provides);
-        self.provided.insert(Dependency::Unit(unit.id));
+    Schedule {
+        stages,
+        unscheduled: pending,
     }
+}
 
-    /// Convert into unscheduled units.
-    pub fn into_unstaged(self) -> Vec<SystemUnit> {
-        self.units
+/// Record everything the given unit provides once it has run.
+pub fn provide(provided: &mut HashSet<Dependency>, unit: &SystemUnit) {
+    provided.extend(unit.provides.iter().copied());
+    provided.insert(Dependency::Unit(unit.id));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unit::{CreateDir, UnitAllocator};
+
+    #[test]
+    fn stages_follow_dependencies() {
+        let allocator = UnitAllocator::default();
+        let a = allocator.unit(CreateDir("a".into()));
+        let mut b = allocator.unit(CreateDir("a/b".into()));
+        b.dependencies.push(Dependency::Unit(a.id));
+        let mut local = allocator.unit(CreateDir("c".into()));
+        local.thread_local = true;
+        let mut stuck = allocator.unit(CreateDir("d".into()));
+        stuck.dependencies.push(Dependency::File(1000));
+
+        let (a_id, b_id, local_id, stuck_id) = (a.id, b.id, local.id, stuck.id);
+        let schedule = schedule([b, stuck, local, a]);
+
+        let stages = schedule
+            .stages
+            .iter()
+            .map(|s| {
+                (
+                    s.thread_local,
+                    s.units.iter().map(|u| u.id).collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            stages,
+            [
+                (false, vec![a_id]),
+                (false, vec![b_id]),
+                (true, vec![local_id])
+            ]
+        );
+        assert_eq!(
+            schedule
+                .unscheduled
+                .iter()
+                .map(|u| u.id)
+                .collect::<Vec<_>>(),
+            [stuck_id]
+        );
     }
 }

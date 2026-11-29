@@ -60,7 +60,12 @@ impl CopyDir {
 
             if source_type.is_symlink() {
                 let link = fs::read_link(from_path)?;
-                units.extend(file_system.symlink(&to_path, link, to.as_ref())?);
+
+                match file_system.symlink(&to_path, link, to.as_ref())? {
+                    Some(unit) => units.push(unit),
+                    None => input.record_unchanged(&to_path)?,
+                }
+
                 continue;
             }
 
@@ -73,13 +78,19 @@ impl CopyDir {
             }
 
             if source_type.is_file() {
-                units.extend(file_system.copy_file(
+                let unit = file_system.copy_file(
                     from_path,
                     from,
                     &to_path,
                     to.as_ref(),
                     self.templates,
-                )?);
+                )?;
+
+                match unit {
+                    Some(unit) => units.push(unit),
+                    None => input.record_unchanged(&to_path)?,
+                }
+
                 continue;
             }
 

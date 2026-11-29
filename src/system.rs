@@ -9,7 +9,8 @@ use directories::BaseDirs;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 #[macro_use]
 mod macros;
@@ -173,6 +174,22 @@ where
     pub opts: &'a Opts,
     /// The current git system.
     pub git_system: &'a dyn git::GitSystem,
+    /// Paths the system manages which are already up to date.
+    pub unchanged: &'a Mutex<Vec<PathBuf>>,
+}
+
+impl<E> SystemInput<'_, '_, E>
+where
+    E: e::Environment,
+{
+    /// Record a managed path which needs no change.
+    pub fn record_unchanged(&self, path: &Path) -> Result<(), Error> {
+        self.unchanged
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Lock poisoned"))?
+            .push(path.to_owned());
+        Ok(())
+    }
 }
 
 /// Helper structure used to resolve dependencies.

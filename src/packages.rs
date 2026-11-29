@@ -24,6 +24,7 @@ pub struct Package {
 }
 
 /// A provider of package managers.
+#[derive(Default)]
 pub struct Provider {
     default: Option<Arc<dyn PackageManager>>,
 }

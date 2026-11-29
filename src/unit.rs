@@ -5,6 +5,7 @@ use crate::{
     state::State,
 };
 use anyhow::{Context as _, Error, anyhow};
+use serde_yaml::Mapping;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -82,6 +83,14 @@ macro_rules! unit {
         }
 
         impl Unit {
+            /// The name of the kind of unit.
+            pub fn kind(&self) -> &'static str {
+                match self {
+                    Unit::System => "System",
+                    $(Unit::$name(..) => stringify!($name),)*
+                }
+            }
+
             pub fn apply(&self, input: UnitInput) -> Result<(), Error> {
                 use self::Unit::*;
 
@@ -135,6 +144,8 @@ pub struct SystemUnit {
     pub provides: Vec<Dependency>,
     /// Whether the unit needs access to the main thread. For example, for user input.
     pub thread_local: bool,
+    /// Index of the system this unit was planned for.
+    pub system: Option<usize>,
     /// The unit of work.
     /// Note: box to make it cheaper to move.
     unit: Box<Unit>,
@@ -158,8 +169,14 @@ impl SystemUnit {
             dependencies: Vec::new(),
             provides: Vec::new(),
             thread_local: false,
+            system: None,
             unit: Box::new(unit.into()),
         }
+    }
+
+    /// The unit of work.
+    pub fn unit(&self) -> &Unit {
+        &self.unit
     }
 
     /// Apply the unit of work.
@@ -232,6 +249,8 @@ pub struct CopyFile {
     pub from_modified: SystemTime,
     /// The destination file.
     pub to: PathBuf,
+    /// If the destination file exists.
+    pub to_exists: bool,
 }
 
 impl fmt::Display for CopyFile {
@@ -253,6 +272,7 @@ impl CopyFile {
             ref from,
             ref from_modified,
             ref to,
+            ..
         } = *self;
 
         log::info!("{} -> {}", from.display(), to.display());
@@ -295,7 +315,7 @@ impl fmt::Display for CopyTemplate {
 
 impl CopyTemplate {
     /// Construct the ID for this unit.
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         use std::hash::{Hash, Hasher};
 
         let mut state = fxhash::FxHasher64::default();
@@ -304,10 +324,61 @@ impl CopyTemplate {
         format!("copy-template/{:x}", state.finish())
     }
 
-    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+    /// Read the template source and the hierarchy data it asks for.
+    pub(crate) fn load(&self, data: &Data) -> Result<(String, Mapping), Error> {
+        let from = &self.from;
+
+        let content = std::fs::read_to_string(from)
+            .map_err(|e| anyhow!("failed to read path: {}: {}", from.display(), e))?;
+
+        let data = data.load_from_spec(&content).map_err(|e| {
+            anyhow!(
+                "failed to load hierarchy for path: {}: {}",
+                from.display(),
+                e
+            )
+        })?;
+
+        Ok((content, data))
+    }
+
+    /// Render the template source with the given data.
+    pub(crate) fn render(&self, content: &str, data: &Mapping) -> Result<Vec<u8>, Error> {
         use handlebars::{Context, Handlebars, Output, RenderContext, Renderable, Template};
-        use std::fs::{self, File};
         use std::io::{self, Cursor, Write};
+
+        let reg = Handlebars::new();
+
+        let mut out = Vec::<u8>::new();
+
+        let mut tpl = Template::compile(content)?;
+        tpl.name = Some(self.from.display().to_string());
+
+        tpl.render(
+            &reg,
+            &Context::wraps(data)?,
+            &mut RenderContext::new(None),
+            &mut WriteOutput {
+                write: Cursor::new(&mut out),
+            },
+        )?;
+
+        return Ok(out);
+
+        struct WriteOutput<W: Write> {
+            write: W,
+        }
+
+        impl<W: Write> Output for WriteOutput<W> {
+            fn write(&mut self, seg: &str) -> Result<(), io::Error> {
+                self.write.write_all(seg.as_bytes())
+            }
+        }
+    }
+
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+        use std::fs::File;
+        use std::io::Write;
 
         let CopyTemplate {
             ref from,
@@ -323,23 +394,9 @@ impl CopyTemplate {
             ..
         } = input;
 
-        // We do some extra work in here that we would usually split up into more units.
-        // The reason is that we can't efficiently determine if that work should be done without
-        // doing a lot of it up front.
-        //
-        // This includes:
-        // * Reading the template file to determine which database variables to use.
-
-        let content = fs::read_to_string(from)
-            .map_err(|e| anyhow!("failed to read path: {}: {}", from.display(), e))?;
-
-        let data = data.load_from_spec(&content).map_err(|e| {
-            anyhow!(
-                "failed to load hierarchy for path: {}: {}",
-                from.display(),
-                e
-            )
-        })?;
+        // Reading the template up front tells us which hierarchy variables it
+        // uses, and so whether rendering can be skipped.
+        let (content, data) = self.load(data)?;
 
         let id = self.id();
         let hash = (&data, &content);
@@ -352,41 +409,13 @@ impl CopyTemplate {
             return FileSystem::touch(to, from_modified);
         }
 
-        let reg = Handlebars::new();
-
-        let mut out = Vec::<u8>::new();
-
-        let mut tpl = Template::compile(&content)?;
-        tpl.name = Some(from.display().to_string());
-
-        tpl.render(
-            &reg,
-            &Context::wraps(&data)?,
-            &mut RenderContext::new(None),
-            &mut WriteOutput::new(Cursor::new(&mut out)),
-        )?;
+        let out = self.render(&content, &data)?;
 
         log::info!("{} -> {} (template)", from.display(), to.display());
         File::create(to)?.write_all(&out)?;
         os::copy_permissions(from, to)?;
         state.touch_hash(&id, hash)?;
-        return FileSystem::touch(to, from_modified);
-
-        pub struct WriteOutput<W: Write> {
-            write: W,
-        }
-
-        impl<W: Write> Output for WriteOutput<W> {
-            fn write(&mut self, seg: &str) -> Result<(), io::Error> {
-                self.write.write_all(seg.as_bytes())
-            }
-        }
-
-        impl<W: Write> WriteOutput<W> {
-            pub fn new(write: W) -> WriteOutput<W> {
-                WriteOutput { write }
-            }
-        }
+        FileSystem::touch(to, from_modified)
     }
 }
 
@@ -475,6 +504,8 @@ pub struct Install {
     pub all_packages: BTreeSet<String>,
     pub to_install: Vec<String>,
     pub id: String,
+    /// If `to_install` was narrowed down by listing the installed packages.
+    pub checked: bool,
 }
 
 impl fmt::Display for Install {
@@ -484,7 +515,16 @@ impl fmt::Display for Install {
         }
 
         let names = self.to_install.join(", ");
-        write!(fmt, "{}: install packages: {}", self.id, names)
+
+        if self.checked {
+            write!(fmt, "{}: install packages: {}", self.id, names)
+        } else {
+            write!(
+                fmt,
+                "{}: install packages (installed set not checked): {}",
+                self.id, names
+            )
+        }
     }
 }
 
@@ -497,6 +537,7 @@ impl Install {
             ref all_packages,
             ref to_install,
             ref id,
+            ..
         } = *self;
 
         if !to_install.is_empty() {

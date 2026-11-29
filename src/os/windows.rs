@@ -52,6 +52,11 @@ pub fn permissions_differ(_: &Metadata, _: &Metadata) -> bool {
     false
 }
 
+/// The permission bits of the given metadata, which windows does not have.
+pub fn mode(_: &Metadata) -> Option<u32> {
+    None
+}
+
 /// Copy the permissions of `from` onto `to`.
 ///
 /// NB: the only permission windows exposes through `fs::Permissions` is the

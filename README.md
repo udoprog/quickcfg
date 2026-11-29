@@ -40,6 +40,14 @@ To find out where the various quickcfg directories are, use:
 qc --paths
 ```
 
+To see what would change, with content diffs and the order things run in,
+without changing anything (`--plan-format json` for a machine-readable
+plan):
+
+```bash
+qc --plan
+```
+
 <br>
 
 ## Features

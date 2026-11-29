@@ -66,8 +66,10 @@ impl LinkDir {
                 .and_then(|p| FileSystem::path_relative_from(from_path, p))
                 .unwrap_or_else(|| from_path.to_owned());
 
-            // Maybe create a symlink!
-            units.extend(file_system.symlink(&to_path, link, to.as_ref())?);
+            match file_system.symlink(&to_path, link, to.as_ref())? {
+                Some(unit) => units.push(unit),
+                None => input.record_unchanged(&to_path)?,
+            }
         }
 
         Ok(units)

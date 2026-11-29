@@ -49,6 +49,12 @@ pub fn permissions_differ(from: &Metadata, to: &Metadata) -> bool {
     from.permissions().mode() & MASK != to.permissions().mode() & MASK
 }
 
+/// The permission bits of the given metadata.
+pub fn mode(meta: &Metadata) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    Some(meta.permissions().mode() & 0o7777)
+}
+
 /// Copy the permissions of `from` onto `to`.
 pub fn copy_permissions(from: &Path, to: &Path) -> Result<()> {
     use std::fs;

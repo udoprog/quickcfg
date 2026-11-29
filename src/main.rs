@@ -4,13 +4,15 @@ use directories::BaseDirs;
 use quickcfg::{
     Config, DiskState, FileSystem, Load, Save, State, Timestamp, environment as e,
     facts::Facts,
-    git, hierarchy,
-    opts::{self, Opts},
-    packages, stage,
-    system::{self, SystemInput},
-    unit::{self, Unit, UnitAllocator, UnitInput},
+    git,
+    hierarchy::{self, Data},
+    opts::{self, Opts, PlanFormat},
+    packages,
+    plan::{Plan, PlanInput},
+    stage, system,
+    unit::{SystemUnit, UnitAllocator, UnitInput},
 };
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
@@ -78,7 +80,12 @@ fn try_main() -> Result<(), Error> {
         log::set_max_level(log::LevelFilter::Info);
     }
 
+    if opts.dry_run() && opts.init.is_some() {
+        bail!("--init cannot be used with --plan");
+    }
+
     if !root.is_dir()
+        && !opts.dry_run()
         && opts.init.is_none()
         && opts.prompt(
             "No configuration directory, would you like to set it up?",
@@ -101,7 +108,7 @@ fn try_main() -> Result<(), Error> {
         bail!("Missing configuration directory: {}", root.display());
     }
 
-    if !state_dir.is_dir() {
+    if !opts.dry_run() && !state_dir.is_dir() {
         fs::create_dir(&state_dir).with_context(|| {
             anyhow!("Failed to create state directory: {}", state_dir.display())
         })?;
@@ -117,7 +124,7 @@ fn try_main() -> Result<(), Error> {
         Err(err) => {
             log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
 
-            if !opts.prompt("Remove it?", true)? {
+            if !opts.dry_run() && !opts.prompt("Remove it?", true)? {
                 return Ok(());
             }
 
@@ -137,6 +144,10 @@ fn try_main() -> Result<(), Error> {
         &state_dir,
         &mut state,
     );
+
+    if opts.dry_run() {
+        return result;
+    }
 
     if let Some(serialized) = state.serialize() {
         log::trace!("Writing state: {}", state_path.display());
@@ -164,20 +175,18 @@ fn try_apply_config(
     state_dir: &Path,
     state: &mut State<'_>,
 ) -> Result<(), Error> {
-    use rayon::prelude::*;
-
     let pool = rayon::ThreadPoolBuilder::new()
         .build()
         .with_context(|| anyhow!("Failed to construct thread pool"))?;
 
-    if !try_update_config(git_system, opts, config, now, root, state)? {
+    if opts.dry_run() {
+        log::info!("Dry run: not checking for configuration updates");
+    } else if !try_update_config(git_system, opts, config, now, root, state)? {
         // if we only want to run on updates, exit now.
         if opts.updates_only {
             return Ok(());
         }
-    }
-
-    if opts.updates_only {
+    } else if opts.updates_only {
         log::info!("Updated found, running...");
     }
 
@@ -191,12 +200,6 @@ fn try_apply_config(
     let allocator = UnitAllocator::default();
 
     let file_system = FileSystem::new(opts, state_dir, &allocator, &data);
-
-    // post-hook for all systems, mapped by id.
-    let mut post_systems = HashMap::new();
-    let mut all_units = Vec::new();
-    let mut pre_systems = Vec::new();
-    let mut errors = Vec::new();
 
     // translate systems that needs translation.
     let systems = {
@@ -217,9 +220,10 @@ fn try_apply_config(
         out
     };
 
-    pool.install(|| {
-        let res = systems.par_iter().map(|system| {
-            let res = system.apply(SystemInput {
+    let (plan, errors) = pool.install(|| {
+        Plan::build(
+            &systems,
+            PlanInput {
                 root,
                 base_dirs,
                 facts: &facts,
@@ -232,158 +236,148 @@ fn try_apply_config(
                 now,
                 opts,
                 git_system,
-            });
-
-            match res {
-                Ok(units) => Ok((system, units)),
-                Err(e) => Err((system, e)),
-            }
-        });
-
-        // Collect all units and map out a unit id to each system that can be used as a dependency.
-        for res in res.collect::<Vec<_>>() {
-            let (system, mut units) = match res {
-                Ok(result) => result,
-                Err((system, e)) => {
-                    errors.push((system, e));
-                    continue;
-                }
-            };
-
-            if !system.requires().is_empty() {
-                // Unit that all contained units depend on.
-                // This unit finishes _before_ any unit in the system.
-                let pre = allocator.unit(Unit::System);
-
-                for unit in &mut units {
-                    unit.dependencies.push(unit::Dependency::Unit(pre.id));
-                }
-
-                pre_systems.push((pre, system::Dependency::Transitive(system.requires())));
-            }
-
-            if let Some(system_id) = system.id() {
-                if units.is_empty() {
-                    // If system is empty, there is nothing to depend on.
-                    post_systems
-                        .insert(system_id, system::Dependency::Transitive(system.requires()));
-                    continue;
-                }
-
-                // Unit that other systems depend on.
-                // This unit finishes _after_ all units in the system have finished.
-                // System units depend on all units it contains.
-                let mut post = allocator.unit(Unit::System);
-                post.dependencies
-                    .extend(units.iter().map(|u| unit::Dependency::Unit(u.id)));
-                post_systems.insert(system_id, system::Dependency::Direct(post.id));
-                all_units.push(post);
-            }
-
-            all_units.extend(units);
-        }
-    });
+            },
+        )
+    })?;
 
     file_system.validate()?;
 
     if !errors.is_empty() {
-        for (system, e) in errors.into_iter() {
-            log::error!("System failed: {}", system);
-            report_error(e);
+        for e in errors {
+            log::error!("System failed: {}", e.system);
+            report_error(e.error);
         }
 
         bail!("Failed to run all systems");
     }
 
-    // Wire up systems that have requires.
-    for (mut pre, depend) in pre_systems {
-        pre.dependencies.extend(depend.resolve(&post_systems));
-        all_units.push(pre);
+    if opts.dry_run() {
+        return print_plan(&plan, opts, &data, state);
     }
 
-    // Schedule all units into stages that can be run independently in parallel.
-    let mut scheduler = stage::Stager::new(all_units);
+    execute(
+        &pool, plan, config, now, &data, &packages, state, git_system,
+    )
+}
 
+/// Print the plan in the requested format.
+fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Result<(), Error> {
+    use std::io::Write;
+
+    let report = plan.report(data, state)?;
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+
+    match opts.plan_format.unwrap_or_default() {
+        PlanFormat::Text => report.write_text(&mut out)?,
+        PlanFormat::Json => {
+            serde_json::to_writer_pretty(&mut out, &report)?;
+            writeln!(out)?;
+        }
+    }
+
+    Ok(())
+}
+
+/// Run every stage of the plan in order.
+///
+/// A unit runs only once all of its dependencies have run successfully.
+#[allow(clippy::too_many_arguments)]
+fn execute(
+    pool: &rayon::ThreadPool,
+    plan: Plan,
+    config: &Config,
+    now: Timestamp,
+    data: &Data,
+    packages: &packages::Provider,
+    state: &mut State<'_>,
+    git_system: &dyn git::GitSystem,
+) -> Result<(), Error> {
+    use rayon::prelude::*;
+
+    let mut provided = HashSet::new();
     let mut errors = Vec::new();
-    let mut i = 0;
+    let mut skipped = Vec::new();
 
-    // Note: convert into a scoped pool that feeds units to be scheduled.
-    pool.install(|| {
-        while let Some(stage) = scheduler.stage() {
-            i += 1;
+    for (i, stage) in (1usize..).zip(plan.schedule.stages) {
+        let (ready, blocked): (Vec<SystemUnit>, Vec<SystemUnit>) = stage
+            .units
+            .into_iter()
+            .partition(|u| u.dependencies.iter().all(|d| provided.contains(d)));
 
-            if log::log_enabled!(log::Level::Trace) {
-                log::trace!(
-                    "Running stage #{} ({} unit(s)) (thread_local: {})",
-                    i,
-                    stage.units.len(),
-                    stage.thread_local
-                );
+        skipped.extend(blocked);
 
-                for (i, unit) in stage.units.iter().enumerate() {
-                    log::trace!("{:2}: {}", i, unit);
-                }
-            }
+        if log::log_enabled!(log::Level::Trace) {
+            log::trace!(
+                "Running stage #{} ({} unit(s)) (thread_local: {})",
+                i,
+                ready.len(),
+                stage.thread_local
+            );
 
-            if stage.thread_local {
-                for unit in stage.units {
-                    let mut s = State::new(config, now);
-
-                    match unit.apply(UnitInput {
-                        data: &data,
-                        packages: &packages,
-                        read_state: state,
-                        state: &mut s,
-                        now,
-                        git_system,
-                    }) {
-                        Ok(()) => {
-                            scheduler.mark(unit);
-                        }
-                        Err(e) => {
-                            errors.push((unit, e));
-                        }
-                    }
-
-                    state.extend(s);
-                }
-
-                continue;
-            }
-
-            let results = stage
-                .units
-                .into_par_iter()
-                .map(|unit| {
-                    let mut s = State::new(config, now);
-
-                    let res = unit.apply(UnitInput {
-                        data: &data,
-                        packages: &packages,
-                        read_state: state,
-                        state: &mut s,
-                        now,
-                        git_system,
-                    });
-
-                    (res, unit, s)
-                })
-                .collect::<Vec<_>>();
-
-            for (res, unit, s) in results {
-                match res {
-                    Ok(()) => {
-                        scheduler.mark(unit);
-                    }
-                    Err(e) => {
-                        errors.push((unit, e));
-                    }
-                }
-
-                state.extend(s);
+            for (i, unit) in ready.iter().enumerate() {
+                log::trace!("{:2}: {}", i, unit);
             }
         }
-    });
+
+        let results = if stage.thread_local {
+            let mut results = Vec::with_capacity(ready.len());
+
+            for unit in ready {
+                let mut s = State::new(config, now);
+
+                let res = unit.apply(UnitInput {
+                    data,
+                    packages,
+                    read_state: state,
+                    state: &mut s,
+                    now,
+                    git_system,
+                });
+
+                state.extend(s);
+                results.push((res, unit));
+            }
+
+            results
+        } else {
+            let results = pool.install(|| {
+                ready
+                    .into_par_iter()
+                    .map(|unit| {
+                        let mut s = State::new(config, now);
+
+                        let res = unit.apply(UnitInput {
+                            data,
+                            packages,
+                            read_state: state,
+                            state: &mut s,
+                            now,
+                            git_system,
+                        });
+
+                        (res, unit, s)
+                    })
+                    .collect::<Vec<_>>()
+            });
+
+            let mut out = Vec::with_capacity(results.len());
+
+            for (res, unit, s) in results {
+                state.extend(s);
+                out.push((res, unit));
+            }
+
+            out
+        };
+
+        for (res, unit) in results {
+            match res {
+                Ok(()) => stage::provide(&mut provided, &unit),
+                Err(e) => errors.push((unit, e)),
+            }
+        }
+    }
 
     if !errors.is_empty() {
         for (i, (unit, e)) in errors.into_iter().enumerate() {
@@ -394,13 +388,13 @@ fn try_apply_config(
         bail!("Failed to run all units");
     }
 
-    let unscheduled = scheduler.into_unstaged();
+    skipped.extend(plan.schedule.unscheduled);
 
-    if !unscheduled.is_empty() {
+    if !skipped.is_empty() {
         if log::log_enabled!(log::Level::Trace) {
             log::trace!("Unable to schedule the following units:");
 
-            for (i, unit) in unscheduled.into_iter().enumerate() {
+            for (i, unit) in skipped.into_iter().enumerate() {
                 log::trace!("{:2}: {}", i, unit);
             }
         }

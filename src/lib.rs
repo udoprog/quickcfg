@@ -37,6 +37,14 @@
 //! qc --paths
 //! ```
 //!
+//! To see what would change, with content diffs and the order things run in,
+//! without changing anything (`--plan-format json` for a machine-readable
+//! plan):
+//!
+//! ```bash
+//! qc --plan
+//! ```
+//!
 //! <br>
 //!
 //! ## Features
@@ -334,6 +342,7 @@ pub mod hierarchy;
 pub mod opts;
 mod os;
 pub mod packages;
+pub mod plan;
 mod rustup;
 pub mod stage;
 mod state;

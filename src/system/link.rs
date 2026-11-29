@@ -54,7 +54,11 @@ impl Link {
             link
         };
 
-        units.extend(file_system.symlink(&path, link, m.as_ref())?);
+        match file_system.symlink(&path, link, m.as_ref())? {
+            Some(unit) => units.push(unit),
+            None => input.record_unchanged(&path)?,
+        }
+
         Ok(units)
     }
 }

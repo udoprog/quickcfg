@@ -1,0 +1,816 @@
+//! The execution plan: every unit the systems want to run, wired into a
+//! dependency graph and ordered into stages before anything runs.
+//!
+//! A [Plan] is executed as-is by a normal run, and can be described as a
+//! [Report] for `--plan`.
+
+use crate::{
+    Data, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git, os, packages,
+    stage::{self, Schedule},
+    state::State,
+    system::{self, System, SystemInput},
+    unit::{self, Dependency, SystemUnit, Unit, UnitId},
+};
+use anyhow::{Error, anyhow};
+use directories::BaseDirs;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fmt;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+/// Files larger than this are not read for checksums or content diffs.
+const MAX_CONTENT: u64 = 1 << 20;
+
+/// Inputs needed to plan all systems.
+#[derive(Clone, Copy)]
+pub struct PlanInput<'a, 'f, E>
+where
+    E: e::Environment,
+{
+    pub root: &'a Path,
+    pub base_dirs: Option<&'a BaseDirs>,
+    pub facts: &'a Facts,
+    pub data: &'a Data,
+    pub environment: E,
+    pub packages: &'a packages::Provider,
+    pub allocator: &'a UnitAllocator,
+    pub file_system: &'a FileSystem<'f>,
+    pub state: &'a State<'a>,
+    pub now: Timestamp,
+    pub opts: &'a Opts,
+    pub git_system: &'a dyn git::GitSystem,
+}
+
+/// A system as planned.
+pub struct PlannedSystem {
+    pub id: Option<String>,
+    pub description: String,
+    pub requires: Vec<String>,
+    /// Managed paths which are already up to date.
+    pub unchanged: Vec<PathBuf>,
+}
+
+/// A system which failed to plan.
+pub struct SystemError {
+    pub system: String,
+    pub error: Error,
+}
+
+/// The full execution plan.
+pub struct Plan {
+    pub systems: Vec<PlannedSystem>,
+    pub schedule: Schedule,
+}
+
+impl Plan {
+    /// Plan all the given systems, in parallel on the current rayon pool.
+    ///
+    /// Systems which fail to plan are returned beside the plan of the rest.
+    pub fn build<E>(
+        systems: &[&System],
+        input: PlanInput<'_, '_, E>,
+    ) -> Result<(Plan, Vec<SystemError>), Error>
+    where
+        E: Copy + Send + Sync + e::Environment,
+    {
+        use rayon::prelude::*;
+
+        let allocator = input.allocator;
+
+        let results = systems
+            .par_iter()
+            .map(|system| {
+                let unchanged = Mutex::new(Vec::new());
+
+                let units = system.apply(SystemInput {
+                    root: input.root,
+                    base_dirs: input.base_dirs,
+                    facts: input.facts,
+                    data: input.data,
+                    packages: input.packages,
+                    environment: input.environment,
+                    allocator,
+                    file_system: input.file_system,
+                    state: input.state,
+                    now: input.now,
+                    opts: input.opts,
+                    git_system: input.git_system,
+                    unchanged: &unchanged,
+                })?;
+
+                let unchanged = unchanged
+                    .into_inner()
+                    .map_err(|_| anyhow!("Lock poisoned"))?;
+
+                Ok::<_, Error>((units, unchanged))
+            })
+            .collect::<Vec<_>>();
+
+        let mut planned = Vec::with_capacity(systems.len());
+        let mut errors = Vec::new();
+        let mut post_systems = HashMap::new();
+        let mut pre_systems = Vec::new();
+        let mut all_units = Vec::new();
+
+        for (index, (system, result)) in systems.iter().zip(results).enumerate() {
+            let mut entry = PlannedSystem {
+                id: system.id().map(str::to_owned),
+                description: system.to_string(),
+                requires: system.requires().to_vec(),
+                unchanged: Vec::new(),
+            };
+
+            let (mut units, unchanged) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    errors.push(SystemError {
+                        system: system.to_string(),
+                        error,
+                    });
+                    planned.push(entry);
+                    continue;
+                }
+            };
+
+            entry.unchanged = unchanged;
+            planned.push(entry);
+
+            for unit in &mut units {
+                unit.system = Some(index);
+            }
+
+            if !system.requires().is_empty() {
+                // Finishes before any unit in the system.
+                let mut pre = allocator.unit(Unit::System);
+                pre.system = Some(index);
+
+                for unit in &mut units {
+                    unit.dependencies.push(Dependency::Unit(pre.id));
+                }
+
+                pre_systems.push((pre, system::Dependency::Transitive(system.requires())));
+            }
+
+            if let Some(system_id) = system.id() {
+                if units.is_empty() {
+                    // Nothing to depend on, so depend on what it requires.
+                    post_systems
+                        .insert(system_id, system::Dependency::Transitive(system.requires()));
+                    continue;
+                }
+
+                // Finishes after every unit in the system, for others to depend on.
+                let mut post = allocator.unit(Unit::System);
+                post.system = Some(index);
+                post.dependencies
+                    .extend(units.iter().map(|u| Dependency::Unit(u.id)));
+                post_systems.insert(system_id, system::Dependency::Direct(post.id));
+                all_units.push(post);
+            }
+
+            all_units.extend(units);
+        }
+
+        for (mut pre, depend) in pre_systems {
+            pre.dependencies.extend(depend.resolve(&post_systems));
+            all_units.push(pre);
+        }
+
+        let plan = Plan {
+            systems: planned,
+            schedule: stage::schedule(all_units),
+        };
+
+        Ok((plan, errors))
+    }
+
+    fn units(&self) -> impl Iterator<Item = &SystemUnit> {
+        self.schedule
+            .stages
+            .iter()
+            .flat_map(|s| s.units.iter())
+            .chain(self.schedule.unscheduled.iter())
+    }
+
+    /// Describe what the plan would do, inspecting the filesystem without
+    /// changing it.
+    pub fn report(&self, data: &Data, state: &State<'_>) -> Result<Report, Error> {
+        let mut providers = HashMap::<Dependency, BTreeSet<UnitId>>::new();
+
+        for unit in self.units() {
+            providers
+                .entry(Dependency::Unit(unit.id))
+                .or_default()
+                .insert(unit.id);
+
+            for p in &unit.provides {
+                providers.entry(*p).or_default().insert(unit.id);
+            }
+        }
+
+        let describe = |unit: &SystemUnit| -> Result<UnitReport, Error> {
+            let mut depends_on = BTreeSet::new();
+            let mut missing = Vec::new();
+
+            for d in &unit.dependencies {
+                match providers.get(d) {
+                    Some(ids) => depends_on.extend(ids.iter().copied()),
+                    None => missing.push(dependency_name(d)),
+                }
+            }
+
+            Ok(UnitReport {
+                id: unit.id,
+                system: unit.system,
+                kind: unit.unit().kind(),
+                description: unit.unit().to_string(),
+                thread_local: unit.thread_local,
+                depends_on: depends_on.into_iter().collect(),
+                missing,
+                change: describe_change(unit.unit(), data, state)?,
+            })
+        };
+
+        let mut stages = Vec::with_capacity(self.schedule.stages.len());
+
+        for s in &self.schedule.stages {
+            stages.push(StageReport {
+                thread_local: s.thread_local,
+                units: s.units.iter().map(describe).collect::<Result<_, _>>()?,
+            });
+        }
+
+        let unscheduled = self
+            .schedule
+            .unscheduled
+            .iter()
+            .map(describe)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let systems = self
+            .systems
+            .iter()
+            .map(|s| SystemReport {
+                id: s.id.clone(),
+                description: s.description.clone(),
+                requires: s.requires.clone(),
+                unchanged: s.unchanged.clone(),
+            })
+            .collect::<Vec<_>>();
+
+        let mut summary = BTreeMap::new();
+
+        for unit in stages.iter().flat_map(|s| &s.units).chain(&unscheduled) {
+            if let Some(change) = &unit.change {
+                let count = summary.entry(change.action).or_insert(0usize);
+                *count = count.saturating_add(1);
+            }
+        }
+
+        let unchanged = systems
+            .iter()
+            .fold(0usize, |n, s| n.saturating_add(s.unchanged.len()));
+
+        if unchanged > 0 {
+            summary.insert(Action::Unchanged, unchanged);
+        }
+
+        Ok(Report {
+            systems,
+            stages,
+            unscheduled,
+            summary,
+        })
+    }
+}
+
+fn dependency_name(d: &Dependency) -> String {
+    match d {
+        Dependency::File(id) => format!("file #{id}"),
+        Dependency::Dir(id) => format!("directory #{id}"),
+        Dependency::Unit(id) => format!("unit #{id}"),
+    }
+}
+
+/// What happens to a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Action {
+    /// The path does not exist and is created.
+    Create,
+    /// The contents of an existing file change.
+    Update,
+    /// The contents are unchanged; timestamps and permissions are re-synced.
+    Touch,
+    /// Only the permissions change.
+    Permissions,
+    /// A symlink is created.
+    Link,
+    /// An existing symlink is pointed elsewhere.
+    Relink,
+    /// Nothing changes.
+    Unchanged,
+}
+
+impl Action {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::Create => "create",
+            Action::Update => "update",
+            Action::Touch => "touch",
+            Action::Permissions => "permissions",
+            Action::Link => "link",
+            Action::Relink => "relink",
+            Action::Unchanged => "unchanged",
+        }
+    }
+}
+
+impl fmt::Display for Action {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    File,
+    Dir,
+    Symlink,
+    Other,
+}
+
+/// Metadata of a path, before or after.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Meta {
+    pub kind: Kind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
+    /// Permission bits, where the platform has them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub link: Option<PathBuf>,
+    /// FxHash64 of the contents, as hex.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checksum: Option<String>,
+}
+
+impl Meta {
+    fn new(kind: Kind) -> Self {
+        Meta {
+            kind,
+            size: None,
+            mode: None,
+            link: None,
+            checksum: None,
+        }
+    }
+}
+
+/// Contents before and after, for a content diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
+pub enum Content {
+    Text { old: Option<String>, new: String },
+    Binary,
+}
+
+/// The change to one path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Change {
+    pub path: PathBuf,
+    pub action: Action,
+    pub old: Option<Meta>,
+    pub new: Option<Meta>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub content: Option<Content>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnitReport {
+    pub id: UnitId,
+    pub system: Option<usize>,
+    pub kind: &'static str,
+    pub description: String,
+    pub thread_local: bool,
+    pub depends_on: Vec<UnitId>,
+    /// Dependencies no unit provides.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub change: Option<Change>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct StageReport {
+    pub thread_local: bool,
+    pub units: Vec<UnitReport>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SystemReport {
+    pub id: Option<String>,
+    pub description: String,
+    pub requires: Vec<String>,
+    pub unchanged: Vec<PathBuf>,
+}
+
+/// A description of what a plan would do.
+#[derive(Debug, Serialize)]
+pub struct Report {
+    pub systems: Vec<SystemReport>,
+    pub stages: Vec<StageReport>,
+    /// Units which can never run, since a dependency is never provided.
+    pub unscheduled: Vec<UnitReport>,
+    /// Number of paths per action.
+    pub summary: BTreeMap<Action, usize>,
+}
+
+impl Report {
+    fn units(&self) -> impl Iterator<Item = &UnitReport> {
+        self.stages
+            .iter()
+            .flat_map(|s| s.units.iter())
+            .chain(self.unscheduled.iter())
+    }
+
+    /// Write the report as plain text.
+    pub fn write_text(&self, out: &mut dyn Write) -> io::Result<()> {
+        for (index, system) in self.systems.iter().enumerate() {
+            write!(out, "system #{index}: {}", system.description)?;
+
+            if !system.requires.is_empty() {
+                write!(out, " (requires: {})", system.requires.join(", "))?;
+            }
+
+            writeln!(out)?;
+
+            for unit in self.units().filter(|u| u.system == Some(index)) {
+                match &unit.change {
+                    Some(change) => {
+                        write!(out, "  {:<11} {}", change.action, change.path.display())?;
+                        write_meta_change(out, change)?;
+                        writeln!(out)?;
+                    }
+                    None if unit.kind != "System" => {
+                        writeln!(out, "  {:<11} {}", "run", unit.description)?;
+                    }
+                    None => {}
+                }
+            }
+
+            if !system.unchanged.is_empty() {
+                writeln!(
+                    out,
+                    "  {:<11} {} path(s)",
+                    Action::Unchanged,
+                    system.unchanged.len()
+                )?;
+            }
+        }
+
+        writeln!(out)?;
+        writeln!(out, "stages:")?;
+
+        for (index, stage) in (1usize..).zip(&self.stages) {
+            let kind = if stage.thread_local {
+                "thread-local"
+            } else {
+                "parallel"
+            };
+
+            write!(out, "  {index}. {kind}:")?;
+
+            for unit in &stage.units {
+                write!(out, " #{}", unit.id)?;
+            }
+
+            writeln!(out)?;
+        }
+
+        writeln!(out)?;
+        writeln!(out, "units:")?;
+
+        for unit in self.units() {
+            write!(out, "  #{} {}", unit.id, unit.description)?;
+
+            if let Some(system) = unit.system {
+                write!(out, " [system #{system}]")?;
+            }
+
+            if !unit.depends_on.is_empty() {
+                let deps = unit
+                    .depends_on
+                    .iter()
+                    .map(|id| format!("#{id}"))
+                    .collect::<Vec<_>>();
+                write!(out, " <- {}", deps.join(", "))?;
+            }
+
+            if !unit.missing.is_empty() {
+                write!(out, " (never provided: {})", unit.missing.join(", "))?;
+            }
+
+            writeln!(out)?;
+        }
+
+        for unit in self.units() {
+            let Some(change) = &unit.change else {
+                continue;
+            };
+
+            match &change.content {
+                Some(Content::Text { old, new }) => {
+                    let path = change.path.display().to_string();
+                    let old = old.as_deref().unwrap_or("");
+                    let diff = similar::TextDiff::from_lines(old, new.as_str());
+
+                    if diff.ratio() < 1.0 {
+                        writeln!(out)?;
+                        write!(
+                            out,
+                            "{}",
+                            diff.unified_diff().context_radius(3).header(&path, &path)
+                        )?;
+                    }
+                }
+                Some(Content::Binary) => {
+                    writeln!(out)?;
+                    writeln!(out, "binary file changed: {}", change.path.display())?;
+                }
+                None => {}
+            }
+        }
+
+        writeln!(out)?;
+
+        let counts = self
+            .summary
+            .iter()
+            .map(|(action, count)| format!("{count} {action}"))
+            .collect::<Vec<_>>();
+
+        let units = self.units().filter(|u| u.kind != "System").count();
+
+        write!(
+            out,
+            "summary: {} unit(s) in {} stage(s)",
+            units,
+            self.stages.len()
+        )?;
+
+        if !counts.is_empty() {
+            write!(out, "; paths: {}", counts.join(", "))?;
+        }
+
+        writeln!(out)?;
+
+        if !self.unscheduled.is_empty() {
+            writeln!(
+                out,
+                "warning: {} unit(s) can never be scheduled",
+                self.unscheduled.len()
+            )?;
+        }
+
+        Ok(())
+    }
+}
+
+fn write_meta_change(out: &mut dyn Write, change: &Change) -> io::Result<()> {
+    let old = change.old.as_ref();
+    let new = change.new.as_ref();
+
+    if let Some(link) = new.and_then(|m| m.link.as_ref()) {
+        match old.and_then(|m| m.link.as_ref()) {
+            Some(old) => write!(out, " ({} -> {})", old.display(), link.display())?,
+            None => write!(out, " -> {}", link.display())?,
+        }
+
+        return Ok(());
+    }
+
+    let mut parts = Vec::new();
+
+    match (old.and_then(|m| m.size), new.and_then(|m| m.size)) {
+        (Some(a), Some(b)) if a != b => parts.push(format!("{a} -> {b} bytes")),
+        (None, Some(b)) => parts.push(format!("{b} bytes")),
+        _ => {}
+    }
+
+    match (old.and_then(|m| m.mode), new.and_then(|m| m.mode)) {
+        (Some(a), Some(b)) if a != b => parts.push(format!("mode {a:o} -> {b:o}")),
+        (None, Some(b)) => parts.push(format!("mode {b:o}")),
+        _ => {}
+    }
+
+    if !parts.is_empty() {
+        write!(out, " ({})", parts.join(", "))?;
+    }
+
+    Ok(())
+}
+
+/// Describe what the given unit does to the filesystem, if anything.
+fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option<Change>, Error> {
+    let change = match unit {
+        Unit::CopyFile(u) => {
+            let (new, new_bytes) = inspect_source(&u.from)?;
+            let (old, old_bytes) = inspect(&u.to)?;
+            let action = content_action(old.as_ref(), &new);
+            let content = content(old_bytes.as_deref(), new_bytes.as_deref());
+            file_change(&u.to, action, old, new, content)
+        }
+        Unit::CopyTemplate(u) => {
+            let (source, _) = inspect_source(&u.from)?;
+            let (old, old_bytes) = inspect(&u.to)?;
+            let (template, values) = u.load(data)?;
+
+            if u.to_exists && state.is_hash_fresh(&u.id(), (&values, &template))? {
+                let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
+                new.mode = source.mode;
+                return Ok(Some(file_change(&u.to, Action::Touch, old, new, None)));
+            }
+
+            let rendered = u.render(&template, &values)?;
+
+            let new = Meta {
+                kind: Kind::File,
+                size: u64::try_from(rendered.len()).ok(),
+                mode: source.mode,
+                link: None,
+                checksum: Some(checksum(&rendered)),
+            };
+
+            let action = content_action(old.as_ref(), &new);
+            let content = content(old_bytes.as_deref(), Some(&rendered));
+            file_change(&u.to, action, old, new, content)
+        }
+        Unit::CopyPermissions(u) => {
+            let (source, _) = inspect_source(&u.from)?;
+            let (old, _) = inspect(&u.to)?;
+            let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
+            new.mode = source.mode;
+            file_change(&u.to, Action::Permissions, old, new, None)
+        }
+        Unit::Symlink(u) => {
+            let (old, _) = inspect(&u.path)?;
+            let mut new = Meta::new(Kind::Symlink);
+            new.link = Some(u.link.clone());
+            let action = if u.remove {
+                Action::Relink
+            } else {
+                Action::Link
+            };
+            file_change(&u.path, action, old, new, None)
+        }
+        Unit::CreateDir(unit::CreateDir(path)) => Change {
+            path: path.clone(),
+            action: Action::Create,
+            old: None,
+            new: Some(Meta::new(Kind::Dir)),
+            content: None,
+        },
+        Unit::Download(u) => {
+            let (old, _) = inspect(&u.path)?;
+
+            let action = match &old {
+                Some(m) if m.kind == Kind::File => Action::Unchanged,
+                _ => Action::Create,
+            };
+
+            file_change(&u.path, action, old, Meta::new(Kind::File), None)
+        }
+        Unit::AddMode(u) => {
+            let (old, _) = inspect(&u.path)?;
+            let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
+
+            if let Some(mode) = new.mode {
+                new.mode = Some(mode | u.unix_mode());
+            }
+
+            file_change(&u.path, Action::Permissions, old, new, None)
+        }
+        _ => return Ok(None),
+    };
+
+    Ok(Some(change))
+}
+
+fn file_change(
+    path: &Path,
+    action: Action,
+    old: Option<Meta>,
+    new: Meta,
+    content: Option<Content>,
+) -> Change {
+    Change {
+        path: path.to_owned(),
+        action,
+        old,
+        new: Some(new),
+        content,
+    }
+}
+
+fn content_action(old: Option<&Meta>, new: &Meta) -> Action {
+    match old {
+        None => Action::Create,
+        Some(old) if old.checksum.is_some() && old.checksum == new.checksum => Action::Touch,
+        Some(_) => Action::Update,
+    }
+}
+
+fn content(old: Option<&[u8]>, new: Option<&[u8]>) -> Option<Content> {
+    let new = new?;
+
+    let text = |bytes: &[u8]| {
+        if bytes.contains(&0) {
+            return None;
+        }
+
+        std::str::from_utf8(bytes).ok().map(str::to_owned)
+    };
+
+    let Some(new) = text(new) else {
+        return Some(Content::Binary);
+    };
+
+    let old = match old {
+        Some(old) => match text(old) {
+            Some(old) => Some(old),
+            None => return Some(Content::Binary),
+        },
+        None => None,
+    };
+
+    Some(Content::Text { old, new })
+}
+
+fn checksum(bytes: &[u8]) -> String {
+    use std::hash::Hasher;
+
+    let mut hasher = fxhash::FxHasher64::default();
+    hasher.write(bytes);
+    format!("{:016x}", hasher.finish())
+}
+
+/// Inspect a path without following symlinks, reading the contents of small
+/// regular files.
+fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
+    let Some(m) = FileSystem::try_open_meta(path)? else {
+        return Ok((None, None));
+    };
+
+    let ty = m.file_type();
+
+    let kind = if ty.is_symlink() {
+        Kind::Symlink
+    } else if ty.is_dir() {
+        Kind::Dir
+    } else if ty.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    };
+
+    let mut meta = Meta::new(kind);
+    meta.mode = os::mode(&m);
+
+    let mut bytes = None;
+
+    match kind {
+        Kind::Symlink => {
+            meta.link = Some(fs::read_link(path)?);
+            meta.mode = None;
+        }
+        Kind::File => {
+            meta.size = Some(m.len());
+
+            if m.len() <= MAX_CONTENT {
+                let content = fs::read(path)
+                    .map_err(|e| anyhow!("failed to read: {}: {}", path.display(), e))?;
+                meta.checksum = Some(checksum(&content));
+                bytes = Some(content);
+            }
+        }
+        _ => {}
+    }
+
+    Ok((Some(meta), bytes))
+}
+
+fn inspect_source(path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
+    match inspect(path)? {
+        (Some(meta), bytes) => Ok((meta, bytes)),
+        (None, _) => Err(anyhow!("missing source: {}", path.display())),
+    }
+}
+
+#[cfg(test)]
+mod tests;

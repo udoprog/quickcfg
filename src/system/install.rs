@@ -36,6 +36,7 @@ impl Install {
             data,
             allocator,
             state,
+            opts,
             ..
         } = input;
 
@@ -96,11 +97,17 @@ impl Install {
 
         let mut to_install = all_packages.iter().cloned().collect::<HashSet<_>>();
 
-        for package in package_manager.list_packages()? {
-            to_install.remove(&package.name);
+        // Listing can refresh package metadata over the network.
+        let checked = !opts.dry_run();
+
+        if checked {
+            for package in package_manager.list_packages()? {
+                to_install.remove(&package.name);
+            }
         }
 
-        let to_install = to_install.into_iter().collect();
+        let mut to_install = to_install.into_iter().collect::<Vec<_>>();
+        to_install.sort();
 
         // thread-local if package manager requires user interaction.
         let thread_local = package_manager.needs_interaction();
@@ -110,6 +117,7 @@ impl Install {
             all_packages,
             to_install,
             id,
+            checked,
         });
 
         // NB: sometimes requires user input.

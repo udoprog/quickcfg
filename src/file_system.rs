@@ -1,6 +1,5 @@
 //! Thread-safe utilities for creating files and directories.
-//! use std::collections::HashMap;
-//!
+
 use crate::hierarchy::Data;
 use crate::opts::Opts;
 use crate::os;
@@ -175,6 +174,7 @@ impl<'a> FileSystem<'a> {
                 from: from.to_owned(),
                 from_modified,
                 to: to.to_owned(),
+                to_exists: to_meta.is_some(),
             })
         };
 
