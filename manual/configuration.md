@@ -85,6 +85,9 @@ Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and the entries of
 * `$NAME`, replaced with the environment variable `NAME` (upper case letters
   and `_`): `db/users/$USER.yml`.
 
+An empty `{}`, a missing `}`, or a `$` not followed by such a name makes the
+configuration fail to load.
+
 Paths can't be absolute: they always land under the configuration root or
 your home directory, even when a variable holds an absolute path.
 
