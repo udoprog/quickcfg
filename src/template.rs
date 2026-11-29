@@ -99,10 +99,10 @@ impl Template {
         ) -> Result<(usize, &str), Error> {
             let (start, _) = it.next().ok_or_else(|| anyhow!("missing char"))?;
 
-            while let Some((index, c)) = it.next() {
+            for (index, c) in it {
                 if c == '}' {
-                    let (end, _) = it.next().ok_or_else(|| anyhow!("missing char"))?;
-                    return Ok((end, &input[start..index]));
+                    // '}' is a single byte, so the template continues right after it.
+                    return Ok((index + 1, &input[start..index]));
                 }
             }
 
@@ -244,6 +244,24 @@ mod tests {
     use super::{Part, Template};
     use crate::facts::Facts;
     use std::collections::HashMap;
+
+    #[test]
+    fn test_parse_trailing_variable() {
+        let t = Template::parse("db/{distro}").unwrap();
+
+        assert_eq!(
+            t.parts,
+            vec![Static("db/".to_string()), Variable("distro".to_string())]
+        );
+
+        let facts = Facts::new(vec![("distro".to_string(), "fedora".to_string())]);
+        let environment: HashMap<String, String> = HashMap::new();
+
+        assert_eq!(
+            t.render(&facts, &environment, |_| Ok(())).unwrap(),
+            Some("db/fedora".to_string())
+        );
+    }
 
     #[test]
     fn test_parse_template() {
