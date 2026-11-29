@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+    - '[0-9]+.[0-9]+.[0-9]+*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, such as 0.6.4'
+        required: true
+        type: string
+
+env:
+  VERSION: ${{github.event.inputs.version || github.ref_name}}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+        - {os: windows-latest, platform: x86_64-windows}
+        - {os: macos-latest, platform: aarch64-macos}
+        - {os: ubuntu-latest, platform: x86_64-linux}
+    steps:
+    - uses: actions/checkout@v7
+    - uses: dtolnay/rust-toolchain@stable
+    - uses: Swatinem/rust-cache@v2
+    - run: cargo build --release
+    - name: Package
+      if: runner.os != 'Windows'
+      run: |
+        mkdir dist
+        tar -czf "dist/quickcfg-$VERSION-${{matrix.platform}}.tar.gz" -C target/release qc
+    - name: Package
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        New-Item -ItemType Directory dist
+        Compress-Archive -Path target/release/qc.exe -DestinationPath "dist/quickcfg-$env:VERSION-${{matrix.platform}}.zip"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: dist-${{matrix.os}}
+        path: dist
+
+  publish:
+    permissions:
+      contents: write
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/download-artifact@v8
+      with: {pattern: dist-*, path: dist, merge-multiple: true}
+    - run: gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --title "$VERSION" --verify-tag dist/* || gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber dist/*
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

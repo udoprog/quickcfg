@@ -1,0 +1,149 @@
+# Systems
+
+Each entry under `systems` in [`quickcfg.yml`](configuration.md) has a
+`type` naming one of the systems below.
+
+## `copy-dir`
+
+Copies a directory recursively.
+
+```yaml
+type: copy-dir
+from: ./some/dir
+to: home://some/dir
+templates: false
+```
+
+Will copy a directory recursively.
+
+## `link-dir`
+
+Links a directory recursively.
+
+```yaml
+type: link-dir
+# Directory to link from.
+from: ./some/dir
+# Directory to link towards.
+to: home://some/dir
+```
+
+Will create the corresponding directory structure, but all files will be symbolic links.
+
+## `git-sync`
+
+System that syncs a single git repository to some path.
+
+```yaml
+type: git-sync
+# Where to clone.
+path: home://.oh-my-zsh
+# Remote to clone.
+remote: https://github.com/robbyrussell/oh-my-zsh.git
+# Refresh once per day.
+refresh: 1d
+```
+
+## `install`
+
+Compares the set of installed packages, with a set of packages from the hierarchy to install and
+installs any that are missing.
+
+Will use `sudo` if needed to install packages.
+
+```yaml
+type: install
+# The provider of the package manager to use.
+provider: pip3
+# Hierarchy key to lookup for packages to install.
+key: pip3::packages
+```
+
+The simplest example of this system is the one that uses the primary provider:
+
+```yaml
+systems:
+  - type: install
+```
+
+This will look up packages under the `packages` key and install it using the primary provider for
+the system that you are currently running.
+
+These are the supported providers:
+
+ * `debian`: For Debian-based systems. This is a _primary_ provider.
+ * `pip`: The Python 2 package manager.
+ * `pip3`: The Python 3 package manager.
+ * `gem`: The Ruby package manager.
+ * `cargo`: Install packages using `cargo`.
+ * `rust components`: Rust components using `rustup`.
+   * Key: `rust::components`
+ * `rust toolchains`: Rust toolchains using `rustup`.
+   * Key: `rust::toolchains`
+
+By default, any _primary_ provider will be the default provider of the system if it can be
+detected.
+
+Explicitly configured providers look up packages based on the hierarchy key `<provider>::packages`.
+Default providers use the key `packages`.
+
+## `download`
+
+Downloads a single file into the given target path.
+
+```yaml
+type: download
+id: plug-vim
+# Url to download the command from.
+url: https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
+# Path to download to.
+path: home://.config/nvim/autoload/plug.vim
+```
+
+The `id` is to uniquely identify that this system has only been run once.
+
+## `download-and-run`
+
+Downloads a script off the internet and runs it once.
+
+```yaml
+type: download-and-run
+id: install-oh-my-zsh
+# Url to download the command from.
+url: https://raw.githubusercontent.com/robbyrussell/oh-my-zsh/master/tools/install.sh
+# Set to `true` if the downloaded command requires interaction. (default: false)
+interactive: true
+# Set to `true` if the command must be run through a shell (`/bin/sh`). (default: false).
+shell: true
+```
+
+The `id` is to uniquely identify that this system has only been run once.
+
+## `link`
+
+Creates a symlink.
+
+```yaml
+type: link
+path: home://.vimrc
+link: .vim/vimrc
+```
+
+This creates a symbolic link at `path` which contains whatever is specified in `link`.
+
+## `only-for`
+
+Limit a set of systems based on a condition.
+
+```yaml
+type: only-for
+os: windows
+systems:
+  # Download and install Rust
+  - type: download-and-run
+    name: rustup-init.exe
+    id: install-rust
+    url: https://win.rustup.rs/x86_64
+    args: ["-y"]
+```
+

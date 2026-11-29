@@ -11,6 +11,7 @@ repository = "https://github.com/udoprog/quickcfg"
 license = "MIT OR Apache-2.0"
 keywords = ["cli"]
 categories = ["command-line-utilities"]
+exclude = ["/site"]
 
 [features]
 default = ["git2"]
