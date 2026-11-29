@@ -156,9 +156,10 @@ common list.
 
 The primary package manager is `debian` on Debian and Ubuntu, `fedora` on
 Fedora and `winget` on Windows, when its command is found. Where there is
-none, an `install` without a `provider` does nothing if it has an `id`, and is
-an error otherwise. An `install` whose provider's command isn't found does
-nothing, and an unknown provider is an error.
+none, an `install` without a `provider` does nothing. An `install` whose provider's
+command isn't found does nothing either. In both cases a warning names the
+missing package manager when the package list isn't empty, and the rest of the
+run carries on. An unknown provider is an error.
 
 `apt` and `dnf` run through `sudo`, so they may ask for your password; they run
 in a stage of their own, one at a time (see [Plans, diffs and the unit

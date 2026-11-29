@@ -3,7 +3,7 @@ use crate::{
     system::SystemInput,
     unit::{self, SystemUnit},
 };
-use anyhow::{Error, anyhow};
+use anyhow::Error;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
@@ -49,14 +49,6 @@ impl Install {
             None => packages.default(),
         };
 
-        let id = self
-            .id
-            .as_deref()
-            .map(|id| id.to_string())
-            .or_else(|| provider.map(|id| id.to_string()))
-            .or_else(|| packages.default().map(|p| p.name().to_string()))
-            .ok_or_else(|| anyhow!("no usable install provider id"))?;
-
         let mut all_packages = BTreeSet::new();
 
         let key = match package_manager.as_deref().and_then(|p| p.key()) {
@@ -69,6 +61,27 @@ impl Install {
 
         all_packages.extend(data.load_first_or_default::<Vec<String>>(&key)?);
 
+        let id = self
+            .id
+            .as_deref()
+            .map(|id| id.to_string())
+            .or_else(|| provider.map(|id| id.to_string()))
+            .or_else(|| packages.default().map(|p| p.name().to_string()));
+
+        let id = match id {
+            Some(id) => id,
+            None => {
+                if !all_packages.is_empty() {
+                    log::warn!(
+                        "Cannot install {} package(s) from `{key}`: no primary package manager found",
+                        all_packages.len()
+                    );
+                }
+
+                return Ok(units);
+            }
+        };
+
         // test if stored hash is stale.
         if state.is_hash_fresh(&id, &all_packages)? {
             log::trace!("Skipping `{id}` since hash is fresh");
@@ -78,17 +91,19 @@ impl Install {
         let package_manager = match package_manager {
             Some(package_manager) => package_manager,
             None => {
-                if !all_packages.is_empty() {
-                    return Ok(units);
-                }
-
                 // warn, because we have packages that we want to install but can't since there is
                 // no package manager.
-                match provider {
-                    Some(provider) => {
-                        log::warn!("No package manager for provider `{provider}` found")
+                if !all_packages.is_empty() {
+                    match provider {
+                        Some(provider) => log::warn!(
+                            "Cannot install {} package(s) from `{key}`: no package manager for provider `{provider}` found",
+                            all_packages.len()
+                        ),
+                        None => log::warn!(
+                            "Cannot install {} package(s) from `{key}`: no primary package manager found",
+                            all_packages.len()
+                        ),
                     }
-                    None => log::warn!("No primary package manager found"),
                 }
 
                 return Ok(units);
