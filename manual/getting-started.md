@@ -15,7 +15,9 @@ The script takes two environment variables:
 * `QUICKCFG_VERSION`: a release tag (such as `0.6.3`) to install instead of
   the latest release.
 
-It tells you if the install directory is not on your `PATH`.
+It tells you if the install directory is not on your `PATH`. Once installed,
+`qc --self-update` replaces it with the newest release (see [Keeping up to
+date](updates.md#updating-qc-itself)).
 
 On Windows, download the zip from the
 [releases](https://github.com/udoprog/quickcfg/releases). On any platform with

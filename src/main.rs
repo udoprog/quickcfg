@@ -10,7 +10,7 @@ use quickcfg::{
     packages,
     plan::{Plan, PlanInput, TextOptions},
     progress::{self, Progress},
-    stage, system,
+    self_update, stage, system,
     unit::{SystemUnit, UnitAllocator, UnitInput},
 };
 use std::collections::HashSet;
@@ -64,6 +64,21 @@ fn try_main() -> Result<(), Error> {
     let base_dirs = BaseDirs::new();
 
     let mut opts = opts::opts()?;
+
+    if opts.self_update {
+        log::set_max_level(if opts.debug {
+            log::LevelFilter::Trace
+        } else {
+            log::LevelFilter::Info
+        });
+
+        return self_update::run(self_update::SelfUpdate {
+            force: opts.force,
+            plan: opts.dry_run(),
+            live: !opts.non_interactive && std::io::stderr().is_terminal(),
+        });
+    }
+
     let root = opts.root(base_dirs.as_ref())?;
 
     let config_path = root.join("quickcfg.yml");

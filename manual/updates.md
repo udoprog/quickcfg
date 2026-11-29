@@ -40,6 +40,26 @@ working git is found the check is skipped with a warning.
 quickcfg talks to git through libgit2, built in by default. Built with
 `--no-default-features` it runs your `git` command instead.
 
+## Updating qc itself
+
+`qc` never updates itself on its own. To replace it with the newest release
+on [GitHub](https://github.com/udoprog/quickcfg/releases), run:
+
+```bash
+qc --self-update
+```
+
+It compares the running version with the latest release, and if that is
+newer downloads the archive for your platform and puts the new `qc` in place
+of the running one. `qc --self-update --plan` only reports the running and
+latest versions; `qc --self-update --force` reinstalls the latest release
+even when you already have it.
+
+It refuses to replace a `qc` installed by a package manager or installer
+(under `/usr` but not `/usr/local`, or under `Program Files` on Windows):
+update that one through whatever installed it. A `qc` built with
+`cargo install` is replaced by the prebuilt release.
+
 ## Checking on every shell
 
 `--updates-only` runs the check and applies the configuration only if it found

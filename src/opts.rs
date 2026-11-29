@@ -20,6 +20,11 @@ pub struct Opts {
     /// Print paths used by quickcfg.
     #[arg(long)]
     pub paths: bool,
+    /// Replace `qc` with the latest release, then exit. With `--plan`, only
+    /// check whether one is available; with `--force`, reinstall it even
+    /// when up to date.
+    #[arg(long)]
+    pub self_update: bool,
     /// When updating configuration, force the update.
     #[arg(long)]
     pub force: bool,

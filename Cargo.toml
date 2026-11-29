@@ -47,6 +47,7 @@ anstream = "1.0.0"
 anstyle = "1.0.14"
 indicatif = "0.18.6"
 minijinja = { version = "3.1.0", features = ["serde"] }
+reinstallme = { version = "0.1.1", features = ["reinstall"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.61.2"

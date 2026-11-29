@@ -41,6 +41,15 @@ anything failed.
 * `-h`, `--help`: print help.
 * `-V`, `--version`: print the version.
 
+## Updating qc
+
+* `--self-update`: replace the running `qc` with the latest release on
+  GitHub, then exit without applying any configuration. It prints whether
+  `qc` is up to date or what it updated from and to. With `--plan` it only
+  checks and reports whether a newer release is available; with `--force` it
+  reinstalls the latest release even when up to date. See [Keeping up to
+  date](updates.md#updating-qc-itself).
+
 ## Environment
 
 * `NO_COLOR`: when set, output is never coloured. Colour is also left out when

@@ -38,6 +38,8 @@
 //! curl -fsSL https://udoprog.github.io/quickcfg/install.sh | sh
 //! ```
 //!
+//! Later, `qc --self-update` replaces it with the newest release.
+//!
 //! A `quickcfg.yml` at the root of your configuration repository describes what to
 //! apply. This one copies `home/` into your home directory, filling in templates
 //! from the data files listed under `hierarchy`, and installs the packages they
@@ -109,6 +111,7 @@ pub mod packages;
 pub mod plan;
 pub mod progress;
 mod rustup;
+pub mod self_update;
 pub mod stage;
 mod state;
 pub mod system;
