@@ -9,7 +9,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Configure your system, quickly!
 #[derive(Parser)]
-#[command(author = "John-John Tedro <udoprog@tedro.se>")]
+#[command(author = "John-John Tedro <udoprog@tedro.se>", version)]
 pub struct Opts {
     /// Run using the given path as a configuration root.
     #[arg(long, name = "dir")]
@@ -55,7 +55,7 @@ pub enum PlanFormat {
 
 /// Parse command-line options.
 pub fn opts() -> Result<Opts> {
-    let opts = Opts::try_parse()?;
+    let opts = Opts::parse();
     Ok(opts)
 }
 

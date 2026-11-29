@@ -39,6 +39,7 @@ anything failed.
   elsewhere at their new target.
 * `--debug`: show detailed logging.
 * `-h`, `--help`: print help.
+* `-V`, `--version`: print the version.
 
 ## Environment
 
