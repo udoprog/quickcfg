@@ -7,7 +7,6 @@ rust-version = "1.97"
 description = "Do basic configuration of a system, declaratively and quickly."
 documentation = "https://docs.rs/quickcfg"
 readme = "README.md"
-homepage = "https://github.com/udoprog/quickcfg"
 repository = "https://github.com/udoprog/quickcfg"
 license = "MIT OR Apache-2.0"
 keywords = ["cli"]
