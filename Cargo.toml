@@ -1,13 +1,13 @@
 [package]
 name = "quickcfg"
-version = "0.6.3"
+version = "0.7.0"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
 rust-version = "1.100"
 description = "Do basic configuration of a system, declaratively and quickly."
 documentation = "https://docs.rs/quickcfg"
-homepage = "https://udoprog.github.io/quickcfg/"
 readme = "README.md"
+homepage = "https://udoprog.github.io/quickcfg/"
 repository = "https://github.com/udoprog/quickcfg"
 license = "MIT OR Apache-2.0"
 keywords = ["cli"]
