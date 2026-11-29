@@ -1,7 +1,46 @@
-# Automatically applying updates
+# Keeping up to date
 
-If you want quickcfg to periodically check your git repositories for updates,
-you can add the following to your `.zshrc` or `.bashrc`:
+Before it applies anything, `qc` checks whether your configuration repository
+has new commits, so a change you push from one machine reaches the others the
+next time they run `qc`.
+
+## How the update check works
+
+The check runs on the first run and then whenever `git_refresh` has passed
+since the last check (three days unless configured in
+[`quickcfg.yml`](configuration.md)):
+
+```yaml
+git_refresh: 1d
+```
+
+It takes a [humantime](https://docs.rs/humantime) duration such as `12h`,
+`1d` or `1week`. When the check is due, `qc`:
+
+1. asks whether to check for updates (`--non-interactive` answers yes);
+2. fetches the current branch from the `origin` remote;
+3. if the fetched commit is not already part of your branch, brings the
+   checkout up to date with it. With `--force` it resets the checkout to the
+   fetched commit instead, throwing away local changes (`git reset --hard`).
+
+Then it applies the configuration as usual. The time of the check is
+recorded in `.state.yml` (see [State and change detection](state.md)), also
+when there was nothing new. Declining the prompt skips the check without
+recording it, so you are asked again next time. A plan (`--plan`) never checks
+for updates.
+
+The check needs the configuration root to be a git repository with an `origin`
+remote; without one the run stops with an error. If no working git is found
+the check is skipped with a warning.
+
+quickcfg talks to git through libgit2, built in by default. Built with
+`--no-default-features` it runs your `git` command instead.
+
+## Checking on every shell
+
+`--updates-only` runs the check and applies the configuration only if it found
+an update; otherwise it exits right away. That makes it cheap enough to put in
+your `.zshrc` or `.bashrc`:
 
 ```bash
 if command -v qc > /dev/null 2>&1; then
@@ -10,12 +49,9 @@ if command -v qc > /dev/null 2>&1; then
 fi
 ```
 
-Every time you open a shell quickcfg will now check if your dotfiles are
-up-to-date.
+Every new shell now checks your dotfiles once `git_refresh` has passed, and
+`upd` applies them on demand.
 
-You control how frequently by setting the `git_refresh` option in
-[`quickcfg.yml`](configuration.md):
-
-```yaml
-git_refresh: 3d
-```
+Repositories other than the configuration root are kept up to date the same
+way by the [`git-sync`](systems.md#git-sync) system, each on its own
+`refresh` interval.

@@ -14,36 +14,58 @@ const INIT: &str = "qc --init <git-url>";
 /// The strengths, as the crate docs give them.
 const STRENGTHS: &[(&str, &str)] = &[
     (
-        "Zero dependencies",
-        "All you need is the qc binary and your configuration repository.",
+        "See it before it happens",
+        "qc --plan shows every path it would create, update or link, with content diffs and the order it runs things in, without changing anything.",
     ),
     (
-        "Blazingly fast",
-        "Multi-threaded, with a simple dependency graph deciding what can run in parallel.",
+        "Fast",
+        "Everything is planned up front into a dependency graph and run in parallel stages, and only what has changed is touched.",
     ),
     (
-        "Flexible but opinionated",
-        "A few powerful primitives, like copy-dir, do a lot of work with very little configuration.",
+        "Small configuration",
+        "A few powerful systems, like copy-dir with templates, do a lot of work with very little configuration.",
     ),
     (
-        "Only what has changed",
-        "Fast checksumming skips unnecessary work, so changes are only applied when they have to be.",
+        "One repository for every machine",
+        "Values are layered per distribution or operating system, with secrets kept out of git.",
     ),
+    (
+        "Keeps itself up to date",
+        "It pulls changes to your configuration before applying it, so what you push from one machine reaches the others.",
+    ),
+    ("A single binary", "Nothing to install beside qc itself."),
 ];
 
-const EXAMPLE: &str = "git_refresh: 1d
-
-hierarchy:
+const EXAMPLE: &str = "hierarchy:
   - secrets.yml
-  - db/common.yml
   - db/{distro}.yml
+  - db/common.yml
 
 systems:
-  - type: install
   - type: copy-dir
-    from: ./home
+    from: home
     to: home://
-    templates: true";
+    templates: true
+  - type: install";
+
+/// `qc --plan` against the example, as the crate docs show it.
+const PLAN: &str = "$ qc --plan
+system #0 install packages using primary provider
+  * run         fedora: install packages (installed set not checked): git, neovim, zsh
+system #1 copy directory from `home` to `home://`
+  ~ update      /home/john/.gitconfig (76 -> 77 bytes)
+      │ @@ -2,4 +2,4 @@
+      │  [user]
+      │      name = John Doe
+      │  [core]
+      │ -    editor = vim
+      │ +    editor = nvim
+  + create      /home/john/.config/nvim
+  + create      /home/john/.config/nvim/init.vim (11 bytes, mode 644)
+      │ @@ -0,0 +1 @@
+      │ +set number
+...
+summary: 4 unit(s) in 3 stage(s); 2 create, 1 update";
 
 #[function_component]
 fn CopyButton(props: &CopyProps) -> Html {
@@ -99,9 +121,10 @@ pub fn Home() -> Html {
                     <h1 class={class::HERO_TITLE}>{ "Your machines, configured. Quickly." }</h1>
                     <p class={class::LEAD}>
                         { "quickcfg reads a declarative configuration from your dotfiles repository \
-                           and brings the machine it runs on in line with it: packages installed, \
-                           files copied, linked and templated, repositories synced. It runs \
-                           everything in parallel and only touches what has changed." }
+                           and brings the machine it runs on in line with it: files copied, linked \
+                           and filled in from templates, packages installed, repositories cloned \
+                           and kept up to date. Run it on every machine you use, and they all end \
+                           up the same, with the differences you asked for." }
                     </p>
                     <Cluster>
                         <Button variant={ButtonVariant::Primary} href="#/manual/">{ "Read the manual" }</Button>
@@ -130,22 +153,6 @@ pub fn Home() -> Html {
                 </Stack>
             </section>
 
-            <section class={class::SECTION}>
-                <Stack gap={Gap::Loose} flush=true>
-                    <SectionHead title={html! { "One file describes it all" }} />
-                    <p>
-                        { "A " }<code>{ "quickcfg.yml" }</code>
-                        { " at the root of your repository names the data hierarchy and the systems \
-                           to apply. This one installs your packages and copies your home directory \
-                           files into place, filling in templates from the hierarchy:" }
-                    </p>
-                    <CodeSnippet code={EXAMPLE} class={classes!(class::TERMINAL, class::COMMAND)} />
-                    <p>
-                        <a href="#/manual/configuration">{ "Configuration →" }</a>
-                    </p>
-                </Stack>
-            </section>
-
             <section class={class::SECTION} id="install">
                 <Stack gap={Gap::Loose} flush=true>
                     <SectionHead title={html! { "Install" }} />
@@ -159,12 +166,31 @@ pub fn Home() -> Html {
                         <code>{ "QUICKCFG_VERSION" }</code>
                         { " to a release tag to pin one. On Windows, download the zip from the " }
                         <a href={format!("{GITHUB}/releases")}>{ "releases" }</a>
-                        { " or build it with cargo." }
+                        { " or build it with cargo:" }
                     </p>
-                    <p>{ "Or build it from source with cargo:" }</p>
                     <Command text={FROM_SOURCE} />
-                    <p>{ "Then point it at your configuration repository:" }</p>
+                </Stack>
+            </section>
+
+            <section class={class::SECTION}>
+                <Stack gap={Gap::Loose} flush=true>
+                    <SectionHead title={html! { "One file describes it all" }} />
+                    <p>
+                        { "A " }<code>{ "quickcfg.yml" }</code>
+                        { " at the root of your configuration repository describes what to apply. \
+                           This one copies " }<code>{ "home/" }</code>
+                        { " into your home directory, filling in templates from the data files \
+                           listed under " }<code>{ "hierarchy" }</code>
+                        { ", and installs the packages they list:" }
+                    </p>
+                    <CodeSnippet code={EXAMPLE} class={classes!(class::TERMINAL, class::COMMAND)} />
+                    <p>{ "Clone it onto a machine:" }</p>
                     <Command text={INIT} />
+                    <p>
+                        { "Then see exactly what it would do, with content diffs, before \
+                           anything changes, and apply it with " }<code>{ "qc" }</code>{ ":" }
+                    </p>
+                    <CodeSnippet code={PLAN} class={classes!(class::TERMINAL, class::COMMAND)} />
                     <p>
                         <a href="#/manual/getting-started">{ "Getting started →" }</a>
                     </p>

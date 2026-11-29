@@ -1,9 +1,11 @@
 # Configuration
 
-Create a repository with a `quickcfg.yml` in its root:
+`quickcfg.yml` sits at the root of your configuration repository and
+describes everything `qc` applies:
 
 ```yaml
 git_refresh: 1d
+package_refresh: 1h
 
 hierarchy:
   - secrets.yml
@@ -11,39 +13,82 @@ hierarchy:
   - db/{distro}.yml
 
 systems:
-  # System to ensure that a set of packages are installed.
+  - type: copy-dir
+    id: dotfiles
+    from: home
+    to: home://
+    templates: true
+  - type: link
+    requires: [dotfiles]
+    path: home://.vimrc
+    link: home://.config/nvim/init.vim
   - type: install
 ```
 
-You also want to add a `.gitignore` file that looks like this:
+Unknown fields are an error, here and in every system, so a typo is reported
+rather than ignored.
 
-```gitignore
-/secrets.yml
-/.state.yml
-/.state
+## Fields
+
+* `hierarchy` (required): the data files to read, in order of priority. Each
+  entry is a [path](#paths) relative to the configuration root and may use
+  facts like `{distro}`; files which don't exist are skipped. See [The
+  hierarchy and facts](hierarchy.md).
+* `systems` (required): what to apply, each an entry with a `type`. See
+  [Systems](systems.md) for every type.
+* `git_refresh` (default `3d`): how often to check the configuration
+  repository for updates. See [Keeping up to date](updates.md).
+* `package_refresh` (default `1h`): how long an unchanged package list counts
+  as installed before [`install`](systems.md#install) asks the package
+  manager again. See [State and change detection](state.md).
+
+Durations are written the way [humantime](https://docs.rs/humantime) reads
+them: `30m`, `12h`, `1d`, `2weeks`.
+
+## Fields every system has
+
+Besides its own fields, every system takes:
+
+* `id`: a name for the system, which other systems can `require`. Some
+  systems also use it to remember what they have done (see each system).
+* `requires`: a list of system ids which must have finished, successfully,
+  before anything in this system runs.
+
+```yaml
+systems:
+  - type: git-sync
+    id: oh-my-zsh
+    path: home://.oh-my-zsh
+    remote: https://github.com/ohmyzsh/ohmyzsh.git
+  - type: copy-dir
+    requires: [oh-my-zsh]
+    from: zsh-custom
+    to: home://.oh-my-zsh/custom
 ```
 
-Then populate `secrets.yml` with your secret information - this you **DO NOT**
-check into git. Any variables you put in here can be used in future templates
-since they are part of the hierarchy.
+Ids that name no system are ignored. Systems without a `requires` run in no
+particular order, except where they touch the same paths: a file is always
+written after the directory it goes in is created, whichever system creates
+it. Two systems which do different things to the same path (one copying a
+file where another links it) are an error. [Plans, diffs and the unit
+graph](plan.md) shows how this ordering works.
 
-The [hierarchy](#hierarchy) specifies a set of files that should be looked for.
-These can use variables like `{distro}`, which will be expanded based on the
-facts known of the system you are running on.
+## Paths
 
-You can use my [dotfiles](https://github.com/udoprog/dotfiles) repository as
-inspiration.
+Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and the entries of
+`hierarchy`) are relative to the configuration root, and can use:
 
-The [systems](systems.md) page details all the systems which are available.
+* `home://` at the start, to be relative to your home directory instead:
+  `home://.config/nvim`.
+* `{name}`, replaced with the [fact](hierarchy.md#facts) `name`:
+  `db/{distro}.yml`.
+* `$NAME`, replaced with the environment variable `NAME` (upper case letters
+  and `_`): `db/users/$USER.yml`.
 
-## Hierarchy
+Paths can't be absolute: they always land under the configuration root or
+your home directory, even when a variable holds an absolute path.
 
-The hierarchy is a collection of files which contain data.
-
-Some systems query the hierarchy for information, like the `key` setting in
-[`install`](systems.md#install). This then determines which packages should be
-installed.
-
-Hierarchy variables can also be made available in
-[templates](templating.md) by adding a `quickcfg:` tag at the top of the
-template.
+If a fact or environment variable used in a path is not set, the path is
+skipped: a hierarchy file is not read, and a system using it does nothing.
+That is how `db/{distro}.yml` drops out on a system whose distribution isn't
+detected. (The exception is [`download`](systems.md#download), which fails.)
