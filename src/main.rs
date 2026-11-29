@@ -507,12 +507,13 @@ fn try_update_config(
         return Ok(false);
     }
 
-    if opts.force {
+    let updated = if opts.force {
         git.force_update().context("Forcing git update")?;
+        true
     } else {
-        git.update().context("Updating git repository")?;
-    }
+        git.update().context("Updating git repository")?
+    };
 
     state.touch("git");
-    Ok(true)
+    Ok(updated)
 }

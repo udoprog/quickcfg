@@ -1,7 +1,7 @@
 //! Git integration using libgit2
 
 use anyhow::{Context as _, Result, anyhow, bail};
-use git2::{ObjectType, Oid, Repository, ResetType};
+use git2::{ErrorCode, ObjectType, Oid, Repository, ResetType, build::CheckoutBuilder};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -77,7 +77,18 @@ impl super::Git for Git2 {
     fn needs_update(&self) -> Result<bool> {
         let head_branch = self.head_branch()?;
 
-        let mut remote = self.repo.find_remote("origin")?;
+        let mut remote = match self.repo.find_remote("origin") {
+            Ok(remote) => remote,
+            Err(e) if e.code() == ErrorCode::NotFound => {
+                log::warn!(
+                    "{}: no `origin` remote, not checking for updates",
+                    self.path.display()
+                );
+                return Ok(false);
+            }
+            Err(e) => return Err(e.into()),
+        };
+
         remote.fetch(&[head_branch.as_str()], None, None)?;
 
         let head = self.rev_parse("HEAD")?;
@@ -105,12 +116,39 @@ impl super::Git for Git2 {
         Ok(())
     }
 
-    fn update(&self) -> Result<()> {
-        // NB: needs --ff-only
+    fn update(&self) -> Result<bool> {
         let fetch_head = self
             .repo
             .find_annotated_commit(self.rev_parse("FETCH_HEAD")?)?;
-        self.repo.merge(&[&fetch_head], None, None)?;
-        Ok(())
+        let (analysis, _) = self.repo.merge_analysis(&[&fetch_head])?;
+
+        if analysis.is_up_to_date() {
+            return Ok(false);
+        }
+
+        if !analysis.is_fast_forward() {
+            log::warn!(
+                "{}: local branch has diverged from `origin`, not updating (use --force to reset to the remote)",
+                self.path.display()
+            );
+            return Ok(false);
+        }
+
+        let target = self
+            .repo
+            .find_object(fetch_head.id(), Some(ObjectType::Commit))?;
+        // Safe checkout: refuses to overwrite local modifications.
+        self.repo
+            .checkout_tree(&target, Some(CheckoutBuilder::new().safe()))?;
+
+        let mut head = self.repo.head()?;
+
+        if head.is_branch() {
+            head.set_target(fetch_head.id(), "quickcfg: fast-forward")?;
+        } else {
+            self.repo.set_head_detached(fetch_head.id())?;
+        }
+
+        Ok(true)
     }
 }

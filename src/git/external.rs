@@ -65,6 +65,31 @@ impl External {
         Ok(command.run_stdout()?.trim().to_string())
     }
 
+    /// Test if the repository has a remote named `origin`.
+    fn has_origin(&self) -> Result<bool, Error> {
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.arg("remote");
+        Ok(command
+            .run_stdout()?
+            .lines()
+            .any(|line| line.trim() == "origin"))
+    }
+
+    /// The branch HEAD points to, or `HEAD` if it is detached.
+    fn head_branch(&self) -> Result<String, Error> {
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(&["symbolic-ref", "-q", "HEAD"]);
+        let output = command.run()?;
+
+        if output.status.success() {
+            return Ok(output.stdout.trim().to_string());
+        }
+
+        Ok(String::from("HEAD"))
+    }
+
     /// Find the merge base between two commits.
     fn merge_base(&self, a: &str, b: &str) -> Result<String, Error> {
         let mut command = self.command.clone();
@@ -80,11 +105,20 @@ impl super::Git for External {
     }
 
     fn needs_update(&self) -> Result<bool, Error> {
+        if !self.has_origin()? {
+            log::warn!(
+                "{}: no `origin` remote, not checking for updates",
+                self.path.display()
+            );
+            return Ok(false);
+        }
+
+        let head_branch = self.head_branch()?;
         let head = self.rev_parse("HEAD")?;
 
         let mut command = self.command.clone();
         command.working_directory(self.path());
-        command.args(&["fetch", "origin", head.as_str()]);
+        command.args(&["fetch", "origin", head_branch.as_str()]);
         command.run_checked()?;
 
         let remote_head = self.rev_parse("FETCH_HEAD")?;
@@ -111,10 +145,32 @@ impl super::Git for External {
         command.run_checked()
     }
 
-    fn update(&self) -> Result<(), Error> {
+    fn update(&self) -> Result<bool, Error> {
+        let head = self.rev_parse("HEAD")?;
+        let fetch_head = self.rev_parse("FETCH_HEAD")?;
+
+        if head == fetch_head {
+            return Ok(false);
+        }
+
+        let base = self.merge_base(&head, &fetch_head)?;
+
+        if base == fetch_head {
+            return Ok(false);
+        }
+
+        if base != head {
+            log::warn!(
+                "{}: local branch has diverged from `origin`, not updating (use --force to reset to the remote)",
+                self.path.display()
+            );
+            return Ok(false);
+        }
+
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["merge", "--ff-only", "FETCH_HEAD"]);
-        command.run_checked()
+        command.run_checked()?;
+        Ok(true)
     }
 }
