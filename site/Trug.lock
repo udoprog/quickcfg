@@ -12,6 +12,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitflags"
+version = "2.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
+
+[[package]]
 name = "cc"
 version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -164,6 +170,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags",
+ "memchr",
+ "pulldown-cmark-escape",
+ "unicase",
+]
+
+[[package]]
+name = "pulldown-cmark-escape"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "007d8adb5ddab6f8e3f491ac63566a7d5002cc7ed73901f72057943fa71ae1ae"
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -202,7 +226,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7510eebcc7808f56f6c3333e21ae54c0a6dd61e7029cf07af2c2f6d2f566e084"
 dependencies = [
  "reinstallme",
- "trug-module",
+ "trug-module 0.1.1",
 ]
 
 [[package]]
@@ -360,6 +384,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "trug-manual"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea863645f4fead1ed0a768277f357d4cb920929e54eadea0828f13ec7bf19b18"
+dependencies = [
+ "musli",
+ "pulldown-cmark",
+ "trug-module 0.2.0",
+]
+
+[[package]]
 name = "trug-module"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -369,11 +404,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "trug-module"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31d1f6ea762f151ce1aa8c9223a1f06100831f5de4a9e12305e7c03eeb781110"
+dependencies = [
+ "musli",
+]
+
+[[package]]
 name = "trug-modules"
 version = "0.0.0"
 dependencies = [
  "reinstallme-trug",
+ "trug-manual",
 ]
+
+[[package]]
+name = "unicase"
+version = "2.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "357cc3acc6a036009fd6c973ed009037c732d60d0b4f6c673e9041497482a28f"
 
 [[package]]
 name = "unicode-ident"

@@ -17,3 +17,12 @@ binary = "qc"
 platforms = ["x86_64-linux", "aarch64-macos"]
 version = "semver"
 windows = { note = ["Windows is not supported by this script; download the zip from the releases", "or run `cargo install quickcfg`."], hint = "use the zip from https://github.com/$repo/releases or cargo install quickcfg" }
+
+# manual.json is rendered from ../manual by the trug-manual module, with the
+# images it embeds from ../gfx, and compiled in through build.rs.
+[[module]]
+package = "trug-manual"
+version = "0.2"
+root = ".."
+read = ["manual/**/*.md", "gfx/**"]
+config = { source = "manual", blob = "https://github.com/udoprog/quickcfg/blob/main/" }

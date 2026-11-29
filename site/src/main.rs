@@ -1,4 +1,5 @@
-//! quickcfg's site: what quickcfg is for, and its manual rendered from `manual/`.
+//! quickcfg's site: what quickcfg is for, and its manual rendered from
+//! `manual/` by the trug-manual module and compiled in.
 
 mod home;
 mod manual;
@@ -20,6 +21,7 @@ use yew::prelude::*;
 
 use sockel::{Cluster, Gap, Justify};
 
+use manual::ManualPage;
 use route::Route;
 
 fn current_route() -> Route {
@@ -38,7 +40,7 @@ fn show(route: &Route) {
     let document = window.document();
 
     if let Some(document) = &document {
-        document.set_title(&route.title());
+        document.set_title(&route.title(trug_manual::include!()));
     }
 
     let target = route
@@ -84,7 +86,9 @@ fn App() -> Html {
 
     let page = match &*route {
         Route::Home { .. } => html! { <home::Home /> },
-        Route::Manual { page, .. } => html! { <manual::Manual route={page.clone()} /> },
+        Route::Manual { page, .. } => html! {
+            <ManualPage manual={trug_manual::include!()} route={AttrValue::from(page.clone())} />
+        },
     };
 
     let in_manual = matches!(&*route, Route::Manual { .. });
@@ -117,5 +121,9 @@ fn App() -> Html {
 }
 
 fn main() {
+    // Decoded before the first render, which then fits in one of yew's frames: past its 16 ms
+    // deadline yew paints before running effects, and a deep link would show the page's top
+    // before scrolling to its heading.
+    let _ = trug_manual::include!();
     yew::Renderer::<App>::new().render();
 }

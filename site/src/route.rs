@@ -1,4 +1,4 @@
-use crate::manual::find;
+use trug_manual::Manual;
 
 /// What the address names. Routes live in the hash, since GitHub Pages has
 /// no fallback for other paths: `#/` is the landing page, `#install` one of
@@ -45,15 +45,46 @@ impl Route {
         }
     }
 
-    pub fn title(&self) -> String {
+    /// The window's title.
+    pub fn title(&self, manual: &Manual) -> String {
         match self {
             Route::Home { .. } => {
                 String::from("quickcfg: apply a base configuration to your machines, quickly")
             }
-            Route::Manual { page, .. } => match find(page) {
+            Route::Manual { page, .. } => match manual.page(page) {
                 Some(page) => format!("{} · quickcfg manual", page.title),
                 None => String::from("Not found · quickcfg manual"),
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Route;
+
+    #[test]
+    fn parses() {
+        assert_eq!(Route::parse(""), Route::Home { anchor: None });
+        assert_eq!(
+            Route::parse("#install"),
+            Route::Home {
+                anchor: Some("install".into())
+            }
+        );
+        assert_eq!(
+            Route::parse("#/manual/"),
+            Route::Manual {
+                page: String::new(),
+                anchor: None
+            }
+        );
+        assert_eq!(
+            Route::parse("#/manual/configuration#hierarchy"),
+            Route::Manual {
+                page: "configuration".into(),
+                anchor: Some("hierarchy".into())
+            }
+        );
     }
 }
