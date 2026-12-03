@@ -1,15 +1,17 @@
 # The hierarchy and facts
 
-The same repository usually configures several machines which mostly agree:
-the same editor settings everywhere, but different packages on Fedora and
-Debian, and a work email on the work laptop. quickcfg keeps those values in
-the *hierarchy*, a list of YAML files layered on top of each other, and keeps
-what you configure in `quickcfg.yml` and your templates the same everywhere.
+One repository often configures several machines that are mostly the same,
+with a few differences: the same editor settings everywhere, different
+packages on Fedora and Debian, and a separate email address on a work laptop.
+
+quickcfg stores those per-machine values in the *hierarchy*—an ordered list of
+YAML files layered on top of each other. Your `quickcfg.yml` and templates
+stay the same on every machine and read whichever values apply there.
 
 ## Hierarchy files
 
-`hierarchy` in [`quickcfg.yml`](configuration.md) lists the files, most
-specific first:
+`hierarchy` in [`quickcfg.yml`](configuration.md) lists the data files from
+most specific to most general:
 
 ```yaml
 hierarchy:
@@ -37,51 +39,51 @@ packages:
   - dnf-plugins-core
 ```
 
-The entries are [paths](configuration.md#paths) relative to the configuration
-root. Files which don't exist are skipped, and so are entries naming a
-[fact](#facts) this machine doesn't have, so `db/{distro}.yml` is simply left
-out where no distribution is detected.
+Each entry is a [path](configuration.md#paths) relative to the configuration
+root. Files that don't exist are skipped, and entries referencing a
+[fact](#facts) this machine doesn't have are skipped too—so `db/{distro}.yml`
+is simply ignored where no Linux distribution is detected.
 
 ## Looking values up
 
-Systems and templates look values up by key, in one of two ways:
+Systems and templates look up keys in the hierarchy in one of two ways:
 
-* **The first match**: the value from the first file in the list which has
-  the key. Earlier files override later ones, so on Fedora the file above
-  gives `packages` from `db/fedora.yml`, and `email` from `db/common.yml`
-  unless `secrets.yml` has one. [`install`](systems.md#install) reads its
-  packages this way, and so do plain template variables.
-* **Every match, as one list**: the values from every file which has the key,
-  in order, with lists flattened into one. Template variables marked
-  `:array` and the [`from-db`](systems.md#from-db) system read values this
-  way.
+* **First match:** returns the value from the first file in the list that
+  defines the key. Earlier files override later ones, so on Fedora the example
+  above gets `packages` from `db/fedora.yml` and `email` from `db/common.yml`
+  (unless `secrets.yml` sets one). [`install`](systems.md#install) and plain
+  template variables work this way.
+* **Every match, as one list:** collects values from every file that defines
+  the key, in order, flattening lists into one. Multi-value template lookups
+  (`:array` in Handlebars, `all.<key>` in Jinja) and the
+  [`from-db`](systems.md#from-db) system work this way.
 
-Keys can reach into nested mappings with dots: `git.email` is `email` inside
-`git`:
+Dotted keys reach into nested mappings. For example, `git.email` reads `email`
+inside `git`:
 
 ```yaml
 git:
   email: john@example.com
 ```
 
-A key can also contain other characters, like the `pip3::packages` keys the
-[`install`](systems.md#install) system uses: `::` is just part of the name.
+Key names can also contain other characters, such as the `pip3::packages` keys
+used by [`install`](systems.md#install): `::` is just part of the key name.
 
 ## Secrets
 
-Keep values which must not be committed, like tokens and private email
-addresses, in a file like `secrets.yml` which `.gitignore` excludes, and list
-it first in `hierarchy`. It is then read like any other file on the machines
-which have it, and skipped on those which don't.
+Keep values that must not be committed—such as API tokens or private email
+addresses—in a git-ignored file like `secrets.yml`, and list it first in
+`hierarchy`. Machines that have the file read its values first; machines
+without it skip it.
 
 ## Facts
 
-Facts are what `qc` detects about the machine it runs on. They fill in
-`{name}` in [paths](configuration.md#paths), including the entries of
-`hierarchy`.
+Facts are small pieces of information `qc` detects about the machine it runs
+on. They fill in `{name}` placeholders in [paths](configuration.md#paths),
+including entries in `hierarchy`.
 
-* `os`: the operating system, as Rust names it: `linux`, `macos`, `windows`,
-  `freebsd` and so on.
+* `os`: the operating system, using Rust's platform names (`linux`, `macos`,
+  `windows`, `freebsd`, and so on).
 * `distro`: the Linux distribution, detected from release files:
   * `fedora` when `/etc/redhat-release` exists (Fedora, RHEL and
     derivatives),
@@ -89,8 +91,8 @@ Facts are what `qc` detects about the machine it runs on. They fill in
   * `debian` when `/etc/debian_version` exists (Debian, Ubuntu and
     derivatives).
 
-  It is not set anywhere else, including macOS and Windows.
+  `distro` is not set on other systems, including macOS and Windows.
 
-Facts are only used in paths and in the `args` of
+Facts are only available in paths and in the `args` of
 [`download-and-run`](systems.md#download-and-run). Templates get their values
 from the hierarchy (see [Templates](templating.md)).

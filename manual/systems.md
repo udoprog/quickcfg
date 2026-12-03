@@ -1,10 +1,13 @@
 # Systems
 
-Each entry under `systems` in [`quickcfg.yml`](configuration.md) has a `type`
-naming one of the systems below. Every system also takes `id` and `requires`
-(see [Fields every system has](configuration.md#fields-every-system-has)),
-and paths are written as described in [Paths](configuration.md#paths).
-Unknown fields are an error.
+A *system* is a single step in [`quickcfg.yml`](configuration.md)—such as
+copying files, creating symlinks, installing packages or cloning a repository.
+Each entry under `systems` has a `type` naming one of the kinds below.
+
+Every system also accepts `id` and `requires` (see [Fields every system
+has](configuration.md#fields-every-system-has)), and all paths follow the
+rules in [Paths](configuration.md#paths). Unknown fields are rejected when the
+configuration loads.
 
 | Type                                    | Does                                                  |
 |-----------------------------------------|-------------------------------------------------------|
@@ -15,13 +18,13 @@ Unknown fields are an error.
 | [`install`](#install)                   | Installs packages listed in the hierarchy.            |
 | [`download`](#download)                 | Downloads a file.                                     |
 | [`download-and-run`](#download-and-run) | Downloads a program and runs it once.                 |
-| [`only-for`](#only-for)                 | Applies other systems only on some operating systems. |
+| [`only-for`](#only-for)                 | Applies nested systems only on matching OSes.         |
 | [`from-db`](#from-db)                   | Reads a list of systems from the hierarchy.           |
 
 ## `copy-dir`
 
-Copies a directory recursively: creates its directories, copies its files and
-recreates its symlinks.
+Copies a directory recursively: creates subdirectories, copies files and
+recreates symlinks.
 
 ```yaml
 type: copy-dir
@@ -30,22 +33,23 @@ to: home://
 templates: true
 ```
 
-* `from` (required): the directory to copy from.
-* `to` (required): the directory to copy into.
-* `templates` (default `false`): treat every file as a
-  [template](templating.md): `true` (or `handlebars`) for handlebars
-  templates, `jinja` for [jinja templates](templating.md#jinja-templates).
+* `from` (required): the source directory to copy from.
+* `to` (required): the destination directory to copy into.
+* `templates` (default `false`): treat copied files as
+  [templates](templating.md)—`true` (or `handlebars`) for Handlebars templates
+  with a `quickcfg:` header, or `jinja` for [Jinja
+  templates](templating.md#jinja-templates).
 
 Hidden files are copied too. Files excluded by a `.gitignore` or `.ignore`
-file are not, so build output and editor files in your repository stay
-behind. Permissions are copied along with the contents. See [State and change
-detection](state.md#how-each-kind-of-change-is-detected) for when a file is
-copied again.
+file are skipped, so build artifacts and editor swap files in your repository
+stay behind. File permissions are copied along with the contents. See [State
+and change detection](state.md#how-each-kind-of-change-is-detected) for when a
+file is copied again.
 
 ## `link-dir`
 
-Mirrors a directory as symlinks: creates the same directories under `to`, and
-for every file in `from` a symlink pointing at it.
+Mirrors a directory as symlinks: creates matching subdirectories under `to`,
+and creates a symlink in `to` for every file in `from`.
 
 ```yaml
 type: link-dir
@@ -53,12 +57,13 @@ from: config/nvim
 to: home://.config/nvim
 ```
 
-* `from` (required): the directory to link to.
+* `from` (required): the source directory whose files are linked.
 * `to` (required): where to create the directories and symlinks.
 
-The symlinks are relative, so they keep working if the configuration root and
-your home directory move together. Unlike linking the directory itself, this
-leaves room in `to` for files which aren't in the repository.
+Symlinks are created as relative paths, so they keep working if the
+configuration root and your home directory move together. Unlike symlinking
+the whole directory at once, mirroring files leaves room in `to` for local
+files that aren't in your repository.
 
 ## `link`
 
@@ -71,18 +76,19 @@ link: home://.config/nvim/init.vim
 ```
 
 * `path` (required): where to create the symlink.
-* `link` (required): what it points at.
+* `link` (required): what the symlink points to.
 
-`link` is a path like any other, relative to the configuration root unless it
-starts with `home://`, and is written into the symlink relative to the
-directory it is in: the example creates `~/.vimrc -> .config/nvim/init.vim`.
+`link` uses the same path rules as any other path—relative to the
+configuration root unless it starts with `home://`. It is written into the
+symlink relative to `path`'s parent directory, so the example above creates
+`~/.vimrc -> .config/nvim/init.vim`.
 
-An existing symlink pointing elsewhere is an error unless `--force` is given,
-and so is an existing file or directory at `path`.
+An existing symlink pointing elsewhere is an error unless `--force` is given.
+An existing regular file or directory at `path` is always an error.
 
 ## `git-sync`
 
-Clones a git repository, and keeps it up to date.
+Clones a git repository and keeps it up to date.
 
 ```yaml
 type: git-sync
@@ -92,21 +98,21 @@ remote: https://github.com/ohmyzsh/ohmyzsh.git
 refresh: 1d
 ```
 
-* `id` (required): names the repository in the [state](state.md).
+* `id` (required): identifies the repository in [state](state.md).
 * `path` (required): where to clone it.
-* `remote` (required): the URL to clone.
-* `refresh` (default `1d`): how often to check it for updates, as a
+* `remote` (required): the git URL to clone.
+* `refresh` (default `1d`): how often to check for updates, as a
   [duration](configuration.md#fields).
 
-If `path` doesn't exist the repository is cloned there. Once `refresh` has
-passed, it is fetched from `origin` and updated like the configuration
-repository (see [Keeping up to date](updates.md)), with `--force` resetting
-it to the fetched commit. If no working git is found, the system is skipped
-with a warning.
+If `path` doesn't exist, `qc` clones the repository there. Once `refresh` has
+elapsed, it fetches from `origin` and updates the checkout using the same
+rules as the configuration repository (see [Keeping up to date](updates.md)),
+with `--force` resetting to the fetched commit. If no working git backend is
+found, the system is skipped with a warning.
 
 ## `install`
 
-Installs the packages listed in the [hierarchy](hierarchy.md) which aren't
+Installs packages listed in the [hierarchy](hierarchy.md) that aren't
 installed yet.
 
 ```yaml
@@ -129,19 +135,20 @@ cargo::packages:
   - ripgrep
 ```
 
-* `provider`: the package manager to use. Without one, the system's primary
-  package manager is used.
+* `provider`: the package manager to use. If omitted, `qc` uses the machine's
+  primary package manager.
 * `key` (default `packages`): the hierarchy key to read the package list from.
-  With a `provider` it is prefixed with the provider's name: `pip3` reads
-  `pip3::packages`, and `key: tools` with `provider: pip3` reads
-  `pip3::tools`.
-* `id` (default: the provider's name): names the package list in the
-  [state](state.md). Give two `install` systems with the same provider
-  different ids.
+  When `provider` is set, the key is prefixed with the provider's name (`pip3`
+  reads `pip3::packages`; `key: tools` with `provider: pip3` reads
+  `pip3::tools`), except for `rust toolchains` and `rust components`, which
+  always read `rust::toolchains` and `rust::components`.
+* `id` (default: the provider's name): identifies the package list in
+  [state](state.md). Give distinct `id` values if you declare two `install`
+  systems with the same provider.
 
-The list is the first one found in the hierarchy (see [Looking values
-up](hierarchy.md#looking-values-up)), so a distribution's file can replace the
-common list.
+`install` uses the first matching list in the hierarchy (see [Looking values
+up](hierarchy.md#looking-values-up)), so a distribution-specific file can
+replace the common package list.
 
 | Provider          | Installs with                    | Hierarchy key            |
 |-------------------|----------------------------------|--------------------------|
@@ -156,20 +163,22 @@ common list.
 | `rust components` | rustup                           | `rust::components`       |
 
 The primary package manager is `debian` on Debian and Ubuntu, `fedora` on
-Fedora and `winget` on Windows, when its command is found. Where there is
-none, an `install` without a `provider` does nothing. An `install` whose provider's
-command isn't found does nothing either. In both cases a warning names the
-missing package manager when the package list isn't empty, and the rest of the
-run carries on. An unknown provider is an error.
+Fedora, and `winget` on Windows, provided its command is available.
 
-`apt` and `dnf` run through `sudo`, so they may ask for your password; they run
-in a stage of their own, one at a time (see [Plans, diffs and the unit
-graph](plan.md#the-graph)). `qc --plan` lists the whole package list, without
-asking the package manager which are already installed.
+If a machine has no primary package manager, an `install` without a `provider`
+does nothing. Similarly, an `install` whose provider command isn't found does
+nothing. In both cases, `qc` logs a warning if the package list is non-empty
+and continues with the rest of the run. Naming an unknown provider is an
+error.
+
+`apt` and `dnf` run through `sudo`, so they may prompt for your password; they
+run in a stage of their own, one at a time (see [Plans, diffs and the unit
+graph](plan.md#the-graph)). During `qc --plan`, `qc` lists the entire package
+list without querying the package manager for what is already installed.
 
 ## `download`
 
-Downloads a file, once.
+Downloads a file once.
 
 ```yaml
 type: download
@@ -177,17 +186,16 @@ url: https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
 path: home://.local/share/nvim/site/autoload/plug.vim
 ```
 
-* `url` (required): what to download.
-* `path` (required): where to save it. Missing parent directories are
-  created.
+* `url` (required): the URL to download.
+* `path` (required): where to save it. Missing parent directories are created.
 
-The file is downloaded while `path` doesn't exist; delete it to download it
-again. A `path` using a [fact or environment variable](configuration.md#paths)
-which isn't set is an error.
+The file is downloaded only if `path` doesn't exist; delete it to download it
+again. Unlike other systems, a `path` containing an unset [fact or environment
+variable](configuration.md#paths) is an error.
 
 ## `download-and-run`
 
-Downloads a program and runs it, once.
+Downloads an installer or script and runs it once.
 
 ```yaml
 type: download-and-run
@@ -197,28 +205,29 @@ shell: true
 args: ["-y", "--no-modify-path"]
 ```
 
-* `url` (required): what to download.
-* `id`: names the program in the [state](state.md); it runs once per id.
-  Defaults to `name`, else to an id made from the URL.
-* `name`: the file name to save the download as in `.state/`. Defaults to the
-  id. On Windows, `.exe` is added if it's missing.
-* `args`: arguments to run it with. They may use
-  [facts and environment variables](configuration.md#paths) like paths do.
-* `shell` (default `false`): run it with `/bin/sh`, for scripts which aren't
-  executable on their own. Ignored on Windows.
-* `interactive` (default `false`): it needs the terminal, so run it in a
-  stage of its own, one at a time.
-* `root` (default `false`): run it as root, with `sudo` (or an elevation
-  prompt on Windows). This implies `interactive`.
+* `url` (required): the URL to download.
+* `id`: identifies the run in [state](state.md); each id runs once. Defaults
+  to `name`, or to an id derived from the URL.
+* `name`: the file name used to store the download in `.state/`. Defaults to
+  `id`. On Windows, `.exe` is appended if missing.
+* `args`: command-line arguments passed to the program. Arguments support
+  [facts and environment variables](configuration.md#paths) just like paths.
+* `shell` (default `false`): run the file through `/bin/sh`, for scripts that
+  aren't directly executable. Ignored on Windows.
+* `interactive` (default `false`): run in a stage of its own, one at a time,
+  so the program can interact with the terminal without colliding with
+  parallel output.
+* `root` (default `false`): run with `sudo` (or an elevation prompt on
+  Windows). Implies `interactive`.
 
-The download is kept in `.state/` and made executable. When the program exits
-successfully its id is recorded in `.state.yml`, and it is never run again
-(see [Doing something again](state.md#doing-something-again)); when it fails
-it runs again on the next run.
+The downloaded file is saved in `.state/` and marked executable. When it exits
+successfully, its id is recorded in `.state.yml` so it won't run again (see
+[Doing something again](state.md#doing-something-again)). If it fails, `qc`
+will try again on the next run.
 
 ## `only-for`
 
-Applies a list of systems only on some operating systems.
+Applies a nested list of systems only on matching operating systems.
 
 ```yaml
 type: only-for
@@ -231,19 +240,20 @@ systems:
     args: ["-y"]
 ```
 
-* `os`: the operating system to apply them on, as the
-  [`os` fact](hierarchy.md#facts) names it (`linux`, `macos`, `windows`), or
-  `unix` for Linux and macOS. Without it, the systems always apply.
-* `systems` (required): the systems to apply, written like the ones in
-  `quickcfg.yml`. They can be `only-for` systems too.
+* `os`: the target operating system, matching the
+  [`os` fact](hierarchy.md#facts) (`linux`, `macos`, `windows`), or `unix` for
+  both Linux and macOS. If omitted, the nested systems always apply.
+* `systems` (required): the list of systems to apply, using the same format as
+  top-level `systems`. These may include nested `only-for` entries.
 
-The systems inside behave exactly as if they were listed at the top level:
-give them `id` and `requires` themselves.
+Systems inside `only-for` behave just as if they were written at the top
+level; put `id` and `requires` on the inner systems themselves.
 
 ## `from-db`
 
-Reads a list of systems of one type from the hierarchy, for lists which
-differ between machines.
+Builds a list of systems of one type from entries in the hierarchy. This is
+useful when different machines need different lists—such as cloning extra git
+repositories only on certain machines.
 
 ```yaml
 type: from-db
@@ -262,11 +272,11 @@ git-sync:
     remote: https://github.com/tmux-plugins/tpm.git
 ```
 
-* `system` (required): the type of the systems in the list.
-* `key` (required): the hierarchy key holding the list. For compatibility
-  with older configurations, if `key` is not found but a key named like
-  `system` is, that list is used and a warning is logged.
+* `system` (required): the system type for each entry in the list.
+* `key` (required): the hierarchy key containing the list. For compatibility
+  with older configurations, if `key` is missing but a key matching `system`
+  exists, `qc` uses that list and logs a warning.
 
-Each entry takes the fields of a `system` system, without `type`. The entries
-are collected from every hierarchy file which has the key (see [Looking values
-up](hierarchy.md#looking-values-up)).
+Each entry accepts the same fields as the named system type, without `type`.
+Entries are collected from every hierarchy file that defines the key (see
+[Looking values up](hierarchy.md#looking-values-up)).

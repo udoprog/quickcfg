@@ -1,35 +1,37 @@
 # Plans, diffs and the unit graph
 
-`qc` never applies a system directly. It first *plans* every system: each
-inspects the filesystem and the [state](state.md) and turns into a set of
-small *units*, each doing one thing to one path (create a directory, copy a
-file, render a template, make a link, install a batch of packages, clone a
-repository). Paths which are already as they should be get no unit at all.
+Before changing anything on disk, `qc` builds a *plan*. Each system inspects
+the filesystem and [state](state.md) and breaks its work into small
+*units*—one unit per action, such as creating a directory, copying a file,
+rendering a template, making a symlink, installing a batch of packages or
+cloning a repository. Paths that already match the desired state produce no
+unit at all.
 
-The units form a dependency graph, and the graph is ordered into *stages*
-before anything runs. `qc` applies exactly that plan, and `qc --plan` shows
-it to you instead.
+`qc` arranges these units into a dependency graph and groups them into
+*stages* before running anything. `qc --plan` prints that plan without
+executing it; `qc` runs the exact same plan.
 
 ## The graph
 
-A unit depends on whatever has to happen before it:
+Each unit depends on whatever must finish before it:
 
-* the unit creating the directory a file goes in, whichever system creates it;
-* the other units of the same system it builds on (a downloaded program is
-  made executable before it runs);
-* through `requires` (see [Configuration](configuration.md#fields-every-system-has)),
-  every unit of the required systems. Each system with an `id` gets a
-  *system boundary* unit that finishes after all of its units, and the units
-  of a system which requires it wait for that boundary.
+* the unit that creates a file's parent directory, regardless of which system
+  creates it;
+* earlier steps within the same system (for example, making a downloaded
+  program executable before running it);
+* every unit of any system listed in `requires` (see
+  [Configuration](configuration.md#fields-every-system-has)). Each system with
+  an `id` gets a *system boundary* marker that finishes once all of its units
+  complete, and any system requiring that id waits for that boundary.
 
-A stage is the set of units whose dependencies have all been met by earlier
-stages. The units within a stage run in parallel, except those which may need
-your attention (a package manager asking for your `sudo` password, a
-downloaded installer marked `interactive`): they run in a stage of their own,
-one at a time, after the parallel work which is ready has run.
+A stage is a group of units whose dependencies were all satisfied by earlier
+stages. Units in a stage run in parallel. Steps that may need terminal input
+(such as a package manager prompting for your `sudo` password, or a downloaded
+installer marked `interactive`) run in a stage of their own, one at a time,
+after the ready parallel work finishes.
 
-If a unit fails, the units depending on it are skipped, everything else still
-runs, and `qc` exits with an error listing what failed.
+If a unit fails, any unit that depends on it is skipped. Everything else keeps
+running, and `qc` exits with an error listing what failed.
 
 ## Looking at the plan
 
@@ -37,7 +39,7 @@ runs, and `qc` exits with an error listing what failed.
 qc --plan
 ```
 
-prints what would change, per system, followed by the stages:
+prints what would change, grouped by system, followed by the execution stages:
 
 ```text
 system #0 link `home://.vimrc` to `home://.config/nvim/init.vim` (requires: dotfiles)
@@ -71,7 +73,7 @@ stages
 summary: 4 unit(s) in 5 stage(s); 2 create, 1 update, 1 link
 ```
 
-Each change is marked with what happens to the path:
+Each path change is marked with what happens to it:
 
 | Mark | Action        | Meaning                                                   |
 |------|---------------|-----------------------------------------------------------|
@@ -81,47 +83,50 @@ Each change is marked with what happens to the path:
 | `%`  | `permissions` | Only the permissions change.                              |
 | `>`  | `link`        | A symlink is created.                                     |
 | `>`  | `relink`      | An existing symlink is pointed elsewhere (`--force`).     |
-| `=`  | `unchanged`   | The paths a system manages which are already up to date.  |
+| `=`  | `unchanged`   | A managed path that is already up to date.                |
 
-Units which don't change a path, like installing packages or cloning a
-repository, are marked `*` and listed by what they do. Stages are labelled
-`parallel`, `thread-local` (one unit at a time) or `system boundary`. `<- #4` names the units a unit waits
-for. Units which could never run, because something they need is never
-provided, are listed as unscheduled.
+Units that don't modify a single path—such as installing packages or cloning a
+repository—are marked `*` and described by action. Stages are labelled
+`parallel`, `thread-local` (serial steps that run one at a time on the main
+thread) or `system boundary`. In the stage tree, `<- #4` lists the unit ids
+that must finish first. Any units that could never run because a dependency is
+never provided are listed as unscheduled.
 
-Content diffs are shown for text files and cut off after 40 lines; pass
-`--full-diff` to see them whole. Binary files and files over 1 MiB are listed
-without a diff. Templates are rendered for the diff, so you see the file as it
-would be written. Every template is rendered while planning, also those
-which are up to date, so a broken template fails the plan (and the run)
-before anything changes.
+Text files show a content diff truncated after 40 lines; pass `--full-diff` to
+see the full diff. Binary files and files over 1 MiB are listed without a
+diff.
 
-A plan changes nothing: it doesn't check for configuration updates, write
-state or run package managers' install or list commands (an `install` lists
-the packages it would install without checking which are already there). It
-reads the filesystem and the hierarchy the same way a run does.
+Every template is rendered while planning—including files that look up to
+date—so `qc --plan` shows the rendered output as a diff and catches broken
+templates before anything changes on disk.
+
+Planning makes no changes: it skips repository update checks, writes no state,
+and does not run package managers' install or list commands (so an `install`
+system lists its full package list without checking which packages are already
+installed). It reads the filesystem and the hierarchy the same way a normal
+run does.
 
 ## Machine-readable plans
 
-`--plan-format` picks the format, and implies `--plan`:
+`--plan-format` picks the output format and implies `--plan`:
 
-* `text`: the view above. It is coloured on a terminal, and plain when
-  piped or when `NO_COLOR` is set.
-* `json`: the same information as a JSON document: `systems`, `stages` (each
-  with its units, their dependencies and the change to their path, with
-  sizes, modes, checksums and old and new contents), `unscheduled` and a
-  `summary` of how many paths each action touches.
-* `dot`: the unit graph for [Graphviz](https://graphviz.org/), one cluster per
-  system, coloured by action. Render it with
+* `text`: the human-readable view above. Coloured on a terminal, and plain
+  when piped or when `NO_COLOR` is set.
+* `json`: the same data as a JSON document, containing `systems`, `stages`
+  (with each unit's dependencies, path changes, sizes, modes, checksums and
+  old/new contents), `unscheduled` and a `summary` count per action.
+* `dot`: the unit graph in [Graphviz](https://graphviz.org/) format, with one
+  cluster per system coloured by action. Render it with
   `qc --plan-format dot | dot -Tsvg > plan.svg`.
 
 ## While it runs
 
-A run shows the same stages as they happen. On a terminal it is a live view: a
-progress bar over all units and a line for each unit running, replaced by
-`done`, `failed` or `skipped` and how long it took. When the output isn't a
-terminal, or with `--non-interactive`, the same lines are printed one after
-another instead. Either way it ends with a summary: how many units ran,
-failed and were skipped, how long each stage took and the slowest units.
+A real run executes the same stages in order. On a terminal, `qc` shows a live
+progress view with an overall progress bar and a line per running unit,
+updating each to `done`, `failed` or `skipped` along with its elapsed time.
+When stdout is not a terminal—or with `--non-interactive`—those lines are
+printed sequentially instead. Either way, the run ends with a summary of how
+many units ran, failed and were skipped, how long each stage took, and the
+slowest units.
 
-`--debug` adds quickcfg's detailed log to the output.
+Pass `--debug` to include quickcfg's detailed log output.

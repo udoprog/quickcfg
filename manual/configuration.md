@@ -1,7 +1,8 @@
 # Configuration
 
-`quickcfg.yml` sits at the root of your configuration repository and
-describes everything `qc` applies:
+`quickcfg.yml` sits at the root of your configuration repository. It has two
+main sections—`hierarchy` for your YAML data files and `systems` for the steps
+to apply—along with optional refresh intervals:
 
 ```yaml
 git_refresh: 1d
@@ -9,8 +10,8 @@ package_refresh: 1h
 
 hierarchy:
   - secrets.yml
-  - db/common.yml
   - db/{distro}.yml
+  - db/common.yml
 
 systems:
   - type: copy-dir
@@ -25,34 +26,39 @@ systems:
   - type: install
 ```
 
-Unknown fields are an error, here and in every system, so a typo is reported
-rather than ignored.
+Unknown fields are rejected at load time, both at the top level and inside
+every system, so a typo is caught instead of silently ignored.
 
 ## Fields
 
-* `hierarchy` (required): the data files to read, in order of priority. Each
-  entry is a [path](#paths) relative to the configuration root and may use
-  facts like `{distro}`; files which don't exist are skipped. See [The
-  hierarchy and facts](hierarchy.md).
-* `systems` (required): what to apply, each an entry with a `type`. See
+* `hierarchy` (required): the YAML data files to read, most specific first
+  (earlier files override later ones). Each entry is a [path](#paths) relative
+  to the configuration root and may use facts like `{distro}`. Missing files
+  are skipped. See [The hierarchy and facts](hierarchy.md).
+* `systems` (required): the steps to apply, each with a `type`. See
   [Systems](systems.md) for every type.
 * `git_refresh` (default `3d`): how often to check the configuration
   repository for updates. See [Keeping up to date](updates.md).
 * `package_refresh` (default `1h`): how long an unchanged package list counts
-  as installed before [`install`](systems.md#install) asks the package
+  as installed before [`install`](systems.md#install) queries the package
   manager again. See [State and change detection](state.md).
 
-Durations are written the way [humantime](https://docs.rs/humantime) reads
-them: `30m`, `12h`, `1d`, `2weeks`.
+Durations use [humantime](https://docs.rs/humantime) syntax, such as `30m`,
+`12h`, `1d` or `2weeks`.
 
 ## Fields every system has
 
-Besides its own fields, every system takes:
+Besides its own fields, every system accepts two optional ordering fields:
 
-* `id`: a name for the system, which other systems can `require`. Some
-  systems also use it to remember what they have done (see each system).
-* `requires`: a list of system ids which must have finished, successfully,
-  before anything in this system runs.
+* `id`: a name for the system that other systems can reference in `requires`.
+  Some systems also use `id` to track their state between runs (noted on each
+  system).
+* `requires`: a list of system ids that must finish successfully before
+  anything in this system runs.
+
+Use `requires` when one step depends on another that doesn't share the same
+paths—for example, copying custom plugins into `~/.oh-my-zsh/custom` only
+after `git-sync` has cloned `~/.oh-my-zsh`:
 
 ```yaml
 systems:
@@ -66,32 +72,37 @@ systems:
     to: home://.oh-my-zsh/custom
 ```
 
-Ids that name no system are ignored. Systems without a `requires` run in no
-particular order, except where they touch the same paths: a file is always
-written after the directory it goes in is created, whichever system creates
-it. Two systems which do different things to the same path (one copying a
-file where another links it) are an error. [Plans, diffs and the unit
-graph](plan.md) shows how this ordering works.
+Ids in `requires` that don't match any system are ignored.
+
+Systems without a `requires` relationship can run in parallel, except where
+they touch the same paths: a file is always written after its parent directory
+is created, whichever system creates it. Two systems that try to do different
+things to the same path (such as one copying a file where another creates a
+symlink) are reported as an error. See [Plans, diffs and the unit
+graph](plan.md) for how ordering works.
 
 ## Paths
 
-Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and the entries of
-`hierarchy`) are relative to the configuration root, and can use:
+Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and entries in
+`hierarchy`) are relative to the configuration root, and can use three forms
+of expansion:
 
-* `home://` at the start, to be relative to your home directory instead:
-  `home://.config/nvim`.
-* `{name}`, replaced with the [fact](hierarchy.md#facts) `name`:
+* `home://` at the start makes the path relative to your home directory
+  instead, such as `home://.config/nvim`.
+* `{name}` expands to the [fact](hierarchy.md#facts) named `name`, such as
   `db/{distro}.yml`.
-* `$NAME`, replaced with the environment variable `NAME` (upper case letters
-  and `_`): `db/users/$USER.yml`.
+* `$NAME` expands to the environment variable `NAME` (uppercase letters and
+  `_`), such as `db/users/$USER.yml`.
 
-An empty `{}`, a missing `}`, or a `$` not followed by such a name makes the
-configuration fail to load.
+An empty `{}`, an unclosed `{`, or a `$` not followed by an uppercase variable
+name makes the configuration fail to load.
 
-Paths can't be absolute: they always land under the configuration root or
-your home directory, even when a variable holds an absolute path.
+Paths are never absolute: they always resolve inside the configuration root or
+your home directory, even if an expanded variable contains a leading `/`.
 
-If a fact or environment variable used in a path is not set, the path is
-skipped: a hierarchy file is not read, and a system using it does nothing.
-That is how `db/{distro}.yml` drops out on a system whose distribution isn't
-detected. (The exception is [`download`](systems.md#download), which fails.)
+If a fact or environment variable used in a path is unset, that path is
+skipped: a hierarchy entry is ignored, and a system using it does nothing.
+That is why `db/{distro}.yml` drops out cleanly on machines where no Linux
+distribution is detected. The one exception is
+[`download`](systems.md#download), which fails if its target path cannot be
+resolved.

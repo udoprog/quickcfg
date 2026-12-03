@@ -49,7 +49,7 @@ impl Route {
     pub fn title(&self, manual: &Manual) -> String {
         match self {
             Route::Home { .. } => {
-                String::from("quickcfg: apply a base configuration to your machines, quickly")
+                String::from("quickcfg — configure your machines from one git repository")
             }
             Route::Manual { page, .. } => match manual.page(page) {
                 Some(page) => format!("{} · quickcfg manual", page.title),

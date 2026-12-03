@@ -14,26 +14,29 @@ const INIT: &str = "qc --init <git-url>";
 /// The strengths, as the crate docs give them.
 const STRENGTHS: &[(&str, &str)] = &[
     (
-        "See it before it happens",
-        "qc --plan shows every path it would create, update or link, with content diffs and the order it runs things in, without changing anything.",
+        "Preview changes first",
+        "qc --plan shows every file it would create, update or link—along with content diffs and execution order—without changing anything.",
     ),
     (
-        "Fast",
-        "Everything is planned up front into a dependency graph and run in parallel stages, and only what has changed is touched.",
+        "Parallel and incremental",
+        "Work is planned into a dependency graph and run in parallel stages. Files and packages that are already up to date are skipped.",
     ),
     (
-        "Small configuration",
-        "A few powerful systems, like copy-dir with templates, do a lot of work with very little configuration.",
+        "Concise configuration",
+        "A single rule, such as copying a directory with templates enabled, can manage an entire home directory instead of listing files one by one.",
     ),
     (
         "One repository for every machine",
-        "Values are layered per distribution or operating system, with secrets kept out of git.",
+        "Share one setup across Linux, macOS and Windows. Per-machine values live in layered YAML files, and secrets can stay in a git-ignored file.",
     ),
     (
-        "Keeps itself up to date",
-        "It pulls changes to your configuration before applying it, so what you push from one machine reaches the others.",
+        "Pulls configuration updates",
+        "Before applying, qc checks your configuration repository for new commits and pulls them, so changes pushed from one machine reach the others.",
     ),
-    ("A single binary", "Nothing to install beside qc itself."),
+    (
+        "Single binary",
+        "Compiled into one executable (qc) with no runtime dependencies to install.",
+    ),
 ];
 
 const EXAMPLE: &str = "hierarchy:
@@ -118,13 +121,14 @@ pub fn Home() -> Html {
         <main class={class::HOME}>
             <section class={class::HERO}>
                 <Stack gap={Gap::Loose}>
-                    <h1 class={class::HERO_TITLE}>{ "Your machines, configured. Quickly." }</h1>
+                    <h1 class={class::HERO_TITLE}>{ "Configure your machines from one git repository" }</h1>
                     <p class={class::LEAD}>
-                        { "quickcfg reads a declarative configuration from your dotfiles repository \
-                           and brings the machine it runs on in line with it: files copied, linked \
-                           and filled in from templates, packages installed, repositories cloned \
-                           and kept up to date. Run it on every machine you use, and they all end \
-                           up the same, with the differences you asked for." }
+                        { "Setting up a new machine or keeping dotfiles in sync across several \
+                           gets repetitive. quickcfg (qc) reads a YAML configuration from your \
+                           git repository and brings the machine in line with it: copying and \
+                           linking files, filling in templates, installing packages and cloning \
+                           repositories. Run it on every machine you use to keep them consistent, \
+                           with per-machine overrides where they differ." }
                     </p>
                     <Cluster>
                         <Button variant={ButtonVariant::Primary} href="#/manual/">{ "Read the manual" }</Button>
@@ -141,7 +145,7 @@ pub fn Home() -> Html {
 
             <section class={class::SECTION}>
                 <Stack gap={Gap::Loose}>
-                    <SectionHead title={html! { "Why quickcfg" }} />
+                    <SectionHead title={html! { "What it does" }} />
                     <CardGrid size={GridSize::Wide}>
                         { for STRENGTHS.iter().map(|(title, text)| html! {
                             <Card tag="li" gap={Gap::Snug}>
@@ -157,16 +161,17 @@ pub fn Home() -> Html {
                 <Stack gap={Gap::Loose} flush=true>
                     <SectionHead title={html! { "Install" }} />
                     <p>
-                        { "On Linux and macOS, install the latest release of " }<code>{ "qc" }</code>
+                        { "On x86_64 Linux and Apple silicon macOS, install the latest prebuilt " }
+                        <code>{ "qc" }</code>
                         { " into " }<code>{ "~/.local/bin" }</code>{ ":" }
                     </p>
                     <Command text={INSTALL} />
                     <p class={class::MUTED}>
                         { "Set " }<code>{ "QUICKCFG_INSTALL_DIR" }</code>{ " to install elsewhere, or " }
                         <code>{ "QUICKCFG_VERSION" }</code>
-                        { " to a release tag to pin one. On Windows, download the zip from the " }
-                        <a href={format!("{GITHUB}/releases")}>{ "releases" }</a>
-                        { " or build it with cargo:" }
+                        { " to a release tag to pin a version. On Windows, download the zip from the " }
+                        <a href={format!("{GITHUB}/releases")}>{ "releases page" }</a>
+                        { ". On any platform with a Rust toolchain, you can also build from source with cargo:" }
                     </p>
                     <Command text={FROM_SOURCE} />
                 </Stack>
@@ -174,21 +179,25 @@ pub fn Home() -> Html {
 
             <section class={class::SECTION}>
                 <Stack gap={Gap::Loose} flush=true>
-                    <SectionHead title={html! { "One file describes it all" }} />
+                    <SectionHead title={html! { "How a configuration looks" }} />
                     <p>
                         { "A " }<code>{ "quickcfg.yml" }</code>
-                        { " at the root of your configuration repository describes what to apply. \
-                           This one copies " }<code>{ "home/" }</code>
-                        { " into your home directory, filling in templates from the data files \
-                           listed under " }<code>{ "hierarchy" }</code>
-                        { ", and installs the packages they list:" }
+                        { " file at the root of your repository lists two things: " }
+                        <code>{ "hierarchy" }</code>
+                        { " (the YAML data files to read, most specific first) and " }
+                        <code>{ "systems" }</code>
+                        { " (the steps to apply). This example copies " }<code>{ "home/" }</code>
+                        { " into your home directory (" }<code>{ "home://" }</code>
+                        { "), fills in templates from those data files, and installs the packages they list:" }
                     </p>
                     <CodeSnippet code={EXAMPLE} class={classes!(class::TERMINAL, class::COMMAND)} />
-                    <p>{ "Clone it onto a machine:" }</p>
+                    <p>{ "Clone and apply your repository on a new machine:" }</p>
                     <Command text={INIT} />
                     <p>
-                        { "Then see exactly what it would do, with content diffs, before \
-                           anything changes, and apply it with " }<code>{ "qc" }</code>{ ":" }
+                        { "Before applying later changes—or against a local checkout with " }
+                        <code>{ "qc --root <dir> --plan" }</code>
+                        { "—preview every change and content diff without touching the machine, \
+                           then apply them with " }<code>{ "qc" }</code>{ ":" }
                     </p>
                     <CodeSnippet code={PLAN} class={classes!(class::TERMINAL, class::COMMAND)} />
                     <p>
