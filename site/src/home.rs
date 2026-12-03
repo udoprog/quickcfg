@@ -15,7 +15,7 @@ const INIT: &str = "qc --init <git-url>";
 const STRENGTHS: &[(&str, &str)] = &[
     (
         "Preview changes first",
-        "qc --plan shows every file it would create, update or link—along with content diffs and execution order—without changing anything.",
+        "qc --plan shows every path it would create, update or link, with content diffs and execution order, without changing anything.",
     ),
     (
         "Parallel and incremental",
@@ -194,10 +194,11 @@ pub fn Home() -> Html {
                     <p>{ "Clone and apply your repository on a new machine:" }</p>
                     <Command text={INIT} />
                     <p>
-                        { "Before applying later changes—or against a local checkout with " }
+                        { "Before applying later changes (or against a local checkout with " }
                         <code>{ "qc --root <dir> --plan" }</code>
-                        { "—preview every change and content diff without touching the machine, \
-                           then apply them with " }<code>{ "qc" }</code>{ ":" }
+                        { "), preview what " }<code>{ "qc" }</code>
+                        { " would change with " }<code>{ "qc --plan" }</code>
+                        { ", then apply it with " }<code>{ "qc" }</code>{ ":" }
                     </p>
                     <CodeSnippet code={PLAN} class={classes!(class::TERMINAL, class::COMMAND)} />
                     <p>
