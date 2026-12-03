@@ -1,0 +1,9 @@
+// sockel's tokens, mixins and rules, loaded first so its CSS comes before
+// the site's: the manual's anchors clear the sticky bar, and its code blocks
+// look like the landing page's terminals.
+
+@forward "pkg:sockel" with (
+    $manual-anchor-room: var(--site-anchor-room),
+    $markdown-pre-bg: var(--terminal-bg),
+    $markdown-pre-text: var(--terminal-text)
+);
