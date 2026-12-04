@@ -4,7 +4,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-sockel = { path = "/home/me/repo/sockel", default-features = false, features = ["button", "layout", "tabs", "head", "code-snippet", "card-grid", "manual"] }
+sockel = { version = "0.11", default-features = false, features = ["button", "layout", "tabs", "head", "code-snippet", "card-grid", "manual"] }
 trug-manual = { version = "0.3", default-features = false }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.80"
