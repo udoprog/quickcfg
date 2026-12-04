@@ -1,6 +1,6 @@
 [package]
 name = "quickcfg"
-version = "0.7.3"
+version = "0.7.4"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
 rust-version = "1.100"
