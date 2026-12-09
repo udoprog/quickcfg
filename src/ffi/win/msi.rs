@@ -55,8 +55,10 @@ pub fn msi_get_product_info(
         errno => return Err(io::Error::from_raw_os_error(errno as i32)),
     }
 
-    let value =
-        String::from_utf16(&value[..(value_len as usize)]).map_err(|e| io::Error::other(e))?;
+    let value = value
+        .get(..value_len as usize)
+        .ok_or(io::ErrorKind::InvalidData)?;
+    let value = String::from_utf16(value).map_err(io::Error::other)?;
     Ok(Some(value))
 }
 
@@ -89,7 +91,8 @@ pub fn msi_enum_products() -> io::Result<Vec<MsiPackage>> {
         }
 
         let context = unsafe { context.assume_init() };
-        let product_code = String::from_utf16(&name[..38]).map_err(|e| io::Error::other(e))?;
+        let product_code = name.get(..38).ok_or(io::ErrorKind::InvalidData)?;
+        let product_code = String::from_utf16(product_code).map_err(io::Error::other)?;
 
         let name = msi_get_product_info(&product_code, context, "PackageName")?;
         let version = msi_get_product_info(&product_code, context, "VersionString")?;

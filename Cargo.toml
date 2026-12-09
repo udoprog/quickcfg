@@ -34,7 +34,7 @@ clap = { version = "4.2.1", features = ["derive"] }
 rayon = "1.7.0"
 ignore = "0.4.20"
 log = "0.4.17"
-pretty_env_logger = "0.5.0"
+pretty_env_logger = "0.6.0"
 handlebars = "6.3.2"
 directories = "6.0.0"
 fxhash = "0.2.1"
@@ -50,10 +50,11 @@ minijinja = { version = "3.1.0", features = ["serde"] }
 reinstallme = { version = "0.1.1", features = ["reinstall"] }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
-version = "0.61.2"
+version = "0.101.0"
 features = [
     "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]

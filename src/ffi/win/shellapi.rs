@@ -72,10 +72,7 @@ where
         let arg = match arg.to_str() {
             Some(arg) => arg,
             None => {
-                return Err(io::Error::new(
-                    io::ErrorKind::Other,
-                    "argument is not valid UTF-8",
-                ));
+                return Err(io::Error::other("argument is not valid UTF-8"));
             }
         };
 
