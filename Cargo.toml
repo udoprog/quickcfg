@@ -1,11 +1,11 @@
 [package]
 name = "quickcfg"
-version = "0.7.6"
+version = "0.7.7"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
 rust-version = "1.100"
 description = "Do basic configuration of a system, declaratively and quickly."
-documentation = "https://docs.rs/quickcfg"
+documentation = "https://udoprog.github.io/quickcfg/#/manual/"
 readme = "README.md"
 homepage = "https://udoprog.github.io/quickcfg/"
 repository = "https://github.com/udoprog/quickcfg"
