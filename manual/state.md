@@ -34,9 +34,11 @@ each kind of thing `qc` remembers:
   a SHA-256 checksum of a file's contents or a symlink's target, the system
   that wrote it (its number as `qc --plan` shows it, its `id` and its `type`)
   and the file it came from, relative to the configuration root when it is in
-  there. A row is added or updated each time `qc` writes the path. A path
-  that is already up to date but has no row, such as every file `qc` wrote
-  before it kept this record, is recorded as it is by the next run.
+  there. A row is added or updated each time `qc` writes the path, and
+  deleted once no system writes it any more (see [Removing what is no longer
+  written](#removing-what-is-no-longer-written)). A path that is already up
+  to date but has no row, such as every file `qc` wrote before it kept this
+  record, is recorded as it is by the next run.
 
 Timestamps are stored in milliseconds since the Unix epoch. The database is
 created on the first run and only written when something in it changes, never
@@ -92,10 +94,35 @@ If a path already exists as the wrong kind of entry (for example, a directory
 where a file should go, or a regular file where a symlink should go), `qc`
 reports an error rather than deleting it.
 
+## Removing what is no longer written
+
+A row in `files` whose path no system writes any more is undone at the
+absolute path it was recorded at, and the row deleted. That happens when its
+source was deleted, its system was dropped from the configuration, or its
+`qc://` path now resolves somewhere else—for example after `XDG_CONFIG_HOME`
+changed, in which case the file is removed from the old place and written to
+the new one in the same run.
+
+* **Files and symlinks** are removed, once checked like anything `qc`
+  overwrites (see below): one that was changed since `qc` wrote it is a
+  conflict, and `--force` removes it anyway.
+* **Already gone:** the row is deleted.
+* **Directories** `qc` created are removed once everything in them is. One
+  that still holds anything else is left where it is and its row deleted; it
+  is yours from then on. A directory with anything a system writes inside of
+  it stays.
+* **Still written, under another `qc://` path:** the file stays, and only the
+  old row is deleted.
+
+Nothing that `qc` did not record is removed, so neither is anything written
+before the `files` table was kept or after `.state/qc.db` was deleted. A run
+that fails to plan a system removes nothing. `qc --plan` lists the removals
+under `removed` (see [Looking at the plan](plan.md#looking-at-the-plan)).
+
 ## Files changed outside qc
 
 Before changing anything, `qc` checks every file and symlink it is about to
-overwrite against the `files` table:
+overwrite or remove against the `files` table:
 
 * **Missing:** it is written.
 * **Recorded, and still as `qc` wrote it** (same SHA-256 checksum): it is
@@ -108,7 +135,7 @@ overwrite against the `files` table:
 With any conflict, `qc` prints each path with a diff from what is there to
 what it would write, applies nothing and exits with status 1. Take the change
 into your configuration (`qc edit <path>` opens its source), or run
-`qc --force` to overwrite: the diffs are still printed. `qc --plan` marks
+`qc --force` to overwrite or remove it: the diffs are still printed. `qc --plan` marks
 conflicts with `!` (see [Conflicts](plan.md#conflicts)).
 
 A file that is not rewritten is not checked. A Handlebars template whose
@@ -131,4 +158,6 @@ configuration root:
 * To check a repository for updates immediately, remove its entry from
   `last_update`.
 
-Deleting `.state/qc.db` resets all of these at once.
+Deleting `.state/qc.db` resets all of these at once, and makes `qc` forget
+which files it wrote, so they are no longer removed when no system writes
+them.

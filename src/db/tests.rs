@@ -32,6 +32,7 @@ fn state() -> DiskState {
             ),
         ]),
         files: BTreeMap::new(),
+        forgotten: Default::default(),
     }
 }
 
@@ -205,6 +206,55 @@ fn files_round_trip() {
         db.c.execute("UPDATE files SET kind = 'fifo' WHERE uri = '/opt/a'")
             .unwrap_err();
     assert!(error.to_string().contains("CHECK"), "{error}");
+}
+
+#[test]
+fn forgotten_files_are_deleted() {
+    let db = Db::snapshot("/nonexistent/qc.db".as_ref()).unwrap();
+
+    let file = |path: &str| FileRecord {
+        path: path.to_owned(),
+        kind: FileKind::File,
+        checksum: Some("ab".repeat(32)),
+        system_index: 0,
+        system_id: None,
+        system_type: "copy-dir".to_owned(),
+        source: None,
+        updated: at(1_700_000_000_004),
+    };
+
+    let mut state = DiskState::default();
+    state
+        .files
+        .insert("qc://config/a".to_owned(), file("/h/.config/a"));
+    state
+        .files
+        .insert("qc://config/b".to_owned(), file("/h/.config/b"));
+    db.save(&state).unwrap();
+
+    // Only deleted while still recorded at the forgotten path.
+    let mut forget = DiskState::default();
+    forget
+        .forgotten
+        .insert(("qc://config/a".to_owned(), "/h/.config/a".to_owned()));
+    forget
+        .forgotten
+        .insert(("qc://config/b".to_owned(), "/h/old/b".to_owned()));
+    db.save(&forget).unwrap();
+
+    let files = db.load().unwrap().files;
+    assert_eq!(files.keys().collect::<Vec<_>>(), ["qc://config/b"]);
+
+    // Moved: the row written at the new path stays.
+    let mut moved = DiskState::default();
+    moved
+        .files
+        .insert("qc://config/b".to_owned(), file("/h/xdg/b"));
+    moved
+        .forgotten
+        .insert(("qc://config/b".to_owned(), "/h/.config/b".to_owned()));
+    db.save(&moved).unwrap();
+    assert_eq!(db.load().unwrap().files["qc://config/b"].path, "/h/xdg/b");
 }
 
 #[test]

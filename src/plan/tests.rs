@@ -36,6 +36,17 @@ fn build(
     data: &Data,
     state: &State<'_>,
 ) -> Result<Plan, String> {
+    build_in(root, &dirs(root), args, systems, data, state)
+}
+
+fn build_in(
+    root: &Path,
+    dirs: &Dirs,
+    args: &[&str],
+    systems: &str,
+    data: &Data,
+    state: &State<'_>,
+) -> Result<Plan, String> {
     let opts = Opts::try_parse_from(["qc"].iter().chain(args)).unwrap();
     let facts = Facts::new([]);
     let packages = <packages::Provider as Default>::default();
@@ -44,13 +55,12 @@ fn build(
     let git_system = git::setup().unwrap();
     let systems = toml::from_str::<Systems>(systems).unwrap().systems;
     let systems = systems.iter().collect::<Vec<_>>();
-    let dirs = dirs(root);
 
     let (plan, errors) = Plan::build(
         &systems,
         PlanInput {
             root,
-            dirs: Some(&dirs),
+            dirs: Some(dirs),
             facts: &facts,
             data,
             environment: &HashMap::from([("HOME".to_string(), "/home/me".to_string())]),
@@ -104,9 +114,20 @@ fn try_run(
     data: Data,
     db: &Db,
 ) -> Result<String, String> {
+    try_run_in(root, &dirs(root), args, systems, data, db)
+}
+
+fn try_run_in(
+    root: &Path,
+    dirs: &Dirs,
+    args: &[&str],
+    systems: &str,
+    data: Data,
+    db: &Db,
+) -> Result<String, String> {
     let config = config();
     let mut state = db.load().unwrap().into_state(&config, Timestamp::now());
-    let plan = build(root, args, systems, &data, &state).unwrap();
+    let plan = build_in(root, dirs, args, systems, &data, &state).unwrap();
     assert!(plan.schedule.unscheduled.is_empty());
 
     let check = plan.check(&data, &state).unwrap();
@@ -119,9 +140,7 @@ fn try_run(
         return Err(format!("{error:#}\n{out}"));
     }
 
-    for (uri, file) in check.adopt {
-        state.record_file(uri, file);
-    }
+    check.record(&mut state);
 
     let packages = <packages::Provider as Default>::default();
     let git_system = git::setup().unwrap();
@@ -1156,3 +1175,5 @@ paths = [
         assert!(error.contains("unsupported character ':'"), "{error}");
     }
 }
+
+mod removals;

@@ -6,7 +6,7 @@ use crate::error::{Error, Message};
 use because::Context as _;
 use fxhash::FxHasher64;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
@@ -79,6 +79,9 @@ pub struct DiskState {
     /// Files written, by URI. Only stored in the database.
     #[serde(skip)]
     pub files: BTreeMap<String, FileRecord>,
+    /// Files no longer written, by URI and the path recorded for it.
+    #[serde(skip)]
+    pub forgotten: BTreeSet<(String, String)>,
 }
 
 impl DiskState {
@@ -90,6 +93,7 @@ impl DiskState {
             once: self.once,
             hashes: self.hashes,
             files: self.files,
+            forgotten: BTreeSet::new(),
             config,
             now,
         }
@@ -110,6 +114,8 @@ pub struct State<'a> {
     pub hashes: BTreeMap<String, Hashed>,
     /// Files written, by URI.
     pub files: BTreeMap<String, FileRecord>,
+    /// Files no longer written, by URI and the path recorded for it.
+    pub forgotten: BTreeSet<(String, String)>,
     /// The current configuration.
     pub config: &'a Config,
     /// Current timestamp.
@@ -124,6 +130,7 @@ impl<'a> State<'a> {
             once: Default::default(),
             hashes: Default::default(),
             files: Default::default(),
+            forgotten: Default::default(),
             config,
             now,
         }
@@ -196,6 +203,18 @@ impl<'a> State<'a> {
         self.files.insert(uri, file);
     }
 
+    /// Forget the file recorded under `uri`, unless it has since been recorded
+    /// at another path than `path`.
+    pub fn forget_file(&mut self, uri: String, path: String) {
+        self.dirty = true;
+
+        if self.files.get(&uri).is_some_and(|r| r.path == path) {
+            self.files.remove(&uri);
+        }
+
+        self.forgotten.insert((uri, path));
+    }
+
     /// Extend this state with another.
     pub fn extend(&mut self, other: State) {
         // nothing to extend.
@@ -207,6 +226,11 @@ impl<'a> State<'a> {
         self.last_update.extend(other.last_update);
         self.once.extend(other.once);
         self.hashes.extend(other.hashes);
+
+        for (uri, path) in other.forgotten {
+            self.forget_file(uri, path);
+        }
+
         self.files.extend(other.files);
     }
 
@@ -221,6 +245,7 @@ impl<'a> State<'a> {
             once: self.once,
             hashes: self.hashes,
             files: self.files,
+            forgotten: self.forgotten,
         })
     }
 }

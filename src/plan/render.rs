@@ -41,6 +41,7 @@ pub fn action_style(action: Action) -> (Style, char) {
         Action::Permissions => (MAGENTA, '%'),
         Action::Link => (CYAN, '>'),
         Action::Relink => (BLUE, '>'),
+        Action::Remove => (RED, '-'),
         Action::Unchanged => (DIM, '='),
     }
 }
@@ -75,23 +76,7 @@ impl Report {
 
             for unit in self.units().filter(|u| u.system == Some(index)) {
                 match &unit.change {
-                    Some(change) => {
-                        let (style, marker) = action_style(change.action);
-                        write!(
-                            out,
-                            "  {style}{marker} {:<11}{style:#} {}",
-                            change.action,
-                            change.path.display()
-                        )?;
-                        write_meta_change(out, change)?;
-
-                        if let Some(c) = self.conflicts.iter().find(|c| c.unit == unit.id) {
-                            write!(out, " {RED}! {} ({}){RED:#}", c.reason, c.reason.describe())?;
-                        }
-
-                        writeln!(out)?;
-                        write_content(out, change, opts)?;
-                    }
+                    Some(change) => self.write_change(out, unit, change, opts)?,
                     None if !unit.is_system() => {
                         writeln!(out, "  {BOLD}* {:<11}{BOLD:#} {}", "run", unit.description)?;
                     }
@@ -114,11 +99,52 @@ impl Report {
             }
         }
 
+        let mut removals = self
+            .units()
+            .filter(|u| u.system.is_none())
+            .filter_map(|u| Some((u, u.change.as_ref()?)))
+            .peekable();
+
+        if removals.peek().is_some() {
+            writeln!(
+                out,
+                "{BOLD}removed{BOLD:#} {DIM}(written by qc, but no longer by any system){DIM:#}"
+            )?;
+
+            for (unit, change) in removals {
+                self.write_change(out, unit, change, opts)?;
+            }
+        }
+
         writeln!(out)?;
         self.write_graph(out)?;
         writeln!(out)?;
         self.write_summary(out)?;
         Ok(())
+    }
+
+    fn write_change(
+        &self,
+        out: &mut dyn Write,
+        unit: &UnitReport,
+        change: &Change,
+        opts: &TextOptions,
+    ) -> io::Result<()> {
+        let (style, marker) = action_style(change.action);
+        write!(
+            out,
+            "  {style}{marker} {:<11}{style:#} {}",
+            change.action,
+            change.path.display()
+        )?;
+        write_meta_change(out, change)?;
+
+        if let Some(c) = self.conflicts.iter().find(|c| c.unit == unit.id) {
+            write!(out, " {RED}! {} ({}){RED:#}", c.reason, c.reason.describe())?;
+        }
+
+        writeln!(out)?;
+        write_content(out, change, opts)
     }
 
     /// Write the stages as a tree, each unit with what it waits for.
@@ -247,7 +273,7 @@ impl Report {
         if !self.conflicts.is_empty() {
             writeln!(
                 out,
-                "{RED}conflict:{RED:#} {} path(s) marked `!` would be overwritten, \
+                "{RED}conflict:{RED:#} {} path(s) marked `!` would be overwritten or removed, \
                  so a run stops before changing anything unless `--force` is given",
                 self.conflicts.len()
             )?;
@@ -307,6 +333,7 @@ fn write_dot_node(out: &mut dyn Write, indent: &str, unit: &UnitReport) -> io::R
                 Action::Update => "khaki",
                 Action::Permissions => "plum",
                 Action::Link | Action::Relink => "lightblue",
+                Action::Remove => "lightpink",
                 Action::Touch | Action::Unchanged => "white",
             };
 
@@ -414,6 +441,17 @@ fn tree(last: bool) -> (&'static str, &'static str) {
 fn write_meta_change(out: &mut dyn Write, change: &Change) -> io::Result<()> {
     let old = change.old.as_ref();
     let new = change.new.as_ref();
+
+    // Removed: what is there.
+    if new.is_none() {
+        if let Some(link) = old.and_then(|m| m.link.as_ref()) {
+            write!(out, " {DIM}(-> {}){DIM:#}", link.display())?;
+        } else if let Some(size) = old.and_then(|m| m.size) {
+            write!(out, " {DIM}({size} bytes){DIM:#}")?;
+        }
+
+        return Ok(());
+    }
 
     if let Some(link) = new.and_then(|m| m.link.as_ref()) {
         match old.and_then(|m| m.link.as_ref()) {

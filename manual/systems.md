@@ -22,6 +22,11 @@ configuration loads.
 | [`only-for`](#only-for)                 | Applies nested systems only on matching OSes.         |
 | [`from-db`](#from-db)                   | Reads a list of systems from the hierarchy.           |
 
+What a system writes is recorded, and removed again once no system writes it:
+delete a file from a `copy-dir` source, or a system from the configuration,
+and the next run removes what it wrote (see [Removing what is no longer
+written](state.md#removing-what-is-no-longer-written)).
+
 ## `copy-dir`
 
 Copies a directory recursively: creates subdirectories, copies files and

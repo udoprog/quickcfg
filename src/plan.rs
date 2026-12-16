@@ -18,13 +18,14 @@ use crate::{
 use because::Context as _;
 use relative_path::RelativePathBuf;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod check;
+mod remove;
 mod render;
 
 pub use self::check::{Check, Conflict, Reason};
@@ -63,6 +64,8 @@ pub struct PlannedSystem {
     pub unchanged: Vec<PathBuf>,
     /// What to record for the unchanged paths, by URI.
     records: Vec<(String, FileRecord)>,
+    /// Managed directories which already exist.
+    directories: Vec<PathBuf>,
 }
 
 /// A system which failed to plan.
@@ -75,6 +78,8 @@ pub struct SystemError {
 pub struct Plan {
     pub systems: Vec<PlannedSystem>,
     pub schedule: Schedule,
+    /// Recorded files to forget, by URI and recorded path.
+    forget: Vec<(String, String)>,
 }
 
 impl Plan {
@@ -132,6 +137,7 @@ impl Plan {
                 requires: system.requires().to_vec(),
                 unchanged: Vec::new(),
                 records: Vec::new(),
+                directories: Vec::new(),
             };
 
             let (mut units, unchanged) = match result {
@@ -147,6 +153,11 @@ impl Plan {
             };
 
             for Unchanged { path, kind, from } in unchanged {
+                if kind == FileKind::Directory {
+                    entry.directories.push(path);
+                    continue;
+                }
+
                 entry
                     .records
                     .extend(record(&path, kind, from.as_deref(), &input, index, system));
@@ -201,9 +212,36 @@ impl Plan {
             all_units.push(pre);
         }
 
+        // What a failed system would have written is unknown.
+        let removals = if errors.is_empty() {
+            let produced = all_units
+                .iter()
+                .filter_map(|u| u.unit().path())
+                .chain(
+                    planned
+                        .iter()
+                        .flat_map(|s| s.unchanged.iter().chain(&s.directories))
+                        .map(PathBuf::as_path),
+                )
+                .map(Path::to_owned)
+                .collect::<HashSet<_>>();
+
+            remove::plan(
+                &input.state.files,
+                &produced,
+                |path| uri(path, input.dirs),
+                allocator,
+            )?
+        } else {
+            remove::Removals::default()
+        };
+
+        all_units.extend(removals.units);
+
         let plan = Plan {
             systems: planned,
             schedule: stage::schedule(all_units),
+            forget: removals.forget,
         };
 
         Ok((plan, errors))
@@ -324,12 +362,7 @@ fn record<E>(
 where
     E: e::Environment,
 {
-    let uri = match input.dirs {
-        Some(dirs) => dirs.uri(path),
-        None => path.to_str().map(str::to_owned),
-    };
-
-    let (Some(uri), Some(text)) = (uri, path.to_str()) else {
+    let (Some(uri), Some(text)) = (uri(path, input.dirs), path.to_str()) else {
         log::warn!(
             "Not recording a path which is not UTF-8: {}",
             path.display()
@@ -358,6 +391,14 @@ where
     Some((uri, file))
 }
 
+/// The URI a path is recorded under.
+fn uri(path: &Path, dirs: Option<&Dirs>) -> Option<String> {
+    match dirs {
+        Some(dirs) => dirs.uri(path),
+        None => path.to_str().map(str::to_owned),
+    }
+}
+
 fn dependency_name(d: &Dependency) -> String {
     match d {
         Dependency::File(id) => format!("file #{id}"),
@@ -382,6 +423,8 @@ pub enum Action {
     Link,
     /// An existing symlink is pointed elsewhere.
     Relink,
+    /// A path which is no longer written is removed.
+    Remove,
     /// Nothing changes.
     Unchanged,
 }
@@ -395,6 +438,7 @@ impl Action {
             Action::Permissions => "permissions",
             Action::Link => "link",
             Action::Relink => "relink",
+            Action::Remove => "remove",
             Action::Unchanged => "unchanged",
         }
     }
@@ -596,6 +640,19 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
                 Action::Link
             };
             file_change(&u.path, action, old, new, None)
+        }
+        Unit::Remove(u) => {
+            let path = u.path();
+            let (old, old_bytes) = inspect(path)?;
+            let content = old_bytes.and_then(|old| content(Some(&old), Some(&[])));
+
+            Change {
+                path: path.to_owned(),
+                action: Action::Remove,
+                old,
+                new: None,
+                content,
+            }
         }
         Unit::CreateDir(unit::CreateDir(path)) => Change {
             path: path.clone(),

@@ -108,8 +108,9 @@ managers. Of the options below, use it with `--root`, `--full-diff` and
   print progress as plain lines instead of the live terminal view. External
   programs `qc` invokes, such as `sudo`, may still prompt for input.
 * `--force`: reset repositories to the fetched commit during updates
-  (discarding local commits and edits), and overwrite files and symlinks that
-  were changed since `qc` wrote them or that `qc` did not write, still
+  (discarding local commits and edits), overwrite files and symlinks that
+  were changed since `qc` wrote them or that `qc` did not write, and remove
+  ones no system writes any more even though they were changed, still
   printing their diffs (see [Files changed outside
   qc](state.md#files-changed-outside-qc)). Combined with `--self-update`,
   reinstalls the latest release even when already up to date.

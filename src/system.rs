@@ -220,6 +220,8 @@ where
 }
 
 /// A managed path which is already up to date, and what it is written from.
+///
+/// A directory is only kept, never recorded as written.
 #[derive(Debug)]
 pub struct Unchanged {
     pub path: PathBuf,

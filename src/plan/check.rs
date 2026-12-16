@@ -47,14 +47,14 @@ impl fmt::Display for Reason {
     }
 }
 
-/// A path the plan would overwrite.
+/// A path the plan would overwrite or remove.
 #[derive(Debug, Clone, Serialize)]
 pub struct Conflict {
-    /// The unit which writes it.
+    /// The unit which writes or removes it.
     pub unit: UnitId,
     pub path: PathBuf,
     pub reason: Reason,
-    /// From what is there to what would be written.
+    /// From what is there to what would be written, if anything.
     #[serde(skip)]
     pub change: Change,
 }
@@ -65,6 +65,8 @@ pub struct Check {
     pub conflicts: Vec<Conflict>,
     /// Up to date paths which are not recorded yet, by URI.
     pub adopt: Vec<(String, FileRecord)>,
+    /// Records to drop, by URI and recorded path.
+    pub forget: Vec<(String, String)>,
 }
 
 impl Check {
@@ -88,18 +90,51 @@ impl Check {
 
         Err(Message::Conflicts(self.conflicts.len()).into())
     }
+
+    /// Record what was adopted and forget what was dropped.
+    pub fn record(self, state: &mut State<'_>) {
+        for (uri, file) in self.adopt {
+            state.record_file(uri, file);
+        }
+
+        for (uri, path) in self.forget {
+            state.forget_file(uri, path);
+        }
+    }
 }
 
 impl Plan {
-    /// Check every path the plan writes against what is recorded as last
-    /// written there.
+    /// Check every path the plan writes or removes against what is recorded as
+    /// last written there.
     ///
     /// A path which was recorded and is still as written, or is already what
     /// would be written, is fine. Otherwise it is a conflict.
     pub fn check(&self, data: &Data, state: &State<'_>) -> Result<Check, Error> {
-        let mut check = Check::default();
+        let mut check = Check {
+            forget: self.forget.clone(),
+            ..Check::default()
+        };
 
         for unit in self.units() {
+            if let Unit::Remove(u) = unit.unit() {
+                if !removal_conflicts(u)? {
+                    continue;
+                }
+
+                let Some(change) = describe_change(unit.unit(), data, state)? else {
+                    continue;
+                };
+
+                check.conflicts.push(Conflict {
+                    unit: unit.id,
+                    path: u.path().to_owned(),
+                    reason: Reason::Modified,
+                    change,
+                });
+
+                continue;
+            }
+
             let Some((path, kind, _)) = unit.unit().writes() else {
                 continue;
             };
@@ -172,6 +207,20 @@ impl Plan {
 
         Ok(check)
     }
+}
+
+/// Whether what is at a path to remove differs from what was recorded.
+fn removal_conflicts(u: &unit::Remove) -> Result<bool, Error> {
+    // Only empty directories are removed.
+    if u.file.kind == FileKind::Directory {
+        return Ok(false);
+    }
+
+    let Some(disk) = on_disk(u.path())? else {
+        return Ok(false);
+    };
+
+    Ok(disk.kind != Some(u.file.kind) || disk.checksum != u.file.checksum)
 }
 
 /// What is at a path.

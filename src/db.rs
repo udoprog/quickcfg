@@ -184,7 +184,7 @@ impl Db {
     }
 
     /// Store everything in `state` in one transaction, replacing what is
-    /// stored under the same names.
+    /// stored under the same names and deleting the files it forgot.
     pub fn save(&self, state: &DiskState) -> Result<()> {
         self.try_save(state).context(Message::SavingState)
     }
@@ -210,6 +210,12 @@ impl Db {
             for (id, hashed) in &state.hashes {
                 let hash = hashed.hash.cast_signed();
                 stmt.execute((id.as_str(), hash, millis(hashed.updated)?))?;
+            }
+
+            let mut stmt = c.prepare("DELETE FROM files WHERE uri = ? AND path = ?")?;
+
+            for (uri, path) in &state.forgotten {
+                stmt.execute((uri.as_str(), path.as_str()))?;
             }
 
             let mut stmt = c.prepare(

@@ -141,6 +141,7 @@ unit![
     CopyPermissions,
     Symlink,
     CreateDir,
+    Remove,
     Install,
     Download,
     AddMode,
@@ -277,6 +278,18 @@ impl Unit {
             _ => None,
         }
     }
+
+    /// The path a unit puts something at, if any.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Unit::CopyPermissions(u) => Some(&u.to),
+            Unit::Download(u) => Some(&u.path),
+            Unit::AddMode(u) => Some(&u.path),
+            Unit::GitClone(u) => Some(&u.path),
+            Unit::GitUpdate(u) => Some(&u.path),
+            unit => unit.writes().map(|(path, ..)| path),
+        }
+    }
 }
 
 /// The configuration for a unit to copy a single file.
@@ -331,6 +344,64 @@ impl CreateDir {
 impl From<CreateDir> for Unit {
     fn from(value: CreateDir) -> Unit {
         Unit::CreateDir(value)
+    }
+}
+
+/// Remove a file, symlink or empty directory which was written but no longer
+/// is, then forget it.
+#[derive(Debug)]
+pub struct Remove {
+    /// The URI it was recorded under.
+    pub uri: String,
+    /// What was recorded as written.
+    pub file: FileRecord,
+}
+
+impl Remove {
+    pub fn path(&self) -> &Path {
+        Path::new(&self.file.path)
+    }
+
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+        use std::{fs, io};
+
+        let path = self.path();
+        log::info!("removing {}", path.display());
+
+        let result = match self.file.kind {
+            FileKind::Directory => fs::remove_dir(path),
+            FileKind::File | FileKind::Symlink => match FileSystem::try_open_meta(path)? {
+                Some(meta) if meta.is_dir() => {
+                    return Err(Message::NotAFile(path.to_owned()).into());
+                }
+                _ => fs::remove_file(path),
+            },
+        };
+
+        match result {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
+                log::warn!("not removing {}: no longer empty", path.display());
+            }
+            result => result.with_context(|| Message::Removing(path.to_owned()))?,
+        }
+
+        input
+            .state
+            .forget_file(self.uri.clone(), self.file.path.clone());
+        Ok(())
+    }
+}
+
+impl fmt::Display for Remove {
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+        write!(fmt, "remove {} {}", self.file.kind.as_str(), self.file.path)
+    }
+}
+
+impl From<Remove> for Unit {
+    fn from(value: Remove) -> Unit {
+        Unit::Remove(value)
     }
 }
 

@@ -79,6 +79,8 @@ impl LinkDir {
             if source_type.is_dir() {
                 if FileSystem::should_create_dir(&to_path, to.as_ref())? {
                     units.extend(file_system.create_dir_all(&to_path)?);
+                } else {
+                    input.record_unchanged(&to_path, FileKind::Directory, None)?;
                 }
 
                 continue;

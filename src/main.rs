@@ -451,9 +451,7 @@ fn try_apply_config(
         },
     )?;
 
-    for (uri, file) in check.adopt {
-        state.record_file(uri, file);
-    }
+    check.record(state);
 
     let live = !opts.non_interactive && std::io::stdout().is_terminal();
 

@@ -3,9 +3,9 @@
 Before changing anything on disk, `qc` builds a *plan*. Each system inspects
 the filesystem and [state](state.md) and breaks its work into small
 *units*—one unit per action, such as creating a directory, copying a file,
-rendering a template, making a symlink, installing a batch of packages or
-cloning a repository. Paths that already match the desired state produce no
-unit at all.
+rendering a template, making a symlink, installing a batch of packages,
+cloning a repository or removing a file `qc` wrote that no system writes any
+more. Paths that already match the desired state produce no unit at all.
 
 `qc` arranges these units into a dependency graph and groups them into
 *stages* before running anything. `qc --plan` prints that plan without
@@ -83,7 +83,20 @@ Each path change is marked with what happens to it:
 | `%`  | `permissions` | Only the permissions change.                              |
 | `>`  | `link`        | A symlink is created.                                     |
 | `>`  | `relink`      | An existing symlink is pointed elsewhere.                 |
+| `-`  | `remove`      | A path `qc` wrote, which no system writes any more.       |
 | `=`  | `unchanged`   | A managed path that is already up to date.                |
+
+Removals belong to no system, and are listed after the systems under
+`removed`, each with what is removed as a diff (see [Removing what is no
+longer written](state.md#removing-what-is-no-longer-written)):
+
+```text
+removed (written by qc, but no longer by any system)
+  - remove      /home/john/.config/nvim/init.vim (11 bytes)
+      │ @@ -1 +0,0 @@
+      │ -set number
+  - remove      /home/john/.config/nvim
+```
 
 Units that don't modify a single path—such as installing packages or cloning a
 repository—are marked `*` and described by action. Stages are labelled
@@ -98,8 +111,8 @@ diff.
 
 ## Conflicts
 
-A path is marked `! modified` when the plan would overwrite a file or symlink
-that was changed since `qc` wrote it, and `! untracked` when `qc` did not
+A path is marked `! modified` when the plan would overwrite or remove a file or
+symlink that was changed since `qc` wrote it, and `! untracked` when `qc` did not
 write it and it differs from what `qc` would write. The summary then ends
 with a `conflict:` line counting them:
 
@@ -114,13 +127,13 @@ system #0 copy directory from `home` to `qc://home`
       │ +    editor = nvim
 ...
 summary: 1 unit(s) in 1 stage(s); 1 update
-conflict: 1 path(s) marked `!` would be overwritten, so a run stops before changing anything unless `--force` is given
+conflict: 1 path(s) marked `!` would be overwritten or removed, so a run stops before changing anything unless `--force` is given
 ```
 
 A run checks the same before changing anything: with a conflict it prints
 each path with a diff from what is there (`-`) to what `qc` would write
 (`+`), applies nothing and exits with status 1. Take the change into your
-configuration, or pass `--force` to overwrite. See [Files changed outside
+configuration, or pass `--force` to overwrite or remove it anyway. See [Files changed outside
 qc](state.md#files-changed-outside-qc).
 
 Every template is rendered while planning—including files that look up to
@@ -141,7 +154,8 @@ run does.
   when piped or when `NO_COLOR` is set.
 * `json`: the same data as a JSON document, containing `systems`, `stages`
   (with each unit's dependencies, path changes, sizes, modes, checksums and
-  old/new contents), `unscheduled`, a `summary` count per action and
+  old/new contents; a removal's `new` is `null`), `unscheduled`, a `summary`
+  count per action and
   `conflicts`, each with its `unit`, `path` and `reason` (`modified` or
   `untracked`).
 * `dot`: the unit graph in [Graphviz](https://graphviz.org/) format, with one

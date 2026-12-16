@@ -100,6 +100,8 @@ pub enum Message {
     Creating(PathBuf),
     #[message("creating directory {0}")]
     CreatingDirectory(PathBuf),
+    #[message("reading directory {0}")]
+    ReadingDirectory(PathBuf),
     #[message("writing {0}")]
     Writing(PathBuf),
     #[message("copying {from} to {to}")]
@@ -287,7 +289,7 @@ pub enum Message {
     WritingConflicts,
     #[message(
         "{0} path(s) were changed since qc wrote them or were not written by qc, \
-         so nothing was applied (use `--force` to overwrite them)"
+         so nothing was applied (use `--force` to overwrite or remove them)"
     )]
     Conflicts(usize),
     #[message("writing the paths which differ")]
