@@ -1,9 +1,10 @@
-use anyhow::{Context as _, Error, anyhow, bail};
+use anstyle::{AnsiColor, Style};
+use because::Context as _;
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, Db, Dirs, DiskState, FileSystem, Legacy, State, Timestamp, config, edit,
-    environment as e,
+    Config, Db, Dirs, DiskState, Error, FileSystem, Legacy, Message, State, Timestamp, config,
+    edit, environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
@@ -17,41 +18,51 @@ use quickcfg::{
 };
 use std::collections::HashSet;
 use std::fs;
-use std::io::IsTerminal as _;
+use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-fn report_error(e: Error) {
-    let mut it = e.chain();
+const ERROR: Style = AnsiColor::Red.on_default().bold();
+const DIM: Style = Style::new().dimmed();
 
-    if let Some(e) = it.next() {
-        eprintln!("Error: {e}");
+/// Print an error to stderr, followed by everything which caused it.
+fn report_error(error: &Error) {
+    // There is nowhere left to report a failure to write to stderr.
+    let _ = write_error(&mut anstream::stderr().lock(), error);
+}
 
-        #[cfg(quickcfg_nightly)]
-        {
-            if let Some(bt) = e.backtrace() {
-                eprintln!("{}", bt);
-            }
+fn write_error(out: &mut dyn io::Write, error: &dyn std::error::Error) -> io::Result<()> {
+    writeln!(out, "{ERROR}Error:{ERROR:#} {error}")?;
+
+    let causes = std::iter::successors(error.source(), |e| e.source()).collect::<Vec<_>>();
+
+    if causes.is_empty() {
+        return Ok(());
+    }
+
+    writeln!(out, "\n{DIM}Caused by:{DIM:#}")?;
+
+    for (index, cause) in causes.iter().enumerate() {
+        let mut prefix = match causes.len() {
+            1 => String::from("    "),
+            _ => format!("    {index}: "),
+        };
+
+        // Causes such as the output of a command span several lines.
+        for line in cause.to_string().lines() {
+            writeln!(out, "{prefix}{line}")?;
+            prefix = " ".repeat(prefix.len());
         }
     }
 
-    for e in it {
-        eprintln!("Caused by: {e}");
-
-        #[cfg(quickcfg_nightly)]
-        {
-            if let Some(bt) = e.backtrace() {
-                eprintln!("{}", bt);
-            }
-        }
-    }
+    Ok(())
 }
 
 fn main() {
     use std::process;
 
     if let Err(e) = try_main() {
-        report_error(e);
+        report_error(&e);
         process::exit(1);
     }
 }
@@ -60,7 +71,7 @@ fn try_main() -> Result<(), Error> {
     let logger = pretty_env_logger::formatted_builder()
         .parse_filters("trace")
         .build();
-    progress::init_logger(Box::new(logger))?;
+    progress::init_logger(Box::new(logger)).context(Message::SettingUpLogging)?;
     log::set_max_level(log::LevelFilter::Trace);
 
     let base_dirs = BaseDirs::new();
@@ -75,13 +86,13 @@ fn try_main() -> Result<(), Error> {
 
     if let Some(Action::Edit { path }) = &opts.action {
         if opts.init.is_some() || opts.paths || opts.self_update || opts.dry_run() {
-            bail!("`qc edit` cannot be combined with --init, --paths, --self-update or --plan");
+            return Err(Message::EditOptions.into());
         }
 
         let root = opts.root(base_dirs.as_ref())?;
 
         if !root.is_dir() {
-            bail!("Missing configuration directory: {}", root.display());
+            return Err(Message::MissingRoot(root).into());
         }
 
         let config_path = Config::edit_path(&root)?;
@@ -102,9 +113,7 @@ fn try_main() -> Result<(), Error> {
             || opts.force
             || opts.updates_only)
     {
-        bail!(
-            "`qc sync` cannot be combined with --init, --paths, --self-update, --plan, --force or --updates-only"
-        );
+        return Err(Message::SyncOptions.into());
     }
 
     if opts.self_update {
@@ -134,7 +143,7 @@ fn try_main() -> Result<(), Error> {
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
-        return Ok(migrate::run(&root, m.dry_run || opts.dry_run())?);
+        return migrate::run(&root, m.dry_run || opts.dry_run());
     }
 
     if let Some(Action::Sync) = &opts.action {
@@ -142,7 +151,7 @@ fn try_main() -> Result<(), Error> {
     }
 
     if opts.dry_run() && opts.init.is_some() {
-        bail!("--init cannot be used with --plan");
+        return Err(Message::InitWithPlan.into());
     }
 
     if !root.is_dir()
@@ -156,7 +165,7 @@ fn try_main() -> Result<(), Error> {
         opts.init = opts.input("[Git Repository]")?;
     }
 
-    let git_system = git::setup().with_context(|| "failed to set up git system")?;
+    let git_system = git::setup()?;
 
     if let Some(init) = opts.init.as_ref() {
         log::info!("Initializing {} from {}", root.display(), init);
@@ -166,7 +175,7 @@ fn try_main() -> Result<(), Error> {
     }
 
     if !root.is_dir() {
-        bail!("Missing configuration directory: {}", root.display());
+        return Err(Message::MissingRoot(root).into());
     }
 
     let config = Config::load(&root)?.unwrap_or_default();
@@ -211,9 +220,8 @@ fn open_db(
     db_path: &Path,
 ) -> Result<Option<Db>, Error> {
     if !opts.dry_run() && !state_dir.is_dir() {
-        fs::create_dir(state_dir).with_context(|| {
-            anyhow!("Failed to create state directory: {}", state_dir.display())
-        })?;
+        fs::create_dir(state_dir)
+            .with_context(|| Message::CreatingDirectory(state_dir.to_owned()))?;
     }
 
     let db = if opts.dry_run() {
@@ -236,7 +244,7 @@ fn open_db(
                 }
 
                 fs::remove_file(state_path)
-                    .with_context(|| anyhow!("Failed to remove {}", state_path.display()))?;
+                    .with_context(|| Message::Removing(state_path.to_owned()))?;
             }
         }
     }
@@ -250,16 +258,16 @@ fn open_db(
 /// pulling.
 fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
     if !root.is_dir() {
-        bail!("Missing configuration directory: {}", root.display());
+        return Err(Message::MissingRoot(root.to_owned()).into());
     }
 
-    let git_system = git::setup().with_context(|| "failed to set up git system")?;
+    let git_system = git::setup()?;
 
     if !git_system.test()? {
-        bail!("No working git command found");
+        return Err(Message::MissingGit.into());
     }
 
-    let git = git_system.open(root).context("Opening git repository")?;
+    let git = git_system.open(root)?;
     let state_dir = root.join(".state");
 
     let Some(db) = open_db(
@@ -300,7 +308,7 @@ fn edit_sources(
     config_path: &Path,
     base_dirs: Option<&BaseDirs>,
 ) -> Result<Vec<PathBuf>, Error> {
-    let cwd = std::env::current_dir().context("Failed to get the current directory")?;
+    let cwd = std::env::current_dir().context(Message::CurrentDirectory)?;
     let state = Db::snapshot(&root.join(".state").join("qc.db"))?.load()?;
     let dirs = base_dirs.map(Dirs::from);
 
@@ -340,7 +348,7 @@ fn try_apply_config(
 ) -> Result<(), Error> {
     let pool = rayon::ThreadPoolBuilder::new()
         .build()
-        .with_context(|| anyhow!("Failed to construct thread pool"))?;
+        .context(Message::ConstructingThreadPool)?;
 
     if opts.dry_run() {
         log::info!("Dry run: not checking for configuration updates");
@@ -353,10 +361,10 @@ fn try_apply_config(
         log::info!("Updated found, running...");
     }
 
-    let facts = Facts::load().with_context(|| "Failed to load facts")?;
+    let facts = Facts::load().context(Message::LoadingFacts)?;
     let environment = e::Real;
     let data = hierarchy::load(&config.hierarchy, root, &facts, environment)
-        .with_context(|| "Failed to load hierarchy")?;
+        .with_context(|| Message::LoadingHierarchy(root.to_owned()))?;
 
     let packages = packages::detect(&facts)?;
 
@@ -408,10 +416,10 @@ fn try_apply_config(
     if !errors.is_empty() {
         for e in errors {
             log::error!("System failed: {}", e.system);
-            report_error(e.error.into());
+            report_error(&e.error);
         }
 
-        bail!("Failed to run all systems");
+        return Err(Message::FailedSystems.into());
     }
 
     if opts.dry_run() {
@@ -463,14 +471,18 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
                 full_diff: opts.full_diff,
             };
 
-            report.write_text(&mut anstream::AutoStream::auto(stdout.lock()), &options)?;
+            report
+                .write_text(&mut anstream::AutoStream::auto(stdout.lock()), &options)
+                .context(Message::WritingPlan)?;
         }
         PlanFormat::Json => {
             let mut out = stdout.lock();
-            serde_json::to_writer_pretty(&mut out, &report)?;
-            writeln!(out)?;
+            serde_json::to_writer_pretty(&mut out, &report).context(Message::WritingPlan)?;
+            writeln!(out).context(Message::WritingPlan)?;
         }
-        PlanFormat::Dot => report.write_dot(&mut stdout.lock())?,
+        PlanFormat::Dot => report
+            .write_dot(&mut stdout.lock())
+            .context(Message::WritingPlan)?,
     }
 
     Ok(())
@@ -615,10 +627,10 @@ fn execute(
     if !errors.is_empty() {
         for (i, (unit, e)) in errors.into_iter().enumerate() {
             log::error!("{:2}: {}", i, unit);
-            report_error(e.into());
+            report_error(&e);
         }
 
-        bail!("Failed to run all units");
+        return Err(Message::FailedUnits.into());
     }
 
     skipped.extend(plan.schedule.unscheduled);
@@ -632,7 +644,7 @@ fn execute(
             }
         }
 
-        bail!("Could not schedule all units");
+        return Err(Message::Unscheduled.into());
     }
 
     Ok(())
@@ -650,7 +662,9 @@ fn try_update_config(
     state: &mut State,
 ) -> Result<bool, Error> {
     if let Some(last_update) = state.last_update("git") {
-        let duration = now.duration_since(*last_update)?;
+        let duration = now
+            .duration_since(*last_update)
+            .context(Message::ComparingTimestamps)?;
 
         if duration < config.git_refresh {
             return Ok(false);
@@ -669,23 +683,66 @@ fn try_update_config(
         return Ok(false);
     }
 
-    let git = git_system.open(root).context("Opening git repository")?;
+    let git = git_system.open(root)?;
 
-    if !git
-        .needs_update()
-        .context("Checking if git repository needs update")?
-    {
+    if !git.needs_update()? {
         state.touch("git");
         return Ok(false);
     }
 
     let updated = if opts.force {
-        git.force_update().context("Forcing git update")?;
+        git.force_update()?;
         true
     } else {
-        git.update().context("Updating git repository")?
+        git.update()?
     };
 
     state.touch("git");
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::write_error;
+
+    #[derive(Debug)]
+    struct Failure(&'static str, Option<Box<Failure>>);
+
+    impl std::fmt::Display for Failure {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(self.0)
+        }
+    }
+
+    impl std::error::Error for Failure {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.1
+                .as_deref()
+                .map(|e| e as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    fn written(error: &Failure) -> String {
+        let mut out = anstream::StripStream::new(Vec::new());
+        write_error(&mut out, error).unwrap();
+        String::from_utf8(out.into_inner()).unwrap()
+    }
+
+    #[test]
+    fn errors_are_written_with_their_causes() {
+        let leaf = |message| Failure(message, None);
+        let caused = |message, cause| Failure(message, Some(Box::new(cause)));
+
+        assert_eq!(written(&leaf("top")), "Error: top\n");
+
+        assert_eq!(
+            written(&caused("top", leaf("root"))),
+            "Error: top\n\nCaused by:\n    root\n"
+        );
+
+        assert_eq!(
+            written(&caused("top", caused("middle", leaf("root\nstderr")))),
+            "Error: top\n\nCaused by:\n    0: middle\n    1: root\n       stderr\n"
+        );
+    }
 }

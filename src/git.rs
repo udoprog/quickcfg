@@ -1,7 +1,8 @@
 //! Git abstraction.
 
+use crate::error::{Message, Result};
 use crate::{Command, os};
-use anyhow::{Context as _, Error};
+use because::Context as _;
 use std::fmt;
 use std::path::Path;
 
@@ -50,50 +51,50 @@ pub trait Git: Send + fmt::Debug {
     ///
     /// A repository without an `origin` remote is reported with a warning and
     /// never needs an update.
-    fn needs_update(&self) -> Result<bool, Error>;
+    fn needs_update(&self) -> Result<bool>;
 
     /// Check if the local repository has not been modified without comitting.
-    fn is_fresh(&self) -> Result<bool, Error>;
+    fn is_fresh(&self) -> Result<bool>;
 
     /// Force update repo.
-    fn force_update(&self) -> Result<(), Error>;
+    fn force_update(&self) -> Result<()>;
 
     /// Fast-forward the repo to what was fetched by [`Git::needs_update`].
     ///
     /// If the local branch has diverged from the remote no merge is attempted,
     /// a warning is logged instead and `false` is returned. Returns `true` if
     /// HEAD was moved.
-    fn update(&self) -> Result<bool, Error>;
+    fn update(&self) -> Result<bool>;
 
     /// Paths with uncommitted changes, including untracked files which are not
     /// ignored.
-    fn changes(&self) -> Result<Vec<String>, Error>;
+    fn changes(&self) -> Result<Vec<String>>;
 
     /// Fetch the upstream of the current branch, updating its tracking branch.
-    fn fetch_upstream(&self) -> Result<Upstream, Error>;
+    fn fetch_upstream(&self) -> Result<Upstream>;
 
     /// Compare `HEAD` to what was fetched by [`Git::fetch_upstream`].
-    fn divergence(&self) -> Result<Divergence, Error>;
+    fn divergence(&self) -> Result<Divergence>;
 
     /// Rebase local commits onto the upstream, keeping merges.
     ///
     /// This runs the `git` command with every backend, since gitoxide cannot
     /// rebase.
-    fn rebase(&self, upstream: &Upstream) -> Result<Rebase, Error> {
-        rebase(self.path(), upstream)
+    fn rebase(&self, upstream: &Upstream) -> Result<Rebase> {
+        rebase(self.path(), upstream).with_context(|| Message::Rebasing(self.path().to_owned()))
     }
 }
 
 pub trait GitSystem: Send + Sync {
-    fn test(&self) -> Result<bool, Error> {
+    fn test(&self) -> Result<bool> {
         Ok(true)
     }
 
     /// Clone the given path.
-    fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn Git>, Error>;
+    fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn Git>>;
 
     /// Open the given repository.
-    fn open(&self, path: &Path) -> Result<Box<dyn Git>, Error>;
+    fn open(&self, path: &Path) -> Result<Box<dyn Git>>;
 }
 
 /// The `git` command, run in the repository at `path`.
@@ -103,10 +104,10 @@ pub(crate) fn command(path: &Path) -> Command {
     command
 }
 
-fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase, Error> {
+fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase> {
     // Never abort a rebase which someone else started.
     if rebasing(path)? {
-        anyhow::bail!("{}: a rebase is already in progress", path.display());
+        return Err(Message::RebaseInProgress(path.to_owned()).into());
     }
 
     let mut rebase = command(path);
@@ -123,7 +124,7 @@ fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase, Error> {
     };
 
     if !rebasing(path)? {
-        return Err(error.into());
+        return Err(error);
     }
 
     let mut diff = command(path);
@@ -132,9 +133,7 @@ fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase, Error> {
 
     let mut abort = command(path);
     abort.args(["rebase", "--abort"]);
-    abort
-        .run_checked()
-        .context("Failed to abort the rebase, run `git rebase --abort`")?;
+    abort.run_checked().context(Message::AbortingRebase)?;
 
     let conflicts = conflicts?
         .split_terminator('\0')
@@ -142,13 +141,13 @@ fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase, Error> {
         .collect::<Vec<_>>();
 
     if conflicts.is_empty() {
-        return Err(error.into());
+        return Err(error);
     }
 
     Ok(Rebase::Conflict(conflicts))
 }
 
-fn rebasing(path: &Path) -> Result<bool, Error> {
+fn rebasing(path: &Path) -> Result<bool> {
     for name in ["rebase-merge", "rebase-apply"] {
         let mut command = command(path);
         command.args(["rev-parse", "--git-path", name]);
@@ -162,6 +161,6 @@ fn rebasing(path: &Path) -> Result<bool, Error> {
 }
 
 /// Open the given path.
-pub fn setup() -> Result<Box<dyn GitSystem>, Error> {
+pub fn setup() -> Result<Box<dyn GitSystem>> {
     Ok(Box::new(system::GitSystem::new()))
 }

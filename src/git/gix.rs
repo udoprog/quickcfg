@@ -1,6 +1,7 @@
 //! Git integration using gitoxide.
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use crate::error::{Cause, Error, Message, Result};
+use because::Context as _;
 use gix::ObjectId;
 use gix::bstr::{BStr, BString, ByteSlice};
 use gix::index::entry::{Flags, Mode};
@@ -26,17 +27,28 @@ impl GitSystem {
 
 impl super::GitSystem for GitSystem {
     fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn super::Git>> {
-        let interrupt = AtomicBool::new(false);
-        let mut prepare = gix::prepare_clone(url, path)?;
-        let (mut checkout, _) = prepare.fetch_then_checkout(Discard, &interrupt)?;
-        let (repo, outcome) = checkout.main_worktree(Discard, &interrupt)?;
-        checkout_errors(&outcome)?;
-        Ok(Box::new(Gix::new(path, repo)?))
+        clone(url, path).with_context(|| Message::Cloning {
+            remote: url.to_owned(),
+            path: path.to_owned(),
+        })
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn super::Git>> {
-        Ok(Box::new(Gix::new(path, gix::open(path)?)?))
+        open(path).with_context(|| Message::OpeningRepository(path.to_owned()))
     }
+}
+
+fn clone(url: &str, path: &Path) -> Result<Box<dyn super::Git>, Cause> {
+    let interrupt = AtomicBool::new(false);
+    let mut prepare = gix::prepare_clone(url, path)?;
+    let (mut checkout, _) = prepare.fetch_then_checkout(Discard, &interrupt)?;
+    let (repo, outcome) = checkout.main_worktree(Discard, &interrupt)?;
+    checkout_errors(&outcome)?;
+    Ok(Box::new(Gix::new(path, repo)?))
+}
+
+fn open(path: &Path) -> Result<Box<dyn super::Git>, Cause> {
+    Ok(Box::new(Gix::new(path, gix::open(path)?)?))
 }
 
 /// Helper to interact with a git repository.
@@ -63,7 +75,7 @@ enum Checkout {
 }
 
 impl Gix {
-    fn new(path: &Path, mut repo: gix::Repository) -> Result<Self> {
+    fn new(path: &Path, mut repo: gix::Repository) -> Result<Self, Cause> {
         // Reflogs need an identity, which git makes up when none is configured.
         repo.committer_or_set_fallback("quickcfg", "quickcfg@localhost")?;
 
@@ -74,18 +86,16 @@ impl Gix {
         })
     }
 
-    fn fetched(&self) -> Result<ObjectId> {
-        self.fetched
-            .get()
-            .context("nothing has been fetched from `origin`")
+    fn fetched(&self) -> Result<ObjectId, Cause> {
+        Ok(self.fetched.get().context(Message::NothingFetched)?)
     }
 
-    fn merge_base(&self, a: ObjectId, b: ObjectId) -> Result<Option<ObjectId>> {
+    fn merge_base(&self, a: ObjectId, b: ObjectId) -> Result<Option<ObjectId>, Cause> {
         Ok(self.repo.merge_base(a, b)?.map(|id| id.detach()))
     }
 
     /// Fetch the single ref described by `refspec` from `remote`.
-    fn fetch(&self, remote: gix::Remote<'_>, refspec: &BStr) -> Result<ObjectId> {
+    fn fetch(&self, remote: gix::Remote<'_>, refspec: &BStr) -> Result<ObjectId, Cause> {
         let mut remote = remote.with_fetch_tags(gix::remote::fetch::Tags::None);
         remote.replace_refspecs(Some(refspec), Direction::Fetch)?;
 
@@ -102,7 +112,7 @@ impl Gix {
             .iter()
             .find_map(|m| m.remote.as_id())
             .map(|id| id.to_owned())
-            .ok_or_else(|| anyhow!("remote has nothing matching `{refspec}`"))?;
+            .with_context(|| Message::MissingRef(refspec.to_string()))?;
 
         self.fetched.set(Some(fetched));
         Ok(fetched)
@@ -110,7 +120,7 @@ impl Gix {
 
     /// Paths which differ from `HEAD`, either in the index or in the working
     /// tree.
-    fn modified_paths(&self, untracked: UntrackedFiles) -> Result<HashSet<BString>> {
+    fn modified_paths(&self, untracked: UntrackedFiles) -> Result<HashSet<BString>, Cause> {
         let mut paths = HashSet::new();
 
         // Both sides of a rename are wanted, so don't pair them up.
@@ -130,11 +140,11 @@ impl Gix {
     }
 
     /// Move `HEAD` and the working tree to the commit `target`.
-    fn checkout(&self, target: ObjectId, mode: Checkout) -> Result<()> {
+    fn checkout(&self, target: ObjectId, mode: Checkout) -> Result<(), Cause> {
         let workdir = self
             .repo
             .workdir()
-            .context("repository has no working tree")?
+            .context(Message::MissingWorktree)?
             .to_owned();
 
         let target_tree = self.repo.find_commit(target)?.tree_id()?.detach();
@@ -179,10 +189,7 @@ impl Gix {
 
                 if !conflicts.is_empty() {
                     conflicts.sort();
-                    bail!(
-                        "local changes would be overwritten: {}",
-                        conflicts.join(", ")
-                    );
+                    return Err(Error::from(Message::LocalChanges(conflicts.join(", "))).into());
                 }
             }
             Checkout::Force => {
@@ -260,14 +267,8 @@ impl Gix {
 
         Ok(())
     }
-}
 
-impl super::Git for Gix {
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn needs_update(&self) -> Result<bool> {
+    fn try_needs_update(&self) -> Result<bool, Cause> {
         let remote = match self.repo.try_find_remote("origin") {
             Some(remote) => remote?,
             None => {
@@ -296,15 +297,15 @@ impl super::Git for Gix {
         Ok(false)
     }
 
-    fn is_fresh(&self) -> Result<bool> {
+    fn try_is_fresh(&self) -> Result<bool, Cause> {
         Ok(!self.repo.is_dirty()?)
     }
 
-    fn force_update(&self) -> Result<()> {
+    fn try_force_update(&self) -> Result<(), Cause> {
         self.checkout(self.fetched()?, Checkout::Force)
     }
 
-    fn update(&self) -> Result<bool> {
+    fn try_update(&self) -> Result<bool, Cause> {
         let fetched = self.fetched()?;
         let head = self.repo.head_id()?.detach();
 
@@ -330,7 +331,7 @@ impl super::Git for Gix {
         Ok(true)
     }
 
-    fn changes(&self) -> Result<Vec<String>> {
+    fn try_changes(&self) -> Result<Vec<String>, Cause> {
         Ok(self
             .modified_paths(UntrackedFiles::Files)?
             .into_iter()
@@ -338,18 +339,10 @@ impl super::Git for Gix {
             .collect())
     }
 
-    fn fetch_upstream(&self) -> Result<super::Upstream> {
-        let head = self
-            .repo
-            .head_name()?
-            .context("HEAD is detached, check out the branch to synchronize")?;
+    fn try_fetch_upstream(&self) -> Result<super::Upstream, Cause> {
+        let head = self.repo.head_name()?.context(Message::DetachedHead)?;
 
-        let no_upstream = || {
-            anyhow!(
-                "`{}` has no upstream branch, set one with `git branch --set-upstream-to`",
-                head.shorten()
-            )
-        };
+        let no_upstream = || Message::MissingUpstream(head.shorten().to_string());
 
         let merge = self
             .repo
@@ -387,7 +380,7 @@ impl super::Git for Gix {
         })
     }
 
-    fn divergence(&self) -> Result<super::Divergence> {
+    fn try_divergence(&self) -> Result<super::Divergence, Cause> {
         let head = self.repo.head_id()?.detach();
         let fetched = self.fetched()?;
 
@@ -405,6 +398,47 @@ impl super::Git for Gix {
     }
 }
 
+impl super::Git for Gix {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn needs_update(&self) -> Result<bool> {
+        self.try_needs_update()
+            .with_context(|| Message::CheckingRepository(self.path.clone()))
+    }
+
+    fn is_fresh(&self) -> Result<bool> {
+        self.try_is_fresh()
+            .with_context(|| Message::ReadingStatus(self.path.clone()))
+    }
+
+    fn force_update(&self) -> Result<()> {
+        self.try_force_update()
+            .with_context(|| Message::UpdatingRepository(self.path.clone()))
+    }
+
+    fn update(&self) -> Result<bool> {
+        self.try_update()
+            .with_context(|| Message::UpdatingRepository(self.path.clone()))
+    }
+
+    fn changes(&self) -> Result<Vec<String>> {
+        self.try_changes()
+            .with_context(|| Message::CheckingChanges(self.path.clone()))
+    }
+
+    fn fetch_upstream(&self) -> Result<super::Upstream> {
+        self.try_fetch_upstream()
+            .with_context(|| Message::FetchingUpstream(self.path.clone()))
+    }
+
+    fn divergence(&self) -> Result<super::Divergence> {
+        self.try_divergence()
+            .with_context(|| Message::ComparingUpstream(self.path.clone()))
+    }
+}
+
 /// The object and mode of every path in an index.
 fn entries(index: &gix::index::State) -> HashMap<BString, (ObjectId, Mode)> {
     index
@@ -414,30 +448,31 @@ fn entries(index: &gix::index::State) -> HashMap<BString, (ObjectId, Mode)> {
         .collect()
 }
 
-fn checkout_errors(outcome: &gix::worktree::state::checkout::Outcome) -> Result<()> {
+fn checkout_errors(outcome: &gix::worktree::state::checkout::Outcome) -> Result<(), Cause> {
+    let failed = |path: &BString, reason: String| {
+        let path = path.to_string();
+        Err(Error::from(Message::CheckingOut { path, reason }).into())
+    };
+
     if let Some(error) = outcome.errors.first() {
-        bail!("failed to check out `{}`: {}", error.path, error.error);
+        return failed(&error.path, error.error.to_string());
     }
 
     if let Some(collision) = outcome.collisions.first() {
-        bail!(
-            "failed to check out `{}`: {}",
-            collision.path,
-            collision.error_kind
-        );
+        return failed(&collision.path, collision.error_kind.to_string());
     }
 
     Ok(())
 }
 
-fn worktree_path(workdir: &Path, path: &BStr) -> Result<PathBuf> {
+fn worktree_path(workdir: &Path, path: &BStr) -> Result<PathBuf, Cause> {
     let path = path
         .to_path()
-        .map_err(|_| anyhow!("illegal path in repository: {path}"))?;
+        .map_err(|_| Error::from(Message::IllegalPath(path.to_string())))?;
     Ok(workdir.join(path))
 }
 
-fn exists(workdir: &Path, path: &BStr) -> Result<bool> {
+fn exists(workdir: &Path, path: &BStr) -> Result<bool, Cause> {
     match worktree_path(workdir, path)?.symlink_metadata() {
         Ok(_) => Ok(true),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
@@ -446,14 +481,16 @@ fn exists(workdir: &Path, path: &BStr) -> Result<bool> {
 }
 
 /// Remove a file and any directories left empty by it.
-fn remove_file(workdir: &Path, path: &BStr) -> Result<()> {
+fn remove_file(workdir: &Path, path: &BStr) -> Result<(), Cause> {
     let path = worktree_path(workdir, path)?;
 
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => {
-            return Err(e).with_context(|| format!("removing {}", path.display()));
+            return Err(e)
+                .with_context(|| Message::Removing(path.clone()))
+                .map_err(Cause::from);
         }
     }
 

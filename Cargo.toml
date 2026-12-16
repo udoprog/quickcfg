@@ -21,14 +21,9 @@ default = ["gix"]
 name = "qc"
 path = "src/main.rs"
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(quickcfg_nightly)'] }
-
 [dependencies]
 serde = { version = "1.0.160", features = ["derive"] }
 serde_yaml = "0.9.21"
-anyhow = "1.0.70"
-thiserror = "2.0.17"
 relative-path = { version = "2.0.1", features = ["serde"] }
 clap = { version = "4.2.1", features = ["derive"] }
 rayon = "1.7.0"

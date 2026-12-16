@@ -281,7 +281,7 @@ mod tests {
 
     /// Look up `path` from `/h` in a database holding `files`, where
     /// everything but `/cfg/home` is a file.
-    fn lookup(files: &[(&str, FileRecord)], path: &str) -> anyhow::Result<Sources> {
+    fn lookup(files: &[(&str, FileRecord)], path: &str) -> Result<Sources> {
         let mut state = DiskState::default();
 
         for (uri, file) in files {
@@ -306,9 +306,9 @@ mod tests {
             dirs: Some(&dirs),
         };
 
-        Ok(lookup.sources(&db.load()?, Path::new(path), |p| {
+        lookup.sources(&db.load()?, Path::new(path), |p| {
             p != Path::new("/cfg/home")
-        })?)
+        })
     }
 
     fn opened(files: &[&str]) -> Sources {

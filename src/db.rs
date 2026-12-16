@@ -5,9 +5,10 @@ use std::io;
 use std::path::Path;
 use std::time::Duration;
 
-use anyhow::{Context as _, Error, anyhow};
+use because::Context as _;
 use sqll::{Connection, Migrations, OpenOptions};
 
+use crate::error::{Cause, Error, Message, Result};
 use crate::state::{DiskState, FileKind, FileRecord, Hashed};
 use crate::{Load, Timestamp};
 
@@ -51,24 +52,24 @@ pub struct Db {
 
 impl Db {
     /// Open the database at `path`, creating or migrating it as necessary.
-    pub fn open(path: &Path) -> Result<Self, Error> {
+    pub fn open(path: &Path) -> Result<Self> {
         let c = OpenOptions::new()
             .read_write()
             .create()
             .busy_timeout(Duration::from_secs(10))
             .open(path)
-            .with_context(|| anyhow!("Failed to open state database: {}", path.display()))?;
+            .with_context(|| Message::OpeningDatabase(path.to_owned()))?;
 
-        migrate(&c)
-            .with_context(|| anyhow!("Failed to migrate state database: {}", path.display()))?;
+        migrate(&c).with_context(|| Message::MigratingDatabase(path.to_owned()))?;
 
         Ok(Self { c })
     }
 
     /// A copy in memory of the database at `path`, or an empty one if there is
     /// none. Nothing done to it is written back.
-    pub fn snapshot(path: &Path) -> Result<Self, Error> {
-        let c = Connection::open_in_memory()?;
+    pub fn snapshot(path: &Path) -> Result<Self> {
+        let reading = || Message::ReadingDatabase(path.to_owned());
+        let c = Connection::open_in_memory().with_context(reading)?;
 
         if path.is_file() {
             let read = || {
@@ -79,20 +80,20 @@ impl Db {
                 c.deserialize(c"main", file.serialize(c"main")?)
             };
 
-            read().with_context(|| anyhow!("Failed to read state database: {}", path.display()))?;
+            read().with_context(reading)?;
         }
 
-        migrate(&c)?;
+        migrate(&c).with_context(reading)?;
         Ok(Self { c })
     }
 
     /// Import the `.state.yml` at `path` in one transaction, then remove it
     /// unless `keep`.
-    pub fn import(&self, path: &Path, keep: bool) -> Result<Legacy, Error> {
+    pub fn import(&self, path: &Path, keep: bool) -> Result<Legacy> {
         let state = match DiskState::load(path) {
             Ok(Some(state)) => state,
             Ok(None) => return Ok(Legacy::Missing),
-            Err(error) => return Ok(Legacy::Invalid(error.into())),
+            Err(error) => return Ok(Legacy::Invalid(error)),
         };
 
         self.save(&state)?;
@@ -100,8 +101,7 @@ impl Db {
         if !keep {
             match fs::remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                    return Err(Error::from(e))
-                        .with_context(|| anyhow!("Failed to remove {}", path.display()));
+                    return Err(e).with_context(|| Message::Removing(path.to_owned()));
                 }
                 _ => {}
             }
@@ -111,7 +111,11 @@ impl Db {
     }
 
     /// Everything stored.
-    pub fn load(&self) -> Result<DiskState, Error> {
+    pub fn load(&self) -> Result<DiskState> {
+        self.try_load().context(Message::LoadingState)
+    }
+
+    fn try_load(&self) -> Result<DiskState, Cause> {
         let mut state = DiskState::default();
 
         let mut stmt = self.c.prepare("SELECT name, updated FROM last_update")?;
@@ -157,8 +161,10 @@ impl Db {
             let (uri, path, kind, checksum, system_index, system_id, system_type, source, updated) =
                 row;
 
-            let kind = FileKind::parse(&kind)
-                .ok_or_else(|| anyhow!("Stored file `{uri}` has unknown kind `{kind}`"))?;
+            let kind = FileKind::parse(&kind).with_context(|| Message::UnknownFileKind {
+                uri: uri.clone(),
+                kind,
+            })?;
 
             let file = FileRecord {
                 path,
@@ -179,7 +185,11 @@ impl Db {
 
     /// Store everything in `state` in one transaction, replacing what is
     /// stored under the same names.
-    pub fn save(&self, state: &DiskState) -> Result<(), Error> {
+    pub fn save(&self, state: &DiskState) -> Result<()> {
+        self.try_save(state).context(Message::SavingState)
+    }
+
+    fn try_save(&self, state: &DiskState) -> Result<(), Cause> {
         self.c.transaction(|c| {
             let mut stmt =
                 c.prepare("INSERT OR REPLACE INTO last_update (name, updated) VALUES (?, ?)")?;
@@ -225,15 +235,15 @@ impl Db {
     }
 }
 
-fn timestamp(millis: i64) -> Result<Timestamp, Error> {
+fn timestamp(millis: i64) -> Result<Timestamp> {
     u64::try_from(millis)
         .ok()
         .and_then(Timestamp::from_millis)
-        .ok_or_else(|| anyhow!("Stored timestamp out of range: {millis}"))
+        .with_context(|| Message::TimestampOutOfRange(millis))
 }
 
-fn millis(timestamp: Timestamp) -> Result<i64, Error> {
-    Ok(i64::try_from(timestamp.as_millis()?)?)
+fn millis(timestamp: Timestamp) -> Result<i64> {
+    i64::try_from(timestamp.as_millis()?).context(Message::ConvertingTimestamp)
 }
 
 #[cfg(test)]

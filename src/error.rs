@@ -3,6 +3,7 @@
 use std::env::VarError;
 use std::fmt;
 use std::io;
+use std::num::TryFromIntError;
 use std::path::{PathBuf, StripPrefixError};
 use std::process::ExitStatus;
 use std::str::FromStr;
@@ -12,6 +13,10 @@ use because::Context as _;
 
 /// What most things return.
 pub(crate) type Result<T, E = Error> = core::result::Result<T, E>;
+
+/// A failure of any type, for code which fails in too many ways to name each
+/// of them before a message says what it was doing.
+pub(crate) type Cause = Box<dyn std::error::Error + Send + Sync>;
 
 /// Parse the `url` of a system.
 pub(crate) fn parse_url(url: &str) -> Result<reqwest::Url> {
@@ -29,7 +34,7 @@ pub struct Error {
 
 /// Everything an [`Error`] can say.
 #[derive(because::Message)]
-pub(crate) enum Message {
+pub enum Message {
     #[message("running `{0}`")]
     Running(String),
     #[message("no package manager named `{0}`")]
@@ -147,6 +152,8 @@ pub(crate) enum Message {
     ExitedWith { command: PathBuf, status: i32 },
     #[message("checking for a working git command")]
     CheckingGit,
+    #[message("no working git command found")]
+    MissingGit,
     #[message("cloning `{remote}` into {path}")]
     Cloning { remote: String, path: PathBuf },
     #[message("opening git repository {0}")]
@@ -155,6 +162,45 @@ pub(crate) enum Message {
     CheckingRepository(PathBuf),
     #[message("updating git repository {0}")]
     UpdatingRepository(PathBuf),
+    #[message("reading the status of git repository {0}")]
+    ReadingStatus(PathBuf),
+    #[message("checking for uncommitted changes in {0}")]
+    CheckingChanges(PathBuf),
+    #[message("fetching the upstream of {0}")]
+    FetchingUpstream(PathBuf),
+    #[message("comparing {0} with its upstream")]
+    ComparingUpstream(PathBuf),
+    #[message("rebasing {0} onto its upstream")]
+    Rebasing(PathBuf),
+    #[message("a rebase is already in progress in {0}")]
+    RebaseInProgress(PathBuf),
+    #[message("aborting the rebase, run `git rebase --abort`")]
+    AbortingRebase,
+    #[message("remote has nothing matching `{0}`")]
+    MissingRef(String),
+    #[message("nothing has been fetched from `origin`")]
+    NothingFetched,
+    #[message("repository has no working tree")]
+    MissingWorktree,
+    #[message("local changes would be overwritten: {0}")]
+    LocalChanges(String),
+    #[message("failed to check out `{path}`: {reason}")]
+    CheckingOut { path: String, reason: String },
+    #[message("illegal path in repository: {0}")]
+    IllegalPath(String),
+    #[message("HEAD is detached, check out the branch to synchronize")]
+    DetachedHead,
+    #[message("`{0}` has no upstream branch, set one with `git branch --set-upstream-to`")]
+    MissingUpstream(String),
+    #[message("uncommitted changes in {path}, commit or remove them first:\n  {changes}")]
+    UncommittedChanges { path: PathBuf, changes: String },
+    #[message(
+        "local commits conflict with upstream, the rebase has been aborted. \
+         Conflicting files:\n  {0}"
+    )]
+    RebaseConflict(String),
+    #[message("pushing local commits")]
+    Pushing,
     #[message("reading environment variable `{0}`")]
     ReadingEnvironment(String),
     #[message("asking `{0}`")]
@@ -244,6 +290,47 @@ pub(crate) enum Message {
          so nothing was applied (use `--force` to overwrite them)"
     )]
     Conflicts(usize),
+    #[message("opening state database {0}")]
+    OpeningDatabase(PathBuf),
+    #[message("migrating state database {0}")]
+    MigratingDatabase(PathBuf),
+    #[message("reading state database {0}")]
+    ReadingDatabase(PathBuf),
+    #[message("loading the stored state")]
+    LoadingState,
+    #[message("storing the state")]
+    SavingState,
+    #[message("stored file `{uri}` has unknown kind `{kind}`")]
+    UnknownFileKind { uri: String, kind: String },
+    #[message("stored timestamp out of range: {0}")]
+    TimestampOutOfRange(i64),
+    #[message("converting a timestamp to milliseconds")]
+    ConvertingTimestamp,
+    #[message("setting up logging")]
+    SettingUpLogging,
+    #[message("`qc edit` cannot be combined with --init, --paths, --self-update or --plan")]
+    EditOptions,
+    #[message(
+        "`qc sync` cannot be combined with --init, --paths, --self-update, --plan, --force \
+         or --updates-only"
+    )]
+    SyncOptions,
+    #[message("--init cannot be used with --plan")]
+    InitWithPlan,
+    #[message("getting the current directory")]
+    CurrentDirectory,
+    #[message("constructing the thread pool")]
+    ConstructingThreadPool,
+    #[message("loading facts")]
+    LoadingFacts,
+    #[message("writing the plan")]
+    WritingPlan,
+    #[message("failed to run all systems")]
+    FailedSystems,
+    #[message("failed to run all units")]
+    FailedUnits,
+    #[message("could not schedule all units")]
+    Unscheduled,
 }
 
 #[derive(Debug, because::Source)]
@@ -253,7 +340,7 @@ enum Source {
     Exit(Exit),
     Update(reinstallme::reinstall::Error),
     Error(Error),
-    Anyhow(Anyhow),
+    Boxed(Boxed),
     Yaml(serde_yaml::Error),
     Toml(toml::de::Error),
     #[source(no_from)]
@@ -266,27 +353,32 @@ enum Source {
     Time(SystemTimeError),
     Var(VarError),
     Jinja(Jinja),
+    TryFromInt(TryFromIntError),
+    Logger(log::SetLoggerError),
+    ThreadPool(rayon::ThreadPoolBuildError),
+    Json(serde_json::Error),
+    Sqll(sqll::Error),
 }
 
-/// An error from code which still returns anyhow errors, keeping its causes.
+/// A [`Cause`] as an error of its own, keeping what caused it.
 #[derive(Debug)]
-struct Anyhow(anyhow::Error);
+struct Boxed(Cause);
 
-impl fmt::Display for Anyhow {
+impl fmt::Display for Boxed {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
     }
 }
 
-impl std::error::Error for Anyhow {
+impl std::error::Error for Boxed {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         self.0.source()
     }
 }
 
-impl From<anyhow::Error> for Source {
-    fn from(error: anyhow::Error) -> Self {
-        Source::Anyhow(Anyhow(error))
+impl From<Cause> for Source {
+    fn from(cause: Cause) -> Self {
+        Source::Boxed(Boxed(cause))
     }
 }
 
@@ -341,17 +433,20 @@ mod tests {
     use std::os::unix::process::ExitStatusExt;
     use std::process::ExitStatus;
 
-    use anyhow::anyhow;
     use because::Context as _;
 
-    use super::{Exit, Message};
+    use super::{Cause, Error, Exit, Message};
 
     #[test]
-    fn anyhow_causes_are_kept() {
-        let error: Result<(), _> = Err(anyhow!("root").context("middle"));
-        let error = error.context(Message::LockPoisoned).unwrap_err();
+    fn boxed_causes_are_kept() {
+        let inner: Result<(), _> = Err(std::io::Error::other("root"));
+        let cause = Cause::from(inner.context(Message::LockPoisoned).unwrap_err());
+        let error: Result<(), Error> = Err(cause).context(Message::LoadingState);
 
-        assert_eq!(format!("{error:#}"), "lock poisoned: middle: root");
+        assert_eq!(
+            format!("{:#}", error.unwrap_err()),
+            "loading the stored state: lock poisoned: root"
+        );
     }
 
     #[test]

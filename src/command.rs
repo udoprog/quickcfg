@@ -121,12 +121,16 @@ impl Command {
         }
     }
 
+    /// Run the given command, whether or not it succeeds.
+    pub(crate) fn run_output(self) -> Result<Output> {
+        let display = self.display();
+        self.run().with_context(|| Message::Running(display))
+    }
+
     /// Run the given command, failing with what it printed unless it succeeds.
     fn run_success(self) -> Result<Output> {
         let display = self.display();
-        let output = self
-            .run()
-            .with_context(|| Message::Running(display.clone()))?;
+        let output = self.run_output()?;
 
         if !output.status.success() {
             return Err::<_, Exit>(output.into_exit()).context(Message::Running(display));

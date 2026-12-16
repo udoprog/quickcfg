@@ -1050,10 +1050,7 @@ impl GitClone {
         } = *self;
 
         log::info!("Cloning `{}` into `{}`", remote, path.display());
-        GitSystem::clone(git_system, remote, path).with_context(|| Message::Cloning {
-            remote: remote.clone(),
-            path: path.clone(),
-        })?;
+        GitSystem::clone(git_system, remote, path)?;
         state.touch(id);
         Ok(())
     }
@@ -1095,22 +1092,15 @@ impl GitUpdate {
             force,
         } = *self;
 
-        let git = git_system
-            .open(path)
-            .with_context(|| Message::OpeningRepository(path.clone()))?;
+        let git = git_system.open(path)?;
 
-        if git
-            .needs_update()
-            .with_context(|| Message::CheckingRepository(path.clone()))?
-        {
-            let updating = || Message::UpdatingRepository(path.clone());
-
+        if git.needs_update()? {
             if force {
                 log::info!("Force updating `{}`", git.path().display());
-                git.force_update().with_context(updating)?;
+                git.force_update()?;
             } else {
                 log::info!("Updating `{}`", git.path().display());
-                git.update().with_context(updating)?;
+                git.update()?;
             }
         }
 

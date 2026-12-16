@@ -1,6 +1,6 @@
+use crate::error::{Message, Result};
 use crate::{command, os};
-use anyhow::{Error, bail};
-use std::io;
+use because::Context as _;
 use std::path::{Path, PathBuf};
 
 pub struct GitSystem {
@@ -16,25 +16,21 @@ impl GitSystem {
 }
 
 impl super::GitSystem for GitSystem {
-    fn test(&self) -> Result<bool, Error> {
+    fn test(&self) -> Result<bool> {
         let mut command = self.command.clone();
         command.arg("--version");
-
-        match command.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(e.into()),
-            },
-        }
+        command.test()
     }
 
-    fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn super::Git>, Error> {
+    fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn super::Git>> {
         let mut command = self.command.clone();
         command.arg("clone");
         command.arg(url);
         command.arg(path);
-        command.run_checked()?;
+        command.run_checked().with_context(|| Message::Cloning {
+            remote: url.to_owned(),
+            path: path.to_owned(),
+        })?;
 
         Ok(Box::new(External {
             path: path.to_owned(),
@@ -42,7 +38,7 @@ impl super::GitSystem for GitSystem {
         }))
     }
 
-    fn open(&self, path: &Path) -> Result<Box<dyn super::Git>, Error> {
+    fn open(&self, path: &Path) -> Result<Box<dyn super::Git>> {
         Ok(Box::new(External {
             path: path.to_owned(),
             command: self.command.clone(),
@@ -58,7 +54,7 @@ struct External {
 }
 
 impl External {
-    fn rev_parse(&self, git_ref: &str) -> Result<String, Error> {
+    fn rev_parse(&self, git_ref: &str) -> Result<String> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["rev-parse", git_ref]);
@@ -66,7 +62,7 @@ impl External {
     }
 
     /// Test if the repository has a remote named `origin`.
-    fn has_origin(&self) -> Result<bool, Error> {
+    fn has_origin(&self) -> Result<bool> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.arg("remote");
@@ -77,11 +73,11 @@ impl External {
     }
 
     /// The branch HEAD points to, or `HEAD` if it is detached.
-    fn head_branch(&self) -> Result<String, Error> {
+    fn head_branch(&self) -> Result<String> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["symbolic-ref", "-q", "HEAD"]);
-        let output = command.run()?;
+        let output = command.run_output()?;
 
         if output.status.success() {
             return Ok(output.stdout.trim().to_string());
@@ -91,11 +87,11 @@ impl External {
     }
 
     /// The value of the given configuration variable, if it is set.
-    fn config(&self, name: &str) -> Result<Option<String>, Error> {
+    fn config(&self, name: &str) -> Result<Option<String>> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(["config", "--get", name]);
-        let output = command.run()?;
+        let output = command.run_output()?;
 
         Ok(output
             .status
@@ -104,20 +100,14 @@ impl External {
     }
 
     /// Find the merge base between two commits.
-    fn merge_base(&self, a: &str, b: &str) -> Result<String, Error> {
+    fn merge_base(&self, a: &str, b: &str) -> Result<String> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["merge-base", a, b]);
         Ok(command.run_stdout()?.trim().to_string())
     }
-}
 
-impl super::Git for External {
-    fn path(&self) -> &Path {
-        &self.path
-    }
-
-    fn needs_update(&self) -> Result<bool, Error> {
+    fn try_needs_update(&self) -> Result<bool> {
         if !self.has_origin()? {
             log::warn!(
                 "{}: no `origin` remote, not checking for updates",
@@ -130,7 +120,7 @@ impl super::Git for External {
         let head = self.rev_parse("HEAD")?;
 
         let mut command = self.command.clone();
-        command.working_directory(self.path());
+        command.working_directory(&self.path);
         command.args(&["fetch", "origin", head_branch.as_str()]);
         command.run_checked()?;
 
@@ -144,21 +134,21 @@ impl super::Git for External {
         Ok(false)
     }
 
-    fn is_fresh(&self) -> Result<bool, Error> {
+    fn try_is_fresh(&self) -> Result<bool> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["diff-index", "--quiet", "HEAD"]);
-        Ok(command.status()?.success())
+        Ok(command.run_output()?.status.success())
     }
 
-    fn force_update(&self) -> Result<(), Error> {
+    fn try_force_update(&self) -> Result<()> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["reset", "--hard", "FETCH_HEAD"]);
-        Ok(command.run_checked()?)
+        command.run_checked()
     }
 
-    fn update(&self) -> Result<bool, Error> {
+    fn try_update(&self) -> Result<bool> {
         let head = self.rev_parse("HEAD")?;
         let fetch_head = self.rev_parse("FETCH_HEAD")?;
 
@@ -187,7 +177,7 @@ impl super::Git for External {
         Ok(true)
     }
 
-    fn changes(&self) -> Result<Vec<String>, Error> {
+    fn try_changes(&self) -> Result<Vec<String>> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args([
@@ -207,18 +197,18 @@ impl super::Git for External {
             .collect())
     }
 
-    fn fetch_upstream(&self) -> Result<super::Upstream, Error> {
+    fn try_fetch_upstream(&self) -> Result<super::Upstream> {
         let head = self.head_branch()?;
 
         let Some(branch) = head.strip_prefix("refs/heads/") else {
-            bail!("HEAD is detached, check out the branch to synchronize");
+            return Err(Message::DetachedHead.into());
         };
 
         let remote = self.config(&format!("branch.{branch}.remote"))?;
         let merge = self.config(&format!("branch.{branch}.merge"))?;
 
         let (Some(remote), Some(merge)) = (remote, merge) else {
-            bail!("`{branch}` has no upstream branch, set one with `git branch --set-upstream-to`");
+            return Err(Message::MissingUpstream(branch.to_owned()).into());
         };
 
         let mut command = self.command.clone();
@@ -230,7 +220,7 @@ impl super::Git for External {
         command.working_directory(&self.path);
         command.args(["rev-parse", "--symbolic-full-name"]);
         command.arg(format!("{branch}@{{upstream}}"));
-        let output = command.run()?;
+        let output = command.run_output()?;
         let tracking = output.stdout.trim_end();
 
         if output.status.success() && !tracking.is_empty() {
@@ -246,7 +236,7 @@ impl super::Git for External {
         })
     }
 
-    fn divergence(&self) -> Result<super::Divergence, Error> {
+    fn try_divergence(&self) -> Result<super::Divergence> {
         let head = self.rev_parse("HEAD")?;
         let fetched = self.rev_parse("FETCH_HEAD")?;
 
@@ -254,7 +244,7 @@ impl super::Git for External {
         command.working_directory(&self.path);
         command.args(["merge-base", head.as_str(), fetched.as_str()]);
         // Prints nothing when the histories are unrelated.
-        let base = command.run()?.stdout;
+        let base = command.run_output()?.stdout;
         let base = base.trim_end();
 
         Ok(super::Divergence {
@@ -262,5 +252,46 @@ impl super::Git for External {
             behind: base != fetched,
             head,
         })
+    }
+}
+
+impl super::Git for External {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn needs_update(&self) -> Result<bool> {
+        self.try_needs_update()
+            .with_context(|| Message::CheckingRepository(self.path.clone()))
+    }
+
+    fn is_fresh(&self) -> Result<bool> {
+        self.try_is_fresh()
+            .with_context(|| Message::ReadingStatus(self.path.clone()))
+    }
+
+    fn force_update(&self) -> Result<()> {
+        self.try_force_update()
+            .with_context(|| Message::UpdatingRepository(self.path.clone()))
+    }
+
+    fn update(&self) -> Result<bool> {
+        self.try_update()
+            .with_context(|| Message::UpdatingRepository(self.path.clone()))
+    }
+
+    fn changes(&self) -> Result<Vec<String>> {
+        self.try_changes()
+            .with_context(|| Message::CheckingChanges(self.path.clone()))
+    }
+
+    fn fetch_upstream(&self) -> Result<super::Upstream> {
+        self.try_fetch_upstream()
+            .with_context(|| Message::FetchingUpstream(self.path.clone()))
+    }
+
+    fn divergence(&self) -> Result<super::Divergence> {
+        self.try_divergence()
+            .with_context(|| Message::ComparingUpstream(self.path.clone()))
     }
 }
