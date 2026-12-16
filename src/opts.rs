@@ -60,9 +60,9 @@ pub struct Migrate {
 /// Something to do instead of applying the configuration.
 #[derive(Subcommand)]
 pub enum Action {
-    /// Open quickcfg.yml in $VISUAL or $EDITOR.
+    /// Open quickcfg.yml, or the sources of a file, in $VISUAL or $EDITOR.
     Edit {
-        #[arg(hide = true)]
+        /// A file written by qc, to edit what it is written from.
         path: Option<PathBuf>,
     },
     /// Convert quickcfg.yml and the hierarchy files it names to TOML.

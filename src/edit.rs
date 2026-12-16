@@ -1,20 +1,134 @@
 //! Open configuration files in the user's editor.
 
 use anyhow::{Context as _, Result, anyhow, bail};
+use relative_path::RelativePath;
 use std::ffi::OsString;
 use std::iter::Peekable;
 use std::mem;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
-use crate::Command;
+use crate::state::FileRecord;
+use crate::{Command, Dirs, DiskState};
 
 /// Variables naming the editor, in order of preference.
 const VARIABLES: [&str; 2] = ["VISUAL", "EDITOR"];
 
-/// Open `path` in the editor and return the exit code of the editor.
-pub fn run(path: &Path) -> Result<i32> {
-    let command = command(|name| std::env::var_os(name), !cfg!(windows), path)?;
+/// The files to edit to change a path which `qc` has written.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Sources {
+    /// The source of the path, if it can be edited, then the configuration.
+    pub files: Vec<PathBuf>,
+    /// Which system wrote the path, if it has no source to edit.
+    pub note: Option<String>,
+}
+
+/// Where to find the sources of a path.
+pub struct Lookup<'a> {
+    /// What relative paths are relative to.
+    pub cwd: &'a Path,
+    /// The configuration root.
+    pub root: &'a Path,
+    /// The configuration file.
+    pub config: &'a Path,
+    pub dirs: Option<&'a Dirs>,
+}
+
+impl Lookup<'_> {
+    /// Find the sources of `path` among the files recorded in `state`.
+    ///
+    /// Only a source which `is_file` and is in the configuration root is
+    /// edited.
+    pub fn sources(
+        &self,
+        state: &DiskState,
+        path: &Path,
+        is_file: impl Fn(&Path) -> bool,
+    ) -> Result<Sources> {
+        let path = absolute(self.cwd, path);
+
+        let Some(file) = find(state, self.dirs, &path) else {
+            bail!(
+                "{} is not managed by qc, or not yet recorded: files are recorded when qc next writes them",
+                path.display()
+            );
+        };
+
+        let source = file.source.as_deref().map(|source| {
+            if Path::new(source).is_absolute() {
+                PathBuf::from(source)
+            } else {
+                RelativePath::new(source).to_path(self.root)
+            }
+        });
+
+        let root = absolute(self.cwd, self.root);
+
+        let editable = source
+            .as_deref()
+            .filter(|s| absolute(self.cwd, s).starts_with(&root) && is_file(s));
+
+        let note = editable.is_none().then(|| {
+            let id = match &file.system_id {
+                Some(id) => format!(" `{id}`"),
+                None => String::new(),
+            };
+
+            let from = match &source {
+                Some(source) => format!(
+                    " from {}, which is not a file in the configuration root",
+                    source.display()
+                ),
+                None => String::from(" without a source file"),
+            };
+
+            format!(
+                "{} is written by system #{}{id} ({}){from}",
+                path.display(),
+                file.system_index,
+                file.system_type,
+            )
+        });
+
+        let mut files = Vec::new();
+        files.extend(editable.map(Path::to_owned));
+        files.push(self.config.to_owned());
+        Ok(Sources { files, note })
+    }
+}
+
+/// Make `path` absolute against `cwd`, resolving `.` and `..` without looking
+/// at the filesystem, so that a symlink is not followed.
+fn absolute(cwd: &Path, path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+
+    for component in cwd.join(path).components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            component => out.push(component),
+        }
+    }
+
+    out
+}
+
+/// Find what was written to `path`, by the path itself or else by its URI,
+/// which still matches if the user's directories have moved.
+fn find<'a>(state: &'a DiskState, dirs: Option<&Dirs>, path: &Path) -> Option<&'a FileRecord> {
+    state
+        .files
+        .values()
+        .filter(|file| Path::new(&file.path) == path)
+        .max_by_key(|file| file.updated)
+        .or_else(|| state.files.get(&dirs?.uri(path)?))
+}
+
+/// Open `paths` in the editor and return the exit code of the editor.
+pub fn run(paths: &[PathBuf]) -> Result<i32> {
+    let command = command(|name| std::env::var_os(name), !cfg!(windows), paths)?;
     let program = command.name.display().to_string();
 
     let status = command
@@ -26,10 +140,14 @@ pub fn run(path: &Path) -> Result<i32> {
         .with_context(|| anyhow!("Editor `{program}` did not exit normally: {status}"))
 }
 
-/// Build the command which edits `path`, looking up variables using `var`.
+/// Build the command which edits `paths`, looking up variables using `var`.
 ///
 /// Variables which are unset or blank are skipped.
-fn command(var: impl Fn(&str) -> Option<OsString>, escapes: bool, path: &Path) -> Result<Command> {
+fn command(
+    var: impl Fn(&str) -> Option<OsString>,
+    escapes: bool,
+    paths: &[PathBuf],
+) -> Result<Command> {
     for name in VARIABLES {
         let Some(value) = var(name) else {
             continue;
@@ -53,7 +171,7 @@ fn command(var: impl Fn(&str) -> Option<OsString>, escapes: bool, path: &Path) -
 
         let mut command = Command::new(program);
         command.args(words);
-        command.arg(path);
+        command.args(paths);
         return Ok(command);
     }
 
@@ -136,9 +254,146 @@ fn double_quoted(it: &mut Peekable<Chars<'_>>, escapes: bool, word: &mut String)
 
 #[cfg(test)]
 mod tests {
-    use super::{command, split};
+    use super::{Lookup, Sources, command, split};
+    use crate::state::{FileKind, FileRecord};
+    use crate::{Db, Dirs, DiskState, Timestamp};
     use std::ffi::OsString;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
+
+    fn record(path: &str, system_type: &str, source: Option<&str>) -> FileRecord {
+        FileRecord {
+            path: path.to_owned(),
+            kind: FileKind::File,
+            checksum: None,
+            system_index: 2,
+            system_id: None,
+            system_type: system_type.to_owned(),
+            source: source.map(str::to_owned),
+            updated: Timestamp::from_millis(1).unwrap(),
+        }
+    }
+
+    /// Look up `path` from `/h` in a database holding `files`, where
+    /// everything but `/cfg/home` is a file.
+    fn lookup(files: &[(&str, FileRecord)], path: &str) -> anyhow::Result<Sources> {
+        let mut state = DiskState::default();
+
+        for (uri, file) in files {
+            state.files.insert((*uri).to_owned(), file.clone());
+        }
+
+        let db = Db::snapshot(Path::new("/nonexistent/qc.db"))?;
+        db.save(&state)?;
+
+        let dirs = Dirs {
+            home: PathBuf::from("/h"),
+            bin: None,
+            data: PathBuf::from("/h/.local/share"),
+            cache: PathBuf::from("/h/.cache"),
+            config: PathBuf::from("/h/.config"),
+        };
+
+        let lookup = Lookup {
+            cwd: Path::new("/h"),
+            root: Path::new("/cfg"),
+            config: Path::new("/cfg/quickcfg.yml"),
+            dirs: Some(&dirs),
+        };
+
+        lookup.sources(&db.load()?, Path::new(path), |p| {
+            p != Path::new("/cfg/home")
+        })
+    }
+
+    fn opened(files: &[&str]) -> Sources {
+        Sources {
+            files: files.iter().map(PathBuf::from).collect(),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn sources_are_found_by_path() {
+        let files = [(
+            "qc://home/.bashrc",
+            record("/h/.bashrc", "copy-dir", Some("home/.bashrc")),
+        )];
+
+        let expected = opened(&["/cfg/home/.bashrc", "/cfg/quickcfg.yml"]);
+
+        for path in ["/h/.bashrc", ".bashrc", "./.bashrc", "x/../.bashrc"] {
+            assert_eq!(lookup(&files, path).unwrap(), expected, "{path}");
+        }
+    }
+
+    #[test]
+    fn latest_record_of_a_path_wins() {
+        let newer = FileRecord {
+            updated: Timestamp::from_millis(2).unwrap(),
+            ..record("/h/a", "copy-dir", Some("new"))
+        };
+
+        let files = [
+            ("/h/a", newer),
+            ("qc://home/a", record("/h/a", "copy-dir", Some("old"))),
+        ];
+
+        let expected = opened(&["/cfg/new", "/cfg/quickcfg.yml"]);
+        assert_eq!(lookup(&files, "a").unwrap(), expected);
+    }
+
+    #[test]
+    fn sources_are_found_by_uri() {
+        let files = [(
+            "qc://config/git/config",
+            record("/old/git/config", "link", Some("gitconfig")),
+        )];
+
+        let expected = opened(&["/cfg/gitconfig", "/cfg/quickcfg.yml"]);
+        assert_eq!(lookup(&files, ".config/git/config").unwrap(), expected);
+    }
+
+    #[test]
+    fn only_the_configuration_is_opened_without_a_source() {
+        let files = [("qc://home/a", record("/h/a", "path", None))];
+        let sources = lookup(&files, "a").unwrap();
+        assert_eq!(sources.files, [Path::new("/cfg/quickcfg.yml")]);
+        assert_eq!(
+            sources.note.unwrap(),
+            "/h/a is written by system #2 (path) without a source file"
+        );
+    }
+
+    #[test]
+    fn only_files_in_the_root_are_opened() {
+        for source in ["home", "/usr/share/a", "../a"] {
+            let file = FileRecord {
+                system_id: Some("dots".to_owned()),
+                ..record("/h/a", "link", Some(source))
+            };
+
+            let sources = lookup(&[("qc://home/a", file)], "a").unwrap();
+            assert_eq!(sources.files, [Path::new("/cfg/quickcfg.yml")], "{source}");
+
+            let note = sources.note.unwrap();
+            assert!(note.contains("system #2 `dots` (link) from "), "{note}");
+        }
+    }
+
+    #[test]
+    fn unrecorded_path_is_an_error() {
+        let files = [("qc://home/a", record("/h/a", "copy-dir", Some("a")))];
+        let error = lookup(&files, "b").unwrap_err().to_string();
+        assert!(error.starts_with("/h/b is not managed by qc"), "{error}");
+    }
+
+    #[test]
+    fn files_are_opened_in_order() {
+        let var = |name: &str| (name == "EDITOR").then(|| OsString::from("vi"));
+        let paths = [PathBuf::from("source"), PathBuf::from("quickcfg.yml")];
+        let command = command(var, true, &paths).unwrap();
+        assert_eq!(command.args, ["source", "quickcfg.yml"]);
+    }
 
     fn select(vars: &[(&str, &str)]) -> anyhow::Result<Vec<OsString>> {
         let var = |name: &str| {
@@ -147,7 +402,7 @@ mod tests {
                 .map(|(_, v)| OsString::from(v))
         };
 
-        let command = command(var, true, Path::new("my config.yml"))?;
+        let command = command(var, true, &[PathBuf::from("my config.yml")])?;
         let mut out = vec![command.name.into_os_string()];
         out.extend(command.args);
         Ok(out)

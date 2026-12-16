@@ -18,7 +18,7 @@ use quickcfg::{
 use std::collections::HashSet;
 use std::fs;
 use std::io::IsTerminal as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 fn report_error(e: Error) {
@@ -67,11 +67,13 @@ fn try_main() -> Result<(), Error> {
 
     let mut opts = opts::opts()?;
 
-    if let Some(Action::Edit { path }) = &opts.action {
-        if path.is_some() {
-            bail!("Editing a specific path is not supported yet, use `qc edit`");
-        }
+    log::set_max_level(if opts.debug {
+        log::LevelFilter::Trace
+    } else {
+        log::LevelFilter::Info
+    });
 
+    if let Some(Action::Edit { path }) = &opts.action {
         if opts.init.is_some() || opts.paths || opts.self_update || opts.dry_run() {
             bail!("`qc edit` cannot be combined with --init, --paths, --self-update or --plan");
         }
@@ -82,7 +84,14 @@ fn try_main() -> Result<(), Error> {
             bail!("Missing configuration directory: {}", root.display());
         }
 
-        std::process::exit(edit::run(&root.join("quickcfg.yml"))?);
+        let config_path = root.join("quickcfg.yml");
+
+        let files = match path {
+            Some(path) => edit_sources(path, &root, &config_path, base_dirs.as_ref())?,
+            None => vec![config_path],
+        };
+
+        std::process::exit(edit::run(&files)?);
     }
 
     if let Some(Action::Sync) = &opts.action
@@ -99,12 +108,6 @@ fn try_main() -> Result<(), Error> {
     }
 
     if opts.self_update {
-        log::set_max_level(if opts.debug {
-            log::LevelFilter::Trace
-        } else {
-            log::LevelFilter::Info
-        });
-
         self_update::run(self_update::SelfUpdate {
             force: opts.force,
             plan: opts.dry_run(),
@@ -128,12 +131,6 @@ fn try_main() -> Result<(), Error> {
         println!("State Database: {}", db_path.display());
         println!("State Dir: {}", state_dir.display());
         return Ok(());
-    }
-
-    if opts.debug {
-        log::set_max_level(log::LevelFilter::Trace);
-    } else {
-        log::set_max_level(log::LevelFilter::Info);
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
@@ -296,6 +293,33 @@ fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
 
     log::info!("Run `qc` to apply the configuration");
     Ok(())
+}
+
+/// The files to edit to change what `qc` has written to `path`.
+fn edit_sources(
+    path: &Path,
+    root: &Path,
+    config_path: &Path,
+    base_dirs: Option<&BaseDirs>,
+) -> Result<Vec<PathBuf>, Error> {
+    let cwd = std::env::current_dir().context("Failed to get the current directory")?;
+    let state = Db::snapshot(&root.join(".state").join("qc.db"))?.load()?;
+    let dirs = base_dirs.map(Dirs::from);
+
+    let lookup = edit::Lookup {
+        cwd: &cwd,
+        root,
+        config: config_path,
+        dirs: dirs.as_ref(),
+    };
+
+    let sources = lookup.sources(&state, path, Path::is_file)?;
+
+    if let Some(note) = sources.note {
+        println!("{note}");
+    }
+
+    Ok(sources.files)
 }
 
 /// Try to initialize the repository from the given path.

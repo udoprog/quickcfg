@@ -2,7 +2,7 @@
 
 ```text
 qc [OPTIONS]
-qc edit [--root <dir>]
+qc edit [--root <dir>] [<path>]
 qc sync [--root <dir>]
 qc [OPTIONS] migrate [--dry-run]
 ```
@@ -26,6 +26,22 @@ due and applies the configuration. It exits with status 1 if anything fails.
 exits with the editor's exit status. It does not check for updates, apply
 anything or write state. Of the options below, use it with `--root`;
 `--init`, `--paths`, `--self-update` and the planning options are rejected.
+
+`qc edit <path>` edits what a file written by `qc` comes from, such as
+`qc edit ~/.bashrc`. The file or template it was written from is opened
+together with `quickcfg.yml`, both in one editor. Hierarchy files which a
+template takes its values from are not opened.
+
+Only `quickcfg.yml` is opened if there is no source to edit, as for the files
+of a [`path`](systems.md#path) system and for directories, or if the source is
+not a file in the configuration root. `qc` then prints which system wrote the
+path.
+
+The path is looked up in the [state database](state.md#what-qc-remembers), so
+it is an error if `qc` has not written it. A file which was already up to date
+is recorded the next time `qc` writes it. A symlink is looked up as itself
+rather than as what it points to, and a file reached through a symlinked
+directory is not found unless `qc` wrote it by that path.
 
 The editor is taken from `VISUAL`, or else from `EDITOR`. It is an error if
 neither is set. The value may include arguments, such as `code -w`, and is
