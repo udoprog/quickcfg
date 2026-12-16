@@ -1,5 +1,6 @@
 use super::*;
-use fanfare::testing::Recorder;
+use fanfare::Scope;
+use fanfare::testing::{self, Recorder};
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
@@ -87,18 +88,23 @@ impl Repos {
 
     /// Sync the checkout, returning the outcome and whether it pushed.
     fn sync(&self) -> (Result<Outcome>, bool) {
+        self.sync_in(&Recorder::new())
+    }
+
+    /// Sync the checkout, reporting to `scope`.
+    fn sync_in(&self, scope: &Scope) -> (Result<Outcome>, bool) {
         let git = git::setup().unwrap().open(&self.local).unwrap();
         let pulled = Cell::new(false);
         let pushed = Cell::new(false);
 
         let outcome = run(
-            &Recorder::new(),
+            scope,
             &*git,
             || {
                 pulled.set(true);
                 Ok(())
             },
-            |path| {
+            |_, path| {
                 assert_eq!(path, self.local);
                 pushed.set(true);
                 Ok(())
@@ -215,6 +221,39 @@ fn rebases_local_commits() {
     assert_eq!(read(repos.local.join("local.txt")), "local\n");
     assert_eq!(read(repos.local.join("upstream.txt")), "upstream\n");
     repos.assert_clean();
+}
+
+#[test]
+fn each_part_is_a_step() {
+    let repos = Repos::new();
+    commit(&repos.local, "local.txt", "local\n");
+    commit(&repos.other, "upstream.txt", "upstream\n");
+    repos.publish();
+
+    let recorder = Recorder::new();
+    repos.sync_in(&recorder).0.unwrap();
+    let described = recorder.end();
+
+    let steps = described
+        .tasks()
+        .iter()
+        .map(|task| (task.name(), task.outcome()))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        steps,
+        [
+            ("fetching", testing::Outcome::Ok),
+            ("rebasing", testing::Outcome::Ok),
+            ("pushing", testing::Outcome::Ok),
+        ]
+    );
+
+    let recorder = Recorder::new();
+    Repos::new().sync_in(&recorder).0.unwrap();
+    let described = recorder.end();
+    assert_eq!(described.task("fetching").outcome(), testing::Outcome::Ok);
+    assert_eq!(described.tasks().len(), 1);
 }
 
 #[test]

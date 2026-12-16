@@ -787,7 +787,7 @@ impl fmt::Display for Install {
 
 impl Install {
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
-        let UnitInput { state, .. } = input;
+        let UnitInput { state, scope, .. } = input;
 
         let Install {
             ref package_manager,
@@ -800,7 +800,7 @@ impl Install {
         if !to_install.is_empty() {
             let names = to_install.join(", ");
             log::debug!("Installing packages for `{}`: {}", id, names);
-            package_manager.install_packages(to_install)?;
+            package_manager.install_packages(scope, to_install)?;
         }
 
         state.touch_hash(id, all_packages)?;
@@ -995,9 +995,8 @@ impl RunOnce {
     /// Apply the unit.
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
         use crate::command::Command;
-        use std::io;
 
-        let UnitInput { state, .. } = input;
+        let UnitInput { state, scope, .. } = input;
 
         let RunOnce {
             ref id,
@@ -1007,14 +1006,7 @@ impl RunOnce {
             ref args,
         } = *self;
 
-        if self.args.is_empty() {
-            log::debug!("running: {}", path.display());
-        } else {
-            log::debug!("running: {} {}", path.display(), self.args.join(" "));
-        }
-
-        let status = run_command(path, root, shell, args)
-            .with_context(|| Message::Running(path.display().to_string()))?;
+        let status = run_command(scope, path, root, shell, args)?;
 
         if status != 0 {
             return Err(Message::ExitedWith {
@@ -1029,34 +1021,39 @@ impl RunOnce {
 
         #[cfg(windows)]
         fn run_command(
+            scope: &Scope,
             path: &Path,
             root: bool,
             _shell: bool,
-            args: &Vec<String>,
-        ) -> io::Result<i32> {
+            args: &[String],
+        ) -> Result<i32, Error> {
             let mut cmd = Command::new(path);
             cmd.args(args);
 
-            Ok(if root {
-                cmd.runas()?
-            } else {
-                let status = cmd.status()?;
-                status
-                    .code()
-                    .ok_or_else(|| io::Error::other("no status code"))?
-            })
+            if root {
+                return cmd
+                    .runas()
+                    .with_context(|| Message::Running(path.display().to_string()));
+            }
+
+            let status = cmd
+                .status_in(scope)
+                .with_context(|| Message::Running(path.display().to_string()))?;
+
+            exit_code(path, status)
         }
 
         #[cfg(not(windows))]
         fn run_command(
+            scope: &Scope,
             path: &Path,
             root: bool,
             shell: bool,
-            args: &Vec<String>,
-        ) -> io::Result<i32> {
+            args: &[String],
+        ) -> Result<i32, Error> {
             let mut cmd = if root {
                 let mut cmd = Command::new("sudo");
-                cmd.args(&["-p", "[sudo] password for %u to run downloaded exe: ", "--"]);
+                cmd.args(["-p", "[sudo] password for %u to run downloaded exe: ", "--"]);
 
                 if shell {
                     cmd.arg("/bin/sh");
@@ -1076,11 +1073,21 @@ impl RunOnce {
             };
 
             cmd.args(args);
-            let status = cmd.status()?;
-            let code = status
-                .code()
-                .ok_or_else(|| io::Error::other("no status code"))?;
-            Ok(code)
+
+            let status = cmd
+                .status_in(scope)
+                .with_context(|| Message::Running(path.display().to_string()))?;
+
+            exit_code(path, status)
+        }
+
+        fn exit_code(path: &Path, status: std::process::ExitStatus) -> Result<i32, Error> {
+            status.code().ok_or_else(|| {
+                Error::from(Message::ExitedWithoutCode {
+                    command: path.to_owned(),
+                    status,
+                })
+            })
         }
     }
 }

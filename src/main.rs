@@ -12,19 +12,16 @@ use quickcfg::{
     migrate,
     opts::{Action, Opts, PlanFormat},
     packages,
-    plan::{Plan, PlanInput, TextOptions},
-    progress::Progress,
-    self_update, stage, sync, system,
-    unit::{SystemUnit, UnitAllocator, UnitInput},
+    plan::{Execute, Plan, PlanInput, TextOptions},
+    self_update, sync, system,
+    unit::UnitAllocator,
     verify,
 };
-use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Instant;
 
 fn main() -> ExitCode {
     let opts = Opts::parse();
@@ -32,6 +29,7 @@ fn main() -> ExitCode {
     // `--debug` has always shown everything which is logged.
     let mut flags = Flags::default();
     flags.trace = opts.debug;
+    flags.plain = opts.non_interactive;
 
     let app = App::builder("qc").crates(["quickcfg"]).flags(flags).start();
 
@@ -65,13 +63,11 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let config_path = Config::edit_path(&root)?;
 
         let files = match path {
-            Some(path) => edit_sources(path, &root, &config_path, base_dirs.as_ref())?,
+            Some(path) => edit_sources(scope, path, &root, &config_path, base_dirs.as_ref())?,
             None => vec![config_path],
         };
 
-        let terminal = scope.interactive();
-        let code = edit::run(&files)?;
-        drop(terminal);
+        let code = edit::run(scope, &files)?;
         return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
     }
 
@@ -315,6 +311,7 @@ fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
 
 /// The files to edit to change what `qc` has written to `path`.
 fn edit_sources(
+    scope: &Scope,
     path: &Path,
     root: &Path,
     config_path: &Path,
@@ -334,7 +331,7 @@ fn edit_sources(
     let sources = lookup.sources(&state, path, Path::is_file)?;
 
     if let Some(note) = sources.note {
-        println!("{note}");
+        scope.note(note);
     }
 
     Ok(sources.files)
@@ -431,11 +428,16 @@ fn try_apply_config(
 
     check.record(state);
 
-    let live = !opts.non_interactive && std::io::stdout().is_terminal();
-
-    execute(
-        scope, &pool, plan, live, config, now, &data, &packages, state, git_system,
-    )
+    plan.execute(Execute {
+        pool: &pool,
+        config,
+        now,
+        data: &data,
+        packages: &packages,
+        state,
+        git_system,
+        scope,
+    })
 }
 
 /// Print the plan in the requested format.
@@ -463,173 +465,6 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
         PlanFormat::Dot => report
             .write_dot(&mut stdout.lock())
             .context(Message::WritingPlan)?,
-    }
-
-    Ok(())
-}
-
-/// Run every stage of the plan in order.
-///
-/// A unit runs only once all of its dependencies have run successfully.
-#[allow(clippy::too_many_arguments)]
-fn execute(
-    scope: &Scope,
-    pool: &rayon::ThreadPool,
-    plan: Plan,
-    live: bool,
-    config: &Config,
-    now: Timestamp,
-    data: &Data,
-    packages: &packages::Provider,
-    state: &mut State<'_>,
-    git_system: &dyn git::GitSystem,
-) -> Result<(), Error> {
-    use rayon::prelude::*;
-
-    let mut provided = HashSet::new();
-    let mut errors = Vec::new();
-    let mut skipped = Vec::new();
-
-    let stages = plan.schedule.stages.len();
-    let units = plan
-        .schedule
-        .stages
-        .iter()
-        .flat_map(|s| &s.units)
-        .chain(&plan.schedule.unscheduled)
-        .filter(|u| u.unit().kind() != "System")
-        .count();
-
-    let progress = Progress::new(live, units, stages);
-
-    for (i, stage) in (1usize..).zip(plan.schedule.stages) {
-        let (ready, blocked): (Vec<SystemUnit>, Vec<SystemUnit>) = stage
-            .units
-            .into_iter()
-            .partition(|u| u.dependencies.iter().all(|d| provided.contains(d)));
-
-        for unit in &blocked {
-            progress.skip(unit);
-        }
-
-        skipped.extend(blocked);
-
-        if ready.is_empty() {
-            continue;
-        }
-
-        let count = progress.stage(i, stage.thread_local, &ready);
-        let started = Instant::now();
-
-        if log::log_enabled!(log::Level::Trace) {
-            log::trace!(
-                "Running stage #{} ({} unit(s)) (thread_local: {})",
-                i,
-                ready.len(),
-                stage.thread_local
-            );
-
-            for (i, unit) in ready.iter().enumerate() {
-                log::trace!("{:2}: {}", i, unit);
-            }
-        }
-
-        let results = if stage.thread_local {
-            let mut results = Vec::with_capacity(ready.len());
-
-            for unit in ready {
-                let mut s = State::new(config, now);
-
-                let res = progress.run(&unit, || {
-                    unit.apply(UnitInput {
-                        data,
-                        packages,
-                        read_state: state,
-                        state: &mut s,
-                        now,
-                        git_system,
-                        scope,
-                    })
-                });
-
-                state.extend(s);
-                results.push((res, unit));
-            }
-
-            results
-        } else {
-            let results = pool.install(|| {
-                ready
-                    .into_par_iter()
-                    .map(|unit| {
-                        let mut s = State::new(config, now);
-
-                        let res = progress.run(&unit, || {
-                            unit.apply(UnitInput {
-                                data,
-                                packages,
-                                read_state: state,
-                                state: &mut s,
-                                now,
-                                git_system,
-                                scope,
-                            })
-                        });
-
-                        (res, unit, s)
-                    })
-                    .collect::<Vec<_>>()
-            });
-
-            let mut out = Vec::with_capacity(results.len());
-
-            for (res, unit, s) in results {
-                state.extend(s);
-                out.push((res, unit));
-            }
-
-            out
-        };
-
-        for (res, unit) in results {
-            match res {
-                Ok(()) => stage::provide(&mut provided, &unit),
-                Err(e) => errors.push((unit, e)),
-            }
-        }
-
-        progress.stage_done(i, stage.thread_local, count, started.elapsed());
-    }
-
-    for unit in &plan.schedule.unscheduled {
-        progress.skip(unit);
-    }
-
-    progress.finish();
-
-    if !errors.is_empty() {
-        report_failures(
-            scope,
-            errors
-                .into_iter()
-                .map(|(unit, e)| (unit.unit().to_string(), e)),
-        );
-
-        return Err(Message::FailedUnits.into());
-    }
-
-    skipped.extend(plan.schedule.unscheduled);
-
-    if !skipped.is_empty() {
-        if log::log_enabled!(log::Level::Trace) {
-            log::trace!("Unable to schedule the following units:");
-
-            for (i, unit) in skipped.into_iter().enumerate() {
-                log::trace!("{:2}: {}", i, unit);
-            }
-        }
-
-        return Err(Message::Unscheduled.into());
     }
 
     Ok(())
@@ -663,28 +498,46 @@ fn try_update_config(
         return Ok(false);
     }
 
+    scope.step("checking for updates").run(|scope| {
+        let updated = update_config(scope, git_system, opts.force, root)?;
+        state.touch("git");
+
+        scope.result(if updated {
+            "updated"
+        } else {
+            "already up to date"
+        });
+
+        Ok(updated)
+    })
+}
+
+/// Update the configuration repository at `root` from its upstream.
+///
+/// Returns `true` if it moved to another commit.
+fn update_config(
+    scope: &Scope,
+    git_system: &dyn git::GitSystem,
+    force: bool,
+    root: &Path,
+) -> Result<bool, Error> {
     if !git_system.test()? {
         scope.warning("no working git command found");
-        state.touch("git");
         return Ok(false);
     }
 
     let git = git_system.open(root)?;
 
     if !git.needs_update(scope)? {
-        state.touch("git");
         return Ok(false);
     }
 
-    let updated = if opts.force {
+    if force {
         git.force_update()?;
-        true
-    } else {
-        git.update(scope)?
-    };
+        return Ok(true);
+    }
 
-    state.touch("git");
-    Ok(updated)
+    git.update(scope)
 }
 
 #[cfg(test)]

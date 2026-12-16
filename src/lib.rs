@@ -133,7 +133,6 @@ pub mod opts;
 mod os;
 pub mod packages;
 pub mod plan;
-pub mod progress;
 mod rustup;
 pub mod self_update;
 pub mod stage;

@@ -3,6 +3,7 @@
 use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -30,7 +31,7 @@ impl Rustup {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
@@ -41,7 +42,7 @@ impl Rustup {
         rustup.arg(self.sub_command);
         rustup.arg(self.install);
         rustup.args(packages);
-        rustup.run_checked()?;
+        rustup.run_checked_in(scope)?;
         Ok(())
     }
 

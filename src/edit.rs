@@ -1,6 +1,7 @@
 //! Open configuration files in the user's editor.
 
 use because::Context as _;
+use fanfare::Scope;
 use relative_path::RelativePath;
 use std::ffi::OsString;
 use std::iter::Peekable;
@@ -125,12 +126,12 @@ fn find<'a>(state: &'a DiskState, dirs: Option<&Dirs>, path: &Path) -> Option<&'
 }
 
 /// Open `paths` in the editor and return the exit code of the editor.
-pub fn run(paths: &[PathBuf]) -> Result<i32> {
+pub fn run(scope: &Scope, paths: &[PathBuf]) -> Result<i32> {
     let command = command(|name| std::env::var_os(name), !cfg!(windows), paths)?;
     let program = command.name.display().to_string();
 
     let status = command
-        .status()
+        .status_in(scope)
         .with_context(|| Message::RunningEditor(program.clone()))?;
 
     status

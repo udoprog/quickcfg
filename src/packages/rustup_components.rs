@@ -2,6 +2,7 @@
 
 use crate::error::Error;
 use crate::{packages::Package, rustup};
+use fanfare::Scope;
 
 /// Packages abstraction for rustup components.
 #[derive(Debug)]
@@ -40,7 +41,7 @@ impl super::PackageManager for PackageManager {
         self.rustup.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.rustup.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.rustup.install_packages(scope, packages)
     }
 }

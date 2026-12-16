@@ -2,6 +2,7 @@
 
 use crate::error::Error;
 use crate::{command, os, packages::Package};
+use fanfare::Scope;
 
 #[derive(Debug)]
 pub struct WinGet {
@@ -31,7 +32,7 @@ impl WinGet {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<str>,
@@ -41,7 +42,7 @@ impl WinGet {
             winget.arg("install");
             winget.arg("-e");
             winget.arg(package.as_ref());
-            winget.run_checked()?;
+            winget.run_checked_in(scope)?;
         }
 
         Ok(())
@@ -141,7 +142,7 @@ impl super::PackageManager for PackageManager {
         self.winget.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.winget.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.winget.install_packages(scope, packages)
     }
 }

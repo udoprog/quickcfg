@@ -148,6 +148,11 @@ pub enum Message {
     Downloading(String),
     #[message("running `{command}`: exited with status {status}")]
     ExitedWith { command: PathBuf, status: i32 },
+    #[message("running `{command}`: {status}")]
+    ExitedWithoutCode {
+        command: PathBuf,
+        status: ExitStatus,
+    },
     #[message("checking for a working git command")]
     CheckingGit,
     #[message("no working git command found")]

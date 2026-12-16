@@ -105,7 +105,8 @@ managers. Of the options below, use it with `--root`, `--full-diff` and
   new commits. Useful in a shell startup file; see [Keeping up to
   date](updates.md#checking-on-every-shell).
 * `--non-interactive`: skip prompts by taking the default answer (yes) and
-  print progress as plain lines instead of the live terminal view. External
+  print progress as plain lines instead of the live terminal view (see [While
+  it runs](plan.md#while-it-runs)). External
   programs `qc` invokes, such as `sudo`, may still prompt for input.
 * `--force`: reset repositories to the fetched commit during updates
   (discarding local commits and edits), overwrite files and symlinks that

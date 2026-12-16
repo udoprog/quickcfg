@@ -3,6 +3,7 @@
 use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -28,7 +29,7 @@ impl Dnf {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
@@ -37,7 +38,7 @@ impl Dnf {
         sudo.args(&["-p", "[sudo] password for %u to install packages: ", "--"]);
         sudo.args(&["dnf", "install", "-y"]);
         sudo.args(packages);
-        sudo.run_inherited()?;
+        sudo.run_inherited(scope)?;
         Ok(())
     }
 
@@ -110,7 +111,7 @@ impl super::PackageManager for PackageManager {
         self.dnf.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.dnf.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.dnf.install_packages(scope, packages)
     }
 }

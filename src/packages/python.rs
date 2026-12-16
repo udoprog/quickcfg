@@ -3,6 +3,7 @@
 use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -53,7 +54,7 @@ impl Pip {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
@@ -62,7 +63,7 @@ impl Pip {
         command.arg("install");
         command.arg("--user");
         command.args(packages);
-        command.run_checked()?;
+        command.run_checked_in(scope)?;
         Ok(())
     }
 }
@@ -102,7 +103,7 @@ impl super::PackageManager for PackageManager {
         self.pip.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.pip.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.pip.install_packages(scope, packages)
     }
 }

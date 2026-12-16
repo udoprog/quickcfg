@@ -4,7 +4,7 @@ use because::Context as _;
 use fanfare::Scope;
 use std::path::Path;
 
-use crate::error::{Message, Result};
+use crate::error::{Error, Message, Result};
 use crate::git::{self, Git, Rebase};
 
 /// What [`run`] did.
@@ -17,7 +17,7 @@ pub struct Outcome {
 }
 
 /// Fetch the upstream of the current branch, rebase local commits onto it and
-/// push those which remain.
+/// push those which remain, each as a step of `scope`.
 ///
 /// Refuses to do anything if there are uncommitted changes outside of
 /// `.state/`. `pulled` is called once the checkout is up to date with the
@@ -26,7 +26,7 @@ pub fn run(
     scope: &Scope,
     git: &dyn Git,
     pulled: impl FnOnce() -> Result<()>,
-    push: impl FnOnce(&Path) -> Result<()>,
+    push: impl FnOnce(&Scope, &Path) -> Result<()>,
 ) -> Result<Outcome> {
     let mut changes = git.changes()?;
     changes.retain(|path| path != ".state" && !path.starts_with(".state/"));
@@ -41,24 +41,31 @@ pub fn run(
         .into());
     }
 
-    let upstream = git.fetch_upstream()?;
+    let upstream = scope.step("fetching").run(|_| git.fetch_upstream())?;
     let before = git.divergence()?;
 
     // With local commits the upstream may also have dropped some, which the
     // rebase has to sort out even if nothing new was fetched.
     if before.ahead {
-        if let Rebase::Conflict(paths) = git.rebase(&upstream)? {
-            return Err(Message::RebaseConflict(paths.join("\n  ")).into());
-        }
+        scope
+            .step("rebasing")
+            .run(|_| match git.rebase(&upstream)? {
+                Rebase::Conflict(paths) => {
+                    Err(Error::from(Message::RebaseConflict(paths.join("\n  "))))
+                }
+                Rebase::Done => Ok(()),
+            })?;
     } else if before.behind {
-        git.update(scope)?;
+        scope.step("updating").run(|scope| git.update(scope))?;
     }
 
     let after = git.divergence()?;
     pulled()?;
 
     if after.ahead {
-        push(git.path()).context(Message::Pushing)?;
+        scope
+            .step("pushing")
+            .run(|scope| push(scope, git.path()).context(Message::Pushing))?;
     }
 
     Ok(Outcome {
@@ -69,10 +76,10 @@ pub fn run(
 
 /// Run `git push`, connected to the terminal so that ssh and credential helpers
 /// can prompt.
-pub fn push(path: &Path) -> Result<()> {
+pub fn push(scope: &Scope, path: &Path) -> Result<()> {
     let mut command = git::command(path);
     command.arg("push");
-    command.run_inherited()
+    command.run_inherited(scope)
 }
 
 #[cfg(test)]

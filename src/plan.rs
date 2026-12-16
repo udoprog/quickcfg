@@ -26,10 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 mod check;
+mod execute;
 mod remove;
 mod render;
 
 pub use self::check::{Check, Conflict, Reason};
+pub use self::execute::Execute;
 pub(crate) use self::render::write_file_diff;
 pub use self::render::{TextOptions, action_style};
 

@@ -1,9 +1,8 @@
 use super::*;
 use crate::state::FileKind;
-use crate::unit::UnitInput;
 use crate::{Config, Db, Dirs};
 use clap::Parser;
-use fanfare::testing::Recorder;
+use fanfare::testing::{Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -143,34 +142,42 @@ fn try_run_in(
     }
 
     check.record(&mut state);
-
-    let packages = <packages::Provider as Default>::default();
-    let git_system = git::setup().unwrap();
-
-    for stage in plan.schedule.stages {
-        for unit in stage.units {
-            let mut s = State::new(&config, state.now);
-
-            unit.apply(UnitInput {
-                packages: &packages,
-                data: &data,
-                read_state: &state,
-                state: &mut s,
-                now: state.now,
-                git_system: &*git_system,
-                scope: &Recorder::new(),
-            })
-            .unwrap();
-
-            state.extend(s);
-        }
-    }
+    execute(plan, &config, &data, &mut state, &Recorder::new()).unwrap();
 
     if let Some(state) = state.serialize() {
         db.save(&state).unwrap();
     }
 
     Ok(out)
+}
+
+/// Run every unit of `plan`, reporting to `scope`.
+fn execute(
+    plan: Plan,
+    config: &Config,
+    data: &Data,
+    state: &mut State<'_>,
+    scope: &Scope,
+) -> Result<(), Error> {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+
+    let packages = <packages::Provider as Default>::default();
+    let git_system = git::setup().unwrap();
+    let now = state.now;
+
+    plan.execute(Execute {
+        pool: &pool,
+        config,
+        now,
+        data,
+        packages: &packages,
+        state,
+        git_system: &*git_system,
+        scope,
+    })
 }
 
 fn files(db: &Db) -> BTreeMap<String, FileRecord> {
@@ -1180,3 +1187,59 @@ paths = [
 }
 
 mod removals;
+
+#[test]
+fn units_are_tasks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    write(&root.join("src/a.txt"), "a\n");
+    write(&root.join("src/sub/b.txt"), "b\n");
+    let dst = root.join("home/dst");
+    fs::create_dir_all(&dst).unwrap();
+
+    let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
+
+    let config = config();
+    let data = Data::new(None, []);
+    let mut state = State::new(&config, Timestamp::now());
+    let plan = build(root, &[], systems, &data, &state).unwrap();
+
+    // Taken after planning, so that the directory cannot be created.
+    write(&dst.join("sub"), "in the way\n");
+
+    let recorder = Recorder::new();
+    let error = execute(plan, &config, &data, &mut state, &recorder).unwrap_err();
+    assert_eq!(error.to_string(), "failed to run all units");
+
+    let described = recorder.end();
+    let apply = described.group("apply");
+    let src = root.join("src");
+
+    let copied = apply.task(format_args!(
+        "copy file {} -> {}",
+        src.join("a.txt").display(),
+        dst.join("a.txt").display()
+    ));
+
+    assert_eq!(copied.outcome(), Outcome::Ok);
+
+    let created = apply.task(format_args!(
+        "create directory {}",
+        dst.join("sub").display()
+    ));
+    assert_eq!(created.outcome(), Outcome::Failed);
+
+    let blocked = apply.task(format_args!(
+        "copy file {} -> {}",
+        src.join("sub/b.txt").display(),
+        dst.join("sub/b.txt").display()
+    ));
+
+    assert_eq!(
+        blocked.outcome(),
+        Outcome::Skipped("a unit it depends on failed")
+    );
+
+    assert_eq!(fs::read_to_string(dst.join("a.txt")).unwrap(), "a\n");
+}

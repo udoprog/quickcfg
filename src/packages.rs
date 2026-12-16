@@ -140,7 +140,7 @@ pub trait PackageManager: fmt::Debug + Sync + Send {
     fn list_packages(&self) -> Result<Vec<Package>, Error>;
 
     /// Install the given packages.
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error>;
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error>;
 }
 
 #[cfg(test)]

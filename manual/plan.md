@@ -165,12 +165,16 @@ run does.
 ## While it runs
 
 A real run checks the plan for [conflicts](#conflicts), then executes the
-same stages in order. On a terminal, `qc` shows a live
-progress view with an overall progress bar and a line per running unit,
-updating each to `done`, `failed` or `skipped` along with its elapsed time.
-When stdout is not a terminal—or with `--non-interactive`—those lines are
-printed sequentially instead. Either way, the run ends with a summary of how
-many units ran, failed and were skipped, how long each stage took, and the
-slowest units.
+same stages in order, each unit as a task of `apply`. Every unit gets a line
+once it is over, marked `✓` when it went well, `✗` when it failed (with why)
+and `○` when it was skipped because a unit it depends on failed, along with
+how long it took. On a terminal, `qc` also shows the units which are running
+and a progress bar of how many are over. When stderr is not a terminal—or with
+`--non-interactive`—only the lines of units which are over are printed. The
+run ends with a line counting how many units were ok, skipped and failed.
+
+A program a unit runs, such as a package manager, is shown with what it
+printed if the unit fails. It is given the terminal while it runs, so that it
+can ask for a password.
 
 Pass `--debug` to include quickcfg's detailed log output.

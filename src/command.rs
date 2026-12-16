@@ -2,6 +2,7 @@
 
 use crate::error::{Exit, Message, Result};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -139,27 +140,46 @@ impl Command {
         Ok(output)
     }
 
-    /// Run the given command, inheriting stdout, stderr from the current process.
+    /// Run the given command with its output captured, shown with `scope`.
     ///
-    /// This is discouraged, since it basically requires the command to be running on the main
-    /// thread.
-    pub fn run_inherited(&self) -> Result<()> {
-        let status = self
+    /// What it printed is passed on to `scope`, which shows it if it fails.
+    pub fn run_checked_in(self, scope: &Scope) -> Result<()> {
+        let display = self.display();
+        let process = scope.program(&self.name, &self.args).start();
+
+        let output = self
             .command()
-            .status()
+            .output()
+            .with_context(|| Message::Running(display.clone()))?;
+
+        process.output(&output.stdout);
+        process.output(&output.stderr);
+        process.end(exit(output.status));
+        success(output.status).with_context(|| Message::Running(display))
+    }
+
+    /// Run the given command, shown with `scope`, with the terminal left to
+    /// it so that it can prompt.
+    pub fn run_inherited(&self, scope: &Scope) -> Result<()> {
+        let status = self
+            .status_in(scope)
             .with_context(|| Message::Running(self.display()))?;
 
-        if !status.success() {
-            let exit = Exit {
-                status,
-                stdout: String::new(),
-                stderr: String::new(),
-            };
+        success(status).with_context(|| Message::Running(self.display()))
+    }
 
-            return Err::<(), _>(exit).with_context(|| Message::Running(self.display()));
-        }
+    /// Run the given command, shown with `scope`, with the terminal left to it
+    /// and whether or not it succeeds.
+    pub fn status_in(&self, scope: &Scope) -> io::Result<process::ExitStatus> {
+        let process = scope.program(&self.name, &self.args).start();
 
-        Ok(())
+        let status = {
+            let _terminal = scope.interactive();
+            self.command().status()?
+        };
+
+        process.end(exit(status));
+        Ok(status)
     }
 
     /// Run the given command, return a string of all output.
@@ -177,11 +197,6 @@ impl Command {
         Ok(output)
     }
 
-    /// Run the command and wait for exit status.
-    pub fn status(self) -> io::Result<process::ExitStatus> {
-        self.command().status()
-    }
-
     /// Run as administrator.
     #[cfg(windows)]
     pub fn runas(self) -> io::Result<i32> {
@@ -189,9 +204,65 @@ impl Command {
     }
 }
 
+/// Fail with how a command exited unless it succeeded.
+///
+/// What it printed is not part of the error, since it was passed on as the
+/// output of its program.
+fn success(status: process::ExitStatus) -> std::result::Result<(), Exit> {
+    if status.success() {
+        return Ok(());
+    }
+
+    Err(Exit {
+        status,
+        stdout: String::new(),
+        stderr: String::new(),
+    })
+}
+
+fn exit(status: process::ExitStatus) -> fanfare::Exit {
+    if let Some(code) = status.code() {
+        return fanfare::Exit::Code(code);
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+
+        if let Some(signal) = status.signal() {
+            return fanfare::Exit::Signal(signal);
+        }
+    }
+
+    fanfare::Exit::Unknown
+}
+
 #[cfg(test)]
 mod tests {
     use super::Command;
+    use fanfare::{Exit, testing};
+
+    #[test]
+    fn programs_are_shown_with_their_output() {
+        let (result, described) = testing::record(|scope| {
+            let mut command = Command::new("git");
+            command.arg("quickcfg-missing-subcommand");
+            command.run_checked_in(scope)
+        });
+
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "running `git quickcfg-missing-subcommand`"
+        );
+
+        let programs = described.programs();
+        assert_eq!(programs.len(), 1);
+        assert_eq!(programs[0].program(), "git");
+        assert_eq!(programs[0].args(), ["quickcfg-missing-subcommand"]);
+        assert_eq!(programs[0].exit(), Some(Exit::Code(1)));
+        assert!(!programs[0].output().is_empty());
+    }
 
     #[test]
     fn missing_program_is_not_installed() {

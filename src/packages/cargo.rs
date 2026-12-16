@@ -3,6 +3,7 @@
 use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -26,7 +27,7 @@ impl Cargo {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
@@ -34,7 +35,7 @@ impl Cargo {
         let mut cargo = self.cargo.clone();
         cargo.arg("install");
         cargo.args(packages);
-        cargo.run_checked()?;
+        cargo.run_checked_in(scope)?;
         Ok(())
     }
 
@@ -104,7 +105,7 @@ impl super::PackageManager for PackageManager {
         self.cargo.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.cargo.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.cargo.install_packages(scope, packages)
     }
 }

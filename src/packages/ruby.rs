@@ -3,6 +3,7 @@
 use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
 use because::Context as _;
+use fanfare::Scope;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -26,7 +27,7 @@ impl Gem {
     }
 
     /// List all the packages which are installed.
-    pub fn install_packages<I>(&self, packages: I) -> Result<(), Error>
+    pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,
         I::Item: AsRef<OsStr>,
@@ -35,7 +36,7 @@ impl Gem {
         gem.arg("install");
         gem.arg("--user-install");
         gem.args(packages);
-        gem.run_checked()?;
+        gem.run_checked_in(scope)?;
         Ok(())
     }
 
@@ -98,7 +99,7 @@ impl super::PackageManager for PackageManager {
         self.gem.list_installed()
     }
 
-    fn install_packages(&self, packages: &[String]) -> Result<(), Error> {
-        self.gem.install_packages(packages)
+    fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
+        self.gem.install_packages(scope, packages)
     }
 }
