@@ -1,6 +1,6 @@
 //! Open configuration files in the user's editor.
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use because::Context as _;
 use relative_path::RelativePath;
 use std::ffi::OsString;
 use std::iter::Peekable;
@@ -8,6 +8,7 @@ use std::mem;
 use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
+use crate::error::{Message, Result};
 use crate::state::FileRecord;
 use crate::{Command, Dirs, DiskState};
 
@@ -48,10 +49,7 @@ impl Lookup<'_> {
         let path = absolute(self.cwd, path);
 
         let Some(file) = find(state, self.dirs, &path) else {
-            bail!(
-                "{} is not managed by qc, or not yet recorded: files are recorded when qc next writes them",
-                path.display()
-            );
+            return Err(Message::NotManaged(path).into());
         };
 
         let source = file.source.as_deref().map(|source| {
@@ -133,11 +131,11 @@ pub fn run(paths: &[PathBuf]) -> Result<i32> {
 
     let status = command
         .status()
-        .with_context(|| anyhow!("Failed to run editor: {program}"))?;
+        .with_context(|| Message::RunningEditor(program.clone()))?;
 
     status
         .code()
-        .with_context(|| anyhow!("Editor `{program}` did not exit normally: {status}"))
+        .with_context(|| Message::EditorNotExited { program, status })
 }
 
 /// Build the command which edits `paths`, looking up variables using `var`.
@@ -154,7 +152,7 @@ fn command(
         };
 
         let Some(value) = value.to_str() else {
-            bail!("${name} is not valid unicode");
+            return Err(Message::NotUnicode(name).into());
         };
 
         if value.trim().is_empty() {
@@ -162,11 +160,18 @@ fn command(
         }
 
         let mut words = split(value, escapes)
-            .with_context(|| anyhow!("Invalid ${name}: {value}"))?
+            .with_context(|| Message::InvalidEditor {
+                name,
+                value: value.to_owned(),
+            })?
             .into_iter();
 
         let Some(program) = words.next().filter(|p| !p.is_empty()) else {
-            bail!("Invalid ${name}, no program named: {value}");
+            return Err(Message::MissingProgram {
+                name,
+                value: value.to_owned(),
+            }
+            .into());
         };
 
         let mut command = Command::new(program);
@@ -175,7 +180,7 @@ fn command(
         return Ok(command);
     }
 
-    bail!("Cannot edit: neither $VISUAL nor $EDITOR is set");
+    Err(Message::MissingEditor.into())
 }
 
 /// Split a string into words following shell quoting rules, without any
@@ -204,7 +209,7 @@ fn split(input: &str, escapes: bool) -> Result<Vec<String>> {
                     match it.next() {
                         Some('\'') => break,
                         Some(c) => word.push(c),
-                        None => bail!("Unterminated single quote"),
+                        None => return Err(Message::UnterminatedSingleQuote.into()),
                     }
                 }
             }
@@ -219,7 +224,7 @@ fn split(input: &str, escapes: bool) -> Result<Vec<String>> {
                     pending = true;
                     word.push(c);
                 }
-                None => bail!("Trailing backslash"),
+                None => return Err(Message::TrailingBackslash.into()),
             },
             c => {
                 pending = true;
@@ -249,12 +254,13 @@ fn double_quoted(it: &mut Peekable<Chars<'_>>, escapes: bool, word: &mut String)
         }
     }
 
-    bail!("Unterminated double quote");
+    Err(Message::UnterminatedDoubleQuote.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Lookup, Sources, command, split};
+    use crate::error::Result;
     use crate::state::{FileKind, FileRecord};
     use crate::{Db, Dirs, DiskState, Timestamp};
     use std::ffi::OsString;
@@ -300,9 +306,9 @@ mod tests {
             dirs: Some(&dirs),
         };
 
-        lookup.sources(&db.load()?, Path::new(path), |p| {
+        Ok(lookup.sources(&db.load()?, Path::new(path), |p| {
             p != Path::new("/cfg/home")
-        })
+        })?)
     }
 
     fn opened(files: &[&str]) -> Sources {
@@ -395,7 +401,7 @@ mod tests {
         assert_eq!(command.args, ["source", "quickcfg.toml"]);
     }
 
-    fn select(vars: &[(&str, &str)]) -> anyhow::Result<Vec<OsString>> {
+    fn select(vars: &[(&str, &str)]) -> Result<Vec<OsString>> {
         let var = |name: &str| {
             vars.iter()
                 .find(|(n, _)| *n == name)

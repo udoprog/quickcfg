@@ -12,12 +12,13 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use because::Context as _;
 use nondestructive::{toml, yaml};
 use relative_path::{RelativePath, RelativePathBuf};
 use serde_yaml::{Mapping, Value};
 
 use crate::Template;
+use crate::error::{Message, Result};
 
 const CONFIG: &str = "quickcfg.yml";
 const STATE: &str = ".state.yml";
@@ -103,6 +104,21 @@ pub struct Converted {
     pub contents: String,
 }
 
+/// A path in the configuration root, as named in errors.
+fn error_path(path: &RelativePath) -> PathBuf {
+    match path.as_str() {
+        "" => PathBuf::from("."),
+        path => PathBuf::from(path),
+    }
+}
+
+/// Read a file, `None` if it does not exist.
+fn read(files: &dyn Files, path: &RelativePath) -> Result<Option<String>> {
+    files
+        .read(path)
+        .with_context(|| Message::Reading(error_path(path)))
+}
+
 /// Every file of a configuration converted in memory, ready to be written.
 #[derive(Debug)]
 pub struct Migration {
@@ -116,19 +132,19 @@ pub struct Migration {
 pub fn plan(files: &dyn Files) -> Result<Migration> {
     let config = RelativePath::new(CONFIG);
 
-    let Some(source) = files.read(config)? else {
-        bail!("{CONFIG} not found in the configuration root");
+    let Some(source) = read(files, config)? else {
+        return Err(Message::MissingYamlConfiguration.into());
     };
 
-    let value: Value =
-        serde_yaml::from_str(&source).with_context(|| anyhow!("{CONFIG}: invalid YAML"))?;
+    let value: Value = serde_yaml::from_str(&source)
+        .with_context(|| Message::ParsingYaml(PathBuf::from(CONFIG)))?;
 
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut sources = vec![(config.to_owned(), source)];
 
     for path in hierarchy_files(files, &value, &mut errors, &mut warnings)? {
-        if let Some(source) = files.read(&path)? {
+        if let Some(source) = read(files, &path)? {
             sources.push((path, source));
         }
     }
@@ -138,7 +154,7 @@ pub fn plan(files: &dyn Files) -> Result<Migration> {
     for (from, source) in sources {
         let to = from.with_extension("toml");
 
-        if files.read(&to)?.is_some() {
+        if read(files, &to)?.is_some() {
             errors.push(format!("{to}: already exists"));
             continue;
         }
@@ -160,10 +176,7 @@ pub fn plan(files: &dyn Files) -> Result<Migration> {
     }
 
     if !errors.is_empty() {
-        bail!(
-            "cannot convert the configuration to TOML, nothing was changed:\n  {}",
-            errors.join("\n  ")
-        );
+        return Err(Message::CannotConvert(errors.join("\n  ")).into());
     }
 
     Ok(Migration {
@@ -178,16 +191,21 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
     let mut written = Vec::<&RelativePathBuf>::new();
 
     for c in &migration.files {
-        if let Err(e) = files.create(&c.to, &c.contents) {
-            let mut error = anyhow!(e).context(format!("failed to write {}", c.to));
+        let mut result = files
+            .create(&c.to, &c.contents)
+            .with_context(|| Message::Writing(error_path(&c.to)));
 
+        if result.is_err() {
             for path in written.iter().rev() {
-                if let Err(e) = files.remove(path) {
-                    error = error.context(format!("failed to remove {path} again: {e}"));
+                if let Err(error) = files.remove(path) {
+                    result = result.with_context(|| Message::RemovingWritten {
+                        path: error_path(path),
+                        error,
+                    });
                 }
             }
 
-            return Err(error);
+            return result;
         }
 
         written.push(&c.to);
@@ -196,7 +214,7 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
     for c in &migration.files {
         files
             .remove(&c.from)
-            .with_context(|| anyhow!("wrote the TOML files, but failed to remove {}", c.from))?;
+            .with_context(|| Message::RemovingReplaced(error_path(&c.from)))?;
     }
 
     Ok(())
@@ -205,7 +223,7 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
 /// Run `qc migrate` in `root`.
 pub fn run(root: &Path, dry_run: bool) -> Result<()> {
     if !root.is_dir() {
-        bail!("Missing configuration directory: {}", root.display());
+        return Err(Message::MissingRoot(root.to_owned()).into());
     }
 
     let mut disk = Disk::new(root);
@@ -370,7 +388,11 @@ fn glob(files: &dyn Files, components: &[Vec<Piece<'_>>]) -> Result<Vec<Relative
                 continue;
             }
 
-            for (name, is_dir) in files.list(&dir)? {
+            let entries = files
+                .list(&dir)
+                .with_context(|| Message::Reading(error_path(&dir)))?;
+
+            for (name, is_dir) in entries {
                 if is_dir != last && matches(component, &name, true) {
                     next.push(dir.join(name));
                 }
@@ -383,7 +405,7 @@ fn glob(files: &dyn Files, components: &[Vec<Piece<'_>>]) -> Result<Vec<Relative
     let mut out = Vec::new();
 
     for path in current {
-        if files.read(&path)?.is_some() {
+        if read(files, &path)?.is_some() {
             out.push(path);
         }
     }

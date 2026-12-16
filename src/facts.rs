@@ -1,7 +1,8 @@
 //! Loading facts about the system that we are currently running on.
 
+use crate::error::{Message, Result};
 use crate::template::Vars;
-use anyhow::{Error, bail};
+use because::Context as _;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fs;
@@ -25,7 +26,7 @@ impl Facts {
     }
 
     /// Load facts about the system.
-    pub fn load() -> Result<Facts, Error> {
+    pub fn load() -> Result<Facts> {
         let mut facts = HashMap::new();
 
         if let Some(distro) = detect_distro()? {
@@ -37,7 +38,7 @@ impl Facts {
 
         /// Detect which distro we appear to be running.
         #[allow(unreachable_code)]
-        fn detect_distro() -> Result<Option<String>, Error> {
+        fn detect_distro() -> Result<Option<String>> {
             if metadata("/etc/redhat-release")?
                 .map(|m| m.is_file())
                 .unwrap_or(false)
@@ -62,14 +63,14 @@ impl Facts {
             Ok(None)
         }
 
-        fn metadata<P: AsRef<Path>>(path: P) -> Result<Option<fs::Metadata>, Error> {
+        fn metadata<P: AsRef<Path>>(path: P) -> Result<Option<fs::Metadata>> {
             let p = path.as_ref();
 
             let m = match fs::metadata(p) {
                 Ok(m) => m,
                 Err(e) => match e.kind() {
                     io::ErrorKind::NotFound => return Ok(None),
-                    _ => bail!("failed to load file metadata: {}: {}", p.display(), e),
+                    _ => return Err(e).with_context(|| Message::ReadingMetadata(p.to_owned())),
                 },
             };
 

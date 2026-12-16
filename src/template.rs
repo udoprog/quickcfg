@@ -1,6 +1,7 @@
 //! Model for template variables.
 use crate::environment::Environment;
-use anyhow::{Error, anyhow, bail};
+use crate::error::{Message, Result};
+use because::Context as _;
 use directories::BaseDirs;
 use relative_path::{RelativePath, RelativePathBuf};
 use serde::de;
@@ -64,19 +65,17 @@ pub struct Dirs {
 }
 
 impl Dirs {
-    fn get(&self, what: &str) -> Result<&Path, Error> {
+    fn get(&self, what: &str) -> Result<&Path> {
         let dir = match what {
             "home" => Some(self.home.as_path()),
             "bin" => self.bin.as_deref(),
             "data" => Some(self.data.as_path()),
             "cache" => Some(self.cache.as_path()),
             "config" => Some(self.config.as_path()),
-            what => {
-                bail!("Unknown directory `qc://{what}`, expected home, bin, data, cache or config")
-            }
+            what => return Err(Message::UnknownDirectory(what.to_owned()).into()),
         };
 
-        dir.ok_or_else(|| anyhow!("No directory for `qc://{what}` on this platform"))
+        dir.with_context(|| Message::MissingDirectory(what.to_owned()))
     }
 
     /// The `qc://<what>/<path>` URI of a path by the innermost directory it is
@@ -156,7 +155,7 @@ pub trait Vars {
 
 impl Template {
     /// Parse a template string, with variables delimited with `{var}`.
-    pub fn parse(input: &str) -> Result<Template, Error> {
+    pub fn parse(input: &str) -> Result<Template> {
         let mut parts = Vec::new();
 
         let mut rest = input;
@@ -170,8 +169,8 @@ impl Template {
         while let Some(index) = rest.find(['{', '$']) {
             let (head, tail) = rest
                 .split_at_checked(index)
-                .ok_or_else(|| anyhow!("bad index"))?;
-            let tail = tail.get(1..).ok_or_else(|| anyhow!("bad index"))?;
+                .context(Message::TemplateIndex)?;
+            let tail = tail.get(1..).context(Message::TemplateIndex)?;
 
             if !head.is_empty() {
                 parts.push(Part::Static(head.to_string()));
@@ -179,32 +178,26 @@ impl Template {
 
             if rest.get(index..).is_some_and(|s| s.starts_with('{')) {
                 let Some(end) = tail.find('}') else {
-                    // Hide '}' in this error message from the formatting machinery in bail macro
-                    let msg = "missing closing '}'";
-                    bail!(msg)
+                    return Err(Message::UnclosedVariable.into());
                 };
 
-                let (name, after) = tail
-                    .split_at_checked(end)
-                    .ok_or_else(|| anyhow!("bad index"))?;
+                let (name, after) = tail.split_at_checked(end).context(Message::TemplateIndex)?;
 
                 if name.is_empty() {
-                    bail!("empty variable");
+                    return Err(Message::EmptyVariable.into());
                 }
 
                 parts.push(Part::Variable(name.to_string()));
-                rest = after.get(1..).ok_or_else(|| anyhow!("bad index"))?;
+                rest = after.get(1..).context(Message::TemplateIndex)?;
             } else {
                 let end = tail
                     .find(|c: char| !(c.is_uppercase() || c == '_'))
                     .unwrap_or(tail.len());
 
-                let (name, after) = tail
-                    .split_at_checked(end)
-                    .ok_or_else(|| anyhow!("bad index"))?;
+                let (name, after) = tail.split_at_checked(end).context(Message::TemplateIndex)?;
 
                 if name.is_empty() {
-                    bail!("empty environment variable");
+                    return Err(Message::EmptyEnvironmentVariable.into());
                 }
 
                 parts.push(Part::Environ(name.to_string()));
@@ -229,10 +222,8 @@ impl Template {
         &self,
         vars: impl Vars,
         environment: impl Environment,
-    ) -> Result<Option<RelativePathBuf>, Error> {
-        let protocol = |_: &str| {
-            bail!("Relative paths do not support protocols");
-        };
+    ) -> Result<Option<RelativePathBuf>> {
+        let protocol = |_: &str| Err(Message::RelativeProtocol.into());
 
         let value = match self.render(vars, environment, protocol)? {
             Some(value) => value,
@@ -252,14 +243,14 @@ impl Template {
         dirs: Option<&Dirs>,
         vars: impl Vars,
         environment: impl Environment,
-    ) -> Result<Option<PathBuf>, Error> {
+    ) -> Result<Option<PathBuf>> {
         let mut scheme = None;
 
         let protocol = |proto: &str| {
             scheme = Some(match proto {
                 "qc" => Scheme::Qc,
                 "home" => Scheme::Home,
-                proto => bail!("Unsupported protocol `{}`", proto),
+                proto => return Err(Message::UnsupportedProtocol(proto.to_owned()).into()),
             });
 
             Ok(())
@@ -278,8 +269,7 @@ impl Template {
                     Scheme::Qc => value.split_once('/').unwrap_or((value.as_str(), "")),
                 };
 
-                let dirs =
-                    dirs.ok_or_else(|| anyhow!("Base directories are required for `qc://{what}`"))?;
+                let dirs = dirs.with_context(|| Message::MissingBaseDirsFor(what.to_owned()))?;
 
                 (dirs.get(what)?, path)
             }
@@ -293,7 +283,7 @@ impl Template {
         &self,
         vars: impl Vars,
         environment: impl Environment,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<String>> {
         self.render(vars, environment, |_| Ok(()))
     }
 
@@ -315,23 +305,22 @@ impl Template {
         &self,
         vars: impl Vars,
         environment: impl Environment,
-        mut protocol: impl FnMut(&str) -> Result<(), Error>,
-    ) -> Result<Option<String>, Error> {
+        mut protocol: impl FnMut(&str) -> Result<()>,
+    ) -> Result<Option<String>> {
         use self::Part::*;
-        use std::fmt::Write;
 
         let mut out = String::new();
 
         for part in &self.parts {
             match *part {
                 Protocol(ref proto) => protocol(proto)?,
-                Static(ref s) => out.write_str(s.as_str())?,
+                Static(ref s) => out.push_str(s),
                 Variable(ref var) => match vars.get(var) {
-                    Some(value) => out.write_str(value)?,
+                    Some(value) => out.push_str(value),
                     None => return Ok(None),
                 },
                 Environ(ref environ) => match environment.var(environ)? {
-                    Some(value) => out.write_str(value.as_str())?,
+                    Some(value) => out.push_str(&value),
                     None => return Ok(None),
                 },
             }
@@ -355,6 +344,7 @@ impl<'de> de::Deserialize<'de> for Template {
 mod tests {
     use self::Part::*;
     use super::{Dirs, Part, Template};
+    use crate::error::Result;
     use crate::facts::Facts;
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
@@ -369,7 +359,7 @@ mod tests {
         }
     }
 
-    fn resolve(input: &str, dirs: Option<&Dirs>) -> Result<Option<PathBuf>, anyhow::Error> {
+    fn resolve(input: &str, dirs: Option<&Dirs>) -> Result<Option<PathBuf>> {
         let facts = Facts::new(vec![("what".to_string(), "data".to_string())]);
         let environment: HashMap<String, String> = HashMap::new();
         Template::parse(input)?.as_path(Path::new("/root"), dirs, &facts, &environment)
@@ -481,11 +471,11 @@ mod tests {
     fn test_qc_errors() {
         let dirs = dirs(None);
 
-        fails("qc://nope/a", Some(&dirs), "Unknown directory `qc://nope`");
-        fails("qc://", Some(&dirs), "Unknown directory `qc://`");
-        fails("qc://bin/a", Some(&dirs), "No directory for `qc://bin`");
+        fails("qc://nope/a", Some(&dirs), "unknown directory `qc://nope`");
+        fails("qc://", Some(&dirs), "unknown directory `qc://`");
+        fails("qc://bin/a", Some(&dirs), "no directory for `qc://bin`");
         fails("qc://data/a", None, "required for `qc://data`");
-        fails("file://a", Some(&dirs), "Unsupported protocol `file`");
+        fails("file://a", Some(&dirs), "unsupported protocol `file`");
     }
 
     #[test]

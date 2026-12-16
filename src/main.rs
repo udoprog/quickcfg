@@ -134,7 +134,7 @@ fn try_main() -> Result<(), Error> {
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
-        return migrate::run(&root, m.dry_run || opts.dry_run());
+        return Ok(migrate::run(&root, m.dry_run || opts.dry_run())?);
     }
 
     if let Some(Action::Sync) = &opts.action {

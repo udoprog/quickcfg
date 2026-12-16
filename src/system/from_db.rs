@@ -28,18 +28,13 @@ impl FromDb {
     /// which read the key named by `system`, fall back to that key if `key` is
     /// not present in the hierarchy.
     fn load(&self, data: &Data) -> Result<Vec<Table>> {
-        let load = |key: &str| {
-            data.load_array::<Table>(key)
-                .with_context(|| Message::LoadingKey(key.to_owned()))
-        };
-
-        let systems = load(&self.key)?;
+        let systems = data.load_array::<Table>(&self.key)?;
 
         if !systems.is_empty() || self.key == self.system {
             return Ok(systems);
         }
 
-        let fallback = load(&self.system)?;
+        let fallback = data.load_array::<Table>(&self.system)?;
 
         if !fallback.is_empty() {
             log::warn!(

@@ -1,9 +1,11 @@
 //! Set up options.
 
-use anyhow::{Result, bail};
+use because::Context as _;
 use clap::{Parser, Subcommand};
 use directories::BaseDirs;
 use std::path::PathBuf;
+
+use crate::error::{Message, Result};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -100,7 +102,7 @@ impl Opts {
             Some(root) => Ok(root.to_owned()),
             None => match base_dirs {
                 Some(base_dirs) => Ok(base_dirs.config_dir().join("quickcfg")),
-                None => bail!("No base directories available"),
+                None => Err(Message::MissingBaseDirs.into()),
             },
         }
     }
@@ -118,13 +120,14 @@ impl Opts {
         let mut input = String::new();
 
         let p = if default { "[Y/n]" } else { "[y/N]" };
+        let asking = || Message::Prompting(question.to_owned());
 
         loop {
-            write!(stdout, "{question} {p} ")?;
-            stdout.flush()?;
+            write!(stdout, "{question} {p} ").with_context(asking)?;
+            stdout.flush().with_context(asking)?;
 
             input.clear();
-            stdin.read_line(&mut input)?;
+            stdin.read_line(&mut input).with_context(asking)?;
 
             match input.to_lowercase().as_str().trim() {
                 // NB: default.
@@ -132,7 +135,8 @@ impl Opts {
                 "y" | "ye" | "yes" => return Ok(true),
                 "n" | "no" => return Ok(false),
                 _ => {
-                    writeln!(stdout, "Please response with 'yes' or 'no' (or 'y' or 'n')")?;
+                    writeln!(stdout, "Please response with 'yes' or 'no' (or 'y' or 'n')")
+                        .with_context(asking)?;
                 }
             }
         }
@@ -149,11 +153,13 @@ impl Opts {
         let stdin = io::stdin();
         let mut stdout = io::stdout();
 
-        write!(stdout, "{prompt} ")?;
-        stdout.flush()?;
+        let asking = || Message::Prompting(prompt.to_owned());
+
+        write!(stdout, "{prompt} ").with_context(asking)?;
+        stdout.flush().with_context(asking)?;
 
         let mut input = String::new();
-        stdin.read_line(&mut input)?;
+        stdin.read_line(&mut input).with_context(asking)?;
 
         Ok(Some(input.trim().to_string()))
     }

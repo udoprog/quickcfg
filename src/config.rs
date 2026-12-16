@@ -1,6 +1,7 @@
 //! Model for configuration file.
+use crate::error::{Message, Result};
 use crate::{system::System, template::Template};
-use anyhow::{Context as _, Error, Result, anyhow, bail};
+use because::Context as _;
 use serde::{Deserialize, Deserializer};
 use std::fs;
 use std::io;
@@ -44,7 +45,7 @@ impl Config {
         let path = root.join(CONFIG);
 
         if !path.is_file() && root.join(YAML_CONFIG).is_file() {
-            return Err(yaml_config());
+            return Err(Message::YamlConfiguration.into());
         }
 
         Ok(path)
@@ -57,50 +58,40 @@ impl Config {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         })
-        .with_context(|| anyhow!("Failed to load configuration in {}", root.display()))
+        .with_context(|| Message::LoadingConfiguration(root.to_owned()))
     }
 
     /// Load the configuration, reading files in the configuration root with
     /// `read`.
     fn load_with(read: impl Fn(&str) -> io::Result<Option<String>>) -> Result<Option<Config>> {
-        let Some(source) = read(CONFIG).with_context(|| anyhow!("Failed to read {CONFIG}"))? else {
+        let read = |name: &str| read(name).with_context(|| Message::Reading(PathBuf::from(name)));
+
+        let Some(source) = read(CONFIG)? else {
             if read(YAML_CONFIG)?.is_some() {
-                return Err(yaml_config());
+                return Err(Message::YamlConfiguration.into());
             }
 
             return Ok(None);
         };
 
-        Self::parse(&source)
-            .with_context(|| anyhow!("{CONFIG}: invalid configuration"))
-            .map(Some)
+        Self::parse(&source).map(Some)
     }
 
     /// Parse the configuration from TOML.
     pub fn parse(source: &str) -> Result<Config> {
-        let config: Config = toml::from_str(source)?;
+        let config: Config =
+            toml::from_str(source).with_context(|| Message::ParsingToml(PathBuf::from(CONFIG)))?;
 
         for entry in &config.hierarchy {
             let entry = entry.to_string();
 
             if entry.ends_with(".yml") || entry.ends_with(".yaml") {
-                bail!(
-                    "Hierarchy entry `{entry}` names a YAML file, but the hierarchy is now read \
-                     as TOML. Run `qc migrate` to convert it"
-                );
+                return Err(Message::YamlHierarchyEntry(entry).into());
             }
         }
 
         Ok(config)
     }
-}
-
-fn yaml_config() -> Error {
-    anyhow!(
-        "Found {YAML_CONFIG} but no {CONFIG}: the configuration is now read as TOML. \
-         Run `qc migrate` to convert it, or `qc sync` (or `git pull`) if the repository was \
-         converted elsewhere"
-    )
 }
 
 /// Return default git refresh in seconds.
@@ -125,10 +116,11 @@ where
 #[cfg(test)]
 mod tests {
     use super::Config;
+    use crate::error::Result;
     use std::collections::HashMap;
     use std::io;
 
-    fn load(files: &[(&str, &str)]) -> anyhow::Result<Option<Config>> {
+    fn load(files: &[(&str, &str)]) -> Result<Option<Config>> {
         let files = files.iter().copied().collect::<HashMap<_, _>>();
         Config::load_with(|name| Ok::<_, io::Error>(files.get(name).map(|s| s.to_string())))
     }

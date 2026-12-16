@@ -8,8 +8,9 @@
 //! `{% for %}` on a line of its own doesn't leave blank lines behind.
 
 use crate::environment::Environment;
+use crate::error::{Message, Result};
 use crate::hierarchy::{self, Data, Table};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use minijinja::syntax::SyntaxConfig;
 use minijinja::value::{Enumerator, Object, ObjectRepr, Serde, Value};
 use minijinja::{AutoEscape, UndefinedBehavior};
@@ -25,7 +26,7 @@ pub(crate) fn render(
     source: &str,
     data: &Data,
     environment: impl Environment,
-) -> Result<String, Error> {
+) -> Result<String> {
     let mut env = minijinja::Environment::new();
     env.set_undefined_behavior(UndefinedBehavior::Strict);
     env.set_auto_escape_callback(|_| AutoEscape::None);
@@ -34,10 +35,12 @@ pub(crate) fn render(
             .keep_trailing_newline(true)
             .trim_blocks(true)
             .build()
-            .map_err(jinja)?,
+            .context(Message::ParsingJinja)?,
     );
 
-    let template = env.template_from_named_str(name, source).map_err(jinja)?;
+    let template = env
+        .template_from_named_str(name, source)
+        .context(Message::ParsingJinja)?;
 
     // Environment variables are resolved up front, since the template only
     // sees owned values.
@@ -58,12 +61,9 @@ pub(crate) fn render(
         env: Value::from(vars),
     };
 
-    template.render(Value::from_object(root)).map_err(jinja)
-}
-
-/// Include minijinja's description of where an error happened.
-fn jinja(error: minijinja::Error) -> Error {
-    anyhow!("{error:#}")
+    template
+        .render(Value::from_object(root))
+        .context(Message::EvaluatingJinja)
 }
 
 /// Every value at `path`, one per layer that has it.
@@ -237,6 +237,13 @@ mod tests {
         for source in ["{{ nmae }}", "{{ env.NOPE }}", "{{ all.nope }}", "{% if %}"] {
             assert!(render("t", source, &data, &env()).is_err(), "{source}");
         }
+
+        let error = render("t", "{{ nmae }}", &data, &env()).unwrap_err();
+        let error = format!("{error:#}");
+        assert!(
+            error.starts_with("evaluating jinja template: undefined value"),
+            "{error}"
+        );
 
         let out = render(
             "t",

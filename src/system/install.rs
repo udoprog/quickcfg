@@ -1,10 +1,9 @@
 use crate::{
     environment as e,
-    error::{Error, Message},
+    error::Error,
     system::SystemInput,
     unit::{self, SystemUnit},
 };
-use because::Context as _;
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
@@ -60,10 +59,7 @@ impl Install {
             },
         };
 
-        all_packages.extend(
-            data.load_first_or_default::<Vec<String>>(&key)
-                .with_context(|| Message::LoadingKey(key.clone()))?,
-        );
+        all_packages.extend(data.load_first_or_default::<Vec<String>>(&key)?);
 
         let id = self
             .id

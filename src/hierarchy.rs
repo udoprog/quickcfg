@@ -1,15 +1,16 @@
 //! Dealing with the hierarchy of data.
 
-use anyhow::{Result, anyhow, bail};
+use because::Context as _;
 use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use crate::error::{Message, Result};
 use crate::{Template, environment as e, facts::Facts};
 
 /// A table of hierarchy data.
@@ -151,7 +152,11 @@ impl Data {
     }
 
     /// Load the given key.
-    fn load(&self, key: &str, mut found: impl FnMut(&Value) -> Result<()>) -> Result<()> {
+    fn load(
+        &self,
+        key: &str,
+        mut found: impl FnMut(&Value) -> Result<(), toml::de::Error>,
+    ) -> Result<()> {
         for m in self.hierarchy.iter() {
             let mut it = key.split('.');
             let last = it.next_back();
@@ -173,10 +178,10 @@ impl Data {
                 value = Some(next);
             }
 
-            if let (Some(key), Some(m)) = (last, value)
-                && let Some(value) = m.get(key)
+            if let (Some(last), Some(m)) = (last, value)
+                && let Some(value) = m.get(last)
             {
-                found(value)?;
+                found(value).with_context(|| Message::LoadingKey(key.to_owned()))?;
             }
         }
 
@@ -208,24 +213,26 @@ impl Data {
 
                 let key = match it.next() {
                     Some(key) => key,
-                    None => bail!("bad part in specification `{}`: missing key", part),
+                    None => return Err(Message::MissingSpecificationKey(part.to_owned()).into()),
                 };
 
                 let value = match it.next() {
                     Some("array") => Value::Array(self.load_array::<Value>(key)?),
                     Some("env") => {
-                        let value = match env::var(key) {
-                            Ok(value) => value,
-                            Err(e) => bail!("failed to load environment variable `{}`: {}", key, e),
-                        };
+                        let value = env::var(key)
+                            .with_context(|| Message::ReadingEnvironment(key.to_owned()))?;
 
                         Value::String(value)
                     }
                     None => self
                         .load_first::<Value>(key)?
-                        .ok_or_else(|| anyhow!("missing key `{}` in hierarchy", key))?,
+                        .with_context(|| Message::MissingKey(key.to_owned()))?,
                     Some(other) => {
-                        bail!("bad part in specification `{}`: bad type `{}`", part, other);
+                        return Err(Message::BadSpecificationType {
+                            part: part.to_owned(),
+                            kind: other.to_owned(),
+                        }
+                        .into());
                     }
                 };
 
@@ -243,10 +250,13 @@ impl Data {
                         Value::Table(map) => {
                             current = map;
                         }
-                        value => bail!(
-                            "expected mapping as defined by key `{}` but found {value:?}",
-                            key
-                        ),
+                        value => {
+                            return Err(Message::ExpectedMapping {
+                                key: key.to_owned(),
+                                found: format!("{value:?}"),
+                            }
+                            .into());
+                        }
                     }
                 }
 
@@ -273,12 +283,18 @@ pub fn load<'a>(
     let mut last_modified = None;
 
     for h in it {
-        let path = match h.as_relative_path(facts, environment)? {
+        let relative = h
+            .as_relative_path(facts, environment)
+            .with_context(|| Message::Resolving(h.to_string()))?;
+
+        let path = match relative {
             None => continue,
             Some(path) => path,
         };
 
         let path = path.to_path(root);
+
+        let reading = || Message::ReadingMetadata(path.clone());
 
         let m = match path.metadata() {
             Ok(m) => m,
@@ -287,38 +303,40 @@ pub fn load<'a>(
                     log::trace!("skipping missing file: {}", path.display());
                     continue;
                 }
-                _ => return Err(anyhow::Error::from(e)),
+                _ => return Err(e).with_context(reading),
             },
         };
 
-        let modified = m.modified()?;
+        let modified = m.modified().with_context(reading)?;
 
         last_modified = Some(match last_modified {
             Some(previous) if previous > modified => previous,
             _ => modified,
         });
 
-        let map = load_mapping(&path)
-            .map_err(|e| anyhow!("failed to load: {}: {}", path.display(), e))?;
-
-        stages.push(map);
+        stages.push(load_mapping(&path)?);
     }
 
     return Ok(Data::new(last_modified, stages));
 
     fn load_mapping(path: &Path) -> Result<Table> {
-        let source = match fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(e) => bail!("failed to open file: {e}"),
-        };
+        let source =
+            fs::read_to_string(path).with_context(|| Message::Reading(PathBuf::from(path)))?;
 
-        Ok(toml::from_str(&source)?)
+        toml::from_str(&source).with_context(|| Message::ParsingToml(PathBuf::from(path)))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Data, Table, Value};
+
+    #[test]
+    fn invalid_values_name_the_key() {
+        let data = Data::new(None, [toml::from_str::<Table>("seq = [1]").unwrap()]);
+        let error = data.load_array::<String>("seq").unwrap_err();
+        assert_eq!(error.to_string(), "loading hierarchy key `seq`");
+    }
 
     #[test]
     fn test_hiera_lookup() {
