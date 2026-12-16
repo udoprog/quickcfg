@@ -24,7 +24,7 @@ impl Link {
     {
         let SystemInput {
             root,
-            base_dirs,
+            dirs,
             facts,
             environment,
             file_system,
@@ -33,12 +33,12 @@ impl Link {
 
         let mut units = Vec::new();
 
-        let path = match self.path.as_path(root, base_dirs, facts, environment)? {
+        let path = match self.path.as_path(root, dirs, facts, environment)? {
             Some(path) => path,
             None => return Ok(units),
         };
 
-        let link = match self.link.as_path(root, base_dirs, facts, environment)? {
+        let link = match self.link.as_path(root, dirs, facts, environment)? {
             Some(link) => link,
             None => return Ok(units),
         };

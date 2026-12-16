@@ -12,6 +12,7 @@ build from source with `cargo install quickcfg`.
 * [`install`](systems.md#install) uses `apt` on Debian-based distributions and
   `dnf` on Fedora as the primary package manager, invoked through `sudo`.
   Gentoo is detected, but has no built-in package manager integration.
+* [`path`](systems.md#path) only does something on Linux.
 * The default configuration root is `~/.config/quickcfg` (or
   `$XDG_CONFIG_HOME/quickcfg`).
 

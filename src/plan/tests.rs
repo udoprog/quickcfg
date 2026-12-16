@@ -1,5 +1,5 @@
 use super::*;
-use crate::Config;
+use crate::{Config, Dirs};
 use clap::Parser;
 use std::collections::HashMap;
 
@@ -25,12 +25,13 @@ fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planne
     let git_system = git::setup().unwrap();
     let systems = serde_yaml::from_str::<Vec<System>>(yaml).unwrap();
     let systems = systems.iter().collect::<Vec<_>>();
+    let dirs = dirs(root);
 
     let (plan, errors) = Plan::build(
         &systems,
         PlanInput {
             root,
-            base_dirs: None,
+            dirs: Some(&dirs),
             facts: &facts,
             data: &data,
             environment: &HashMap::from([("HOME".to_string(), "/home/me".to_string())]),
@@ -83,6 +84,19 @@ impl Planned {
             .iter()
             .position(|s| s.units.iter().any(|u| u.id == id))
             .unwrap()
+    }
+}
+
+/// The user's directories, under `<root>/home`.
+fn dirs(root: &Path) -> Dirs {
+    let home = root.join("home");
+
+    Dirs {
+        bin: Some(home.join(".local/bin")),
+        data: home.join(".local/share"),
+        cache: home.join(".cache"),
+        config: home.join(".config"),
+        home,
     }
 }
 
@@ -407,4 +421,137 @@ fn requires_orders_systems() {
     let json = serde_json::to_value(&p.report).unwrap();
     assert_eq!(json["summary"]["create"], 4);
     assert_eq!(json["systems"][1]["requires"][0], "first");
+}
+
+#[cfg(target_os = "linux")]
+mod path {
+    use super::*;
+
+    const YAML: &str = "\
+- type: path
+  paths:
+    - qc://bin
+    - qc://home/missing
+    - qc://home/.cargo/bin
+    - '{root}/opt/bin'
+";
+
+    fn yaml(root: &Path) -> String {
+        YAML.replace("{root}", root.to_str().unwrap())
+    }
+
+    fn files(root: &Path) -> (PathBuf, PathBuf) {
+        let config = root.join("home/.config");
+        (
+            config.join("environment.d/00-paths.conf"),
+            config.join("plasma-workspace/env/00-paths.sh"),
+        )
+    }
+
+    fn new_text(p: &Planned, path: &Path) -> String {
+        match &p.change(path).content {
+            Some(Content::Text { new, .. }) => new.clone(),
+            content => panic!("{content:?}"),
+        }
+    }
+
+    #[test]
+    fn existing_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        for d in ["home/.local/bin", "home/.cargo/bin", "opt/bin"] {
+            fs::create_dir_all(root.join(d)).unwrap();
+        }
+
+        let p = plan(root, &["--plan"], &yaml(root));
+        let (conf, sh) = files(root);
+        let opt = root.join("opt/bin");
+        let opt = opt.display();
+
+        assert_eq!(p.change(&conf).action, Action::Create);
+        assert_eq!(
+            new_text(&p, &conf),
+            format!("PATH=$HOME/.local/bin:$HOME/.cargo/bin:{opt}:$PATH\n")
+        );
+
+        assert_eq!(p.change(&sh).action, Action::Create);
+        assert_eq!(
+            new_text(&p, &sh),
+            format!("export PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:{opt}:$PATH\"\n")
+        );
+
+        // The parent directories are created before the files are written.
+        let env_d = p.unit_for(&root.join("home/.config/environment.d"));
+        assert_eq!(p.unit_for(&conf).depends_on, [env_d.id]);
+        assert_eq!(
+            p.change(&root.join("home/.config/plasma-workspace/env"))
+                .action,
+            Action::Create
+        );
+
+        // Planning changes nothing.
+        assert!(!conf.exists());
+        assert!(!sh.exists());
+    }
+
+    #[test]
+    fn missing_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        fs::create_dir_all(root.join("home/.cargo/bin")).unwrap();
+
+        let p = plan(root, &["--plan"], &yaml(root));
+        let (conf, _) = files(root);
+        assert_eq!(new_text(&p, &conf), "PATH=$HOME/.cargo/bin:$PATH\n");
+    }
+
+    #[test]
+    fn no_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("home")).unwrap();
+
+        let p = plan(root, &["--plan"], &yaml(root));
+        assert_eq!(p.report.units().count(), 0);
+    }
+
+    #[test]
+    fn unchanged_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        fs::create_dir_all(root.join("home/.local/bin")).unwrap();
+        let (conf, sh) = files(root);
+        write(&conf, "PATH=$HOME/.local/bin:$PATH\n");
+        write(&sh, "export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
+
+        let p = plan(root, &["--plan"], &yaml(root));
+        assert_eq!(p.report.systems[0].unchanged, [conf]);
+
+        let sh = p.change(&sh);
+        assert_eq!(sh.action, Action::Update);
+        assert_eq!(
+            sh.content,
+            Some(Content::Text {
+                old: Some("export PATH=\"$HOME/.cargo/bin:$PATH\"\n".into()),
+                new: "export PATH=\"$HOME/.local/bin:$PATH\"\n".into(),
+            })
+        );
+        assert_eq!(p.report.units().filter(|u| u.change.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn unsupported_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        fs::create_dir_all(root.join("a:b")).unwrap();
+        let yaml = "- type: path\n  paths: ['a:b']\n";
+        let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+            .err()
+            .unwrap();
+        assert!(error.contains("unsupported character ':'"), "{error}");
+    }
 }

@@ -54,22 +54,23 @@ enum Scheme {
 }
 
 /// The directories which `qc://<what>` can refer to.
-struct Dirs<'a> {
-    home: &'a Path,
-    bin: Option<&'a Path>,
-    data: &'a Path,
-    cache: &'a Path,
-    config: &'a Path,
+#[derive(Debug, Clone)]
+pub struct Dirs {
+    pub home: PathBuf,
+    pub bin: Option<PathBuf>,
+    pub data: PathBuf,
+    pub cache: PathBuf,
+    pub config: PathBuf,
 }
 
-impl<'a> Dirs<'a> {
-    fn get(&self, what: &str) -> Result<&'a Path, Error> {
+impl Dirs {
+    fn get(&self, what: &str) -> Result<&Path, Error> {
         let dir = match what {
-            "home" => Some(self.home),
-            "bin" => self.bin,
-            "data" => Some(self.data),
-            "cache" => Some(self.cache),
-            "config" => Some(self.config),
+            "home" => Some(self.home.as_path()),
+            "bin" => self.bin.as_deref(),
+            "data" => Some(self.data.as_path()),
+            "cache" => Some(self.cache.as_path()),
+            "config" => Some(self.config.as_path()),
             what => {
                 bail!("Unknown directory `qc://{what}`, expected home, bin, data, cache or config")
             }
@@ -79,14 +80,14 @@ impl<'a> Dirs<'a> {
     }
 }
 
-impl<'a> From<&'a BaseDirs> for Dirs<'a> {
-    fn from(base_dirs: &'a BaseDirs) -> Self {
+impl From<&BaseDirs> for Dirs {
+    fn from(base_dirs: &BaseDirs) -> Self {
         Self {
-            home: base_dirs.home_dir(),
-            bin: base_dirs.executable_dir(),
-            data: base_dirs.data_dir(),
-            cache: base_dirs.cache_dir(),
-            config: base_dirs.config_dir(),
+            home: base_dirs.home_dir().to_owned(),
+            bin: base_dirs.executable_dir().map(Path::to_owned),
+            data: base_dirs.data_dir().to_owned(),
+            cache: base_dirs.cache_dir().to_owned(),
+            config: base_dirs.config_dir().to_owned(),
         }
     }
 }
@@ -162,6 +163,11 @@ impl Template {
         Ok(Template { parts })
     }
 
+    /// Test if the template starts with a protocol, like `qc://`.
+    pub fn has_protocol(&self) -> bool {
+        matches!(self.parts.first(), Some(Part::Protocol(..)))
+    }
+
     /// Render as a relative path buffer.
     pub fn as_relative_path(
         &self,
@@ -187,18 +193,7 @@ impl Template {
     pub fn as_path(
         &self,
         root: &Path,
-        base_dirs: Option<&BaseDirs>,
-        vars: impl Vars,
-        environment: impl Environment,
-    ) -> Result<Option<PathBuf>, Error> {
-        let dirs = base_dirs.map(Dirs::from);
-        self.resolve(root, dirs.as_ref(), vars, environment)
-    }
-
-    fn resolve(
-        &self,
-        root: &Path,
-        dirs: Option<&Dirs<'_>>,
+        dirs: Option<&Dirs>,
         vars: impl Vars,
         environment: impl Environment,
     ) -> Result<Option<PathBuf>, Error> {
@@ -295,24 +290,24 @@ mod tests {
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
 
-    fn dirs(bin: Option<&'static str>) -> Dirs<'static> {
+    fn dirs(bin: Option<&'static str>) -> Dirs {
         Dirs {
-            home: Path::new("/h"),
-            bin: bin.map(Path::new),
-            data: Path::new("/data"),
-            cache: Path::new("/cache"),
-            config: Path::new("/config"),
+            home: PathBuf::from("/h"),
+            bin: bin.map(PathBuf::from),
+            data: PathBuf::from("/data"),
+            cache: PathBuf::from("/cache"),
+            config: PathBuf::from("/config"),
         }
     }
 
-    fn resolve(input: &str, dirs: Option<&Dirs<'_>>) -> Result<Option<PathBuf>, anyhow::Error> {
+    fn resolve(input: &str, dirs: Option<&Dirs>) -> Result<Option<PathBuf>, anyhow::Error> {
         let facts = Facts::new(vec![("what".to_string(), "data".to_string())]);
         let environment: HashMap<String, String> = HashMap::new();
-        Template::parse(input)?.resolve(Path::new("/root"), dirs, &facts, &environment)
+        Template::parse(input)?.as_path(Path::new("/root"), dirs, &facts, &environment)
     }
 
     #[track_caller]
-    fn fails(input: &str, dirs: Option<&Dirs<'_>>, expected: &str) {
+    fn fails(input: &str, dirs: Option<&Dirs>, expected: &str) {
         let error = resolve(input, dirs).unwrap_err().to_string();
         assert!(error.contains(expected), "{input}: {error}");
     }

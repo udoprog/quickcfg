@@ -27,7 +27,7 @@ impl Download {
     {
         let SystemInput {
             root,
-            base_dirs,
+            dirs,
             allocator,
             state,
             facts,
@@ -55,7 +55,7 @@ impl Download {
             return Ok(vec![]);
         }
 
-        let path = match self.path.as_path(root, base_dirs, facts, environment)? {
+        let path = match self.path.as_path(root, dirs, facts, environment)? {
             Some(path) => path,
             None => bail!("target path is not supported"),
         };

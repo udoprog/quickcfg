@@ -18,6 +18,7 @@ configuration loads.
 | [`install`](#install)                   | Installs packages listed in the hierarchy.            |
 | [`download`](#download)                 | Downloads a file.                                     |
 | [`download-and-run`](#download-and-run) | Downloads a program and runs it once.                 |
+| [`path`](#path)                         | Adds the directories which exist to `PATH`.           |
 | [`only-for`](#only-for)                 | Applies nested systems only on matching OSes.         |
 | [`from-db`](#from-db)                   | Reads a list of systems from the hierarchy.           |
 
@@ -225,6 +226,43 @@ The downloaded file is saved in `.state/` and marked executable. When it exits
 successfully, its id is recorded in `.state.yml` so it won't run again (see
 [Doing something again](state.md#doing-something-again)). If it fails, `qc`
 will try again on the next run.
+
+## `path`
+
+Adds directories to your `PATH` for everything in your session, not just the
+shells that read your shell profile. Only the directories which exist when
+`qc` runs are added, in the order they are listed.
+
+```yaml
+type: path
+paths:
+  - qc://bin
+  - qc://home/.cargo/bin
+  - /opt/tools/bin
+```
+
+* `paths` (required): the directories to add. A path starting with `/` is used
+  as it is; others follow [Paths](configuration.md#paths).
+
+With `~/.local/bin` and `~/.cargo/bin` present, this writes two files:
+
+```sh
+# ~/.config/environment.d/00-paths.conf, read by systemd for the user session
+PATH=$HOME/.local/bin:$HOME/.cargo/bin:$PATH
+```
+
+```sh
+# ~/.config/plasma-workspace/env/00-paths.sh, read by Plasma at login
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+```
+
+Directories inside your home directory are written as `$HOME/<path>`. A file
+is only rewritten when its contents change, and neither file is written if
+none of the directories exist. A directory containing `"`, `$`, `` ` ``, `\`,
+`:` or a newline makes the system fail. The changes take effect at your next
+login.
+
+This system only does something on Linux.
 
 ## `only-for`
 

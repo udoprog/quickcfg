@@ -70,7 +70,7 @@ impl CopyDir {
     {
         let SystemInput {
             root,
-            base_dirs,
+            dirs,
             facts,
             data,
             environment,
@@ -80,13 +80,13 @@ impl CopyDir {
 
         let mut units = Vec::new();
 
-        let from = match self.from.as_path(root, base_dirs, facts, environment)? {
+        let from = match self.from.as_path(root, dirs, facts, environment)? {
             Some(from) => from,
             None => return Ok(units),
         };
 
         // resolve destination, if unspecified defaults to relative current directory.
-        let to = match self.to.as_path(root, base_dirs, facts, environment)? {
+        let to = match self.to.as_path(root, dirs, facts, environment)? {
             Some(to) => to,
             None => return Ok(units),
         };

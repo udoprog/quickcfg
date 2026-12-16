@@ -2,7 +2,7 @@ use anyhow::{Context as _, Error, anyhow, bail};
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, DiskState, FileSystem, Load, Save, State, Timestamp, edit, environment as e,
+    Config, Dirs, DiskState, FileSystem, Load, Save, State, Timestamp, edit, environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
@@ -177,7 +177,7 @@ fn try_main() -> Result<(), Error> {
         &opts,
         &config,
         now,
-        base_dirs.as_ref(),
+        base_dirs.as_ref().map(Dirs::from).as_ref(),
         &root,
         &state_dir,
         &mut state,
@@ -208,7 +208,7 @@ fn try_apply_config(
     opts: &Opts,
     config: &Config,
     now: Timestamp,
-    base_dirs: Option<&BaseDirs>,
+    dirs: Option<&Dirs>,
     root: &Path,
     state_dir: &Path,
     state: &mut State<'_>,
@@ -263,7 +263,7 @@ fn try_apply_config(
             &systems,
             PlanInput {
                 root,
-                base_dirs,
+                dirs,
                 facts: &facts,
                 data: &data,
                 packages: &packages,

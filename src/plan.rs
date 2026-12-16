@@ -5,14 +5,14 @@
 //! [Report] for `--plan`.
 
 use crate::{
-    Data, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git, os, packages,
+    Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git, os,
+    packages,
     stage::{self, Schedule},
     state::State,
     system::{self, System, SystemInput},
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
 use anyhow::{Error, anyhow};
-use directories::BaseDirs;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -34,7 +34,7 @@ where
     E: e::Environment,
 {
     pub root: &'a Path,
-    pub base_dirs: Option<&'a BaseDirs>,
+    pub dirs: Option<&'a Dirs>,
     pub facts: &'a Facts,
     pub data: &'a Data,
     pub environment: E,
@@ -90,7 +90,7 @@ impl Plan {
 
                 let units = system.apply(SystemInput {
                     root: input.root,
-                    base_dirs: input.base_dirs,
+                    dirs: input.dirs,
                     facts: input.facts,
                     data: input.data,
                     packages: input.packages,
@@ -486,6 +486,21 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
                 kind: Kind::File,
                 size: u64::try_from(u.content.len()).ok(),
                 mode: source.mode,
+                link: None,
+                checksum: Some(checksum(&u.content)),
+            };
+
+            let action = content_action(old.as_ref(), &new);
+            let content = content(old_bytes.as_deref(), Some(&u.content));
+            file_change(&u.to, action, old, new, content)
+        }
+        Unit::WriteFile(u) => {
+            let (old, old_bytes) = inspect(&u.to)?;
+
+            let new = Meta {
+                kind: Kind::File,
+                size: u64::try_from(u.content.len()).ok(),
+                mode: old.as_ref().and_then(|m| m.mode),
                 link: None,
                 checksum: Some(checksum(&u.content)),
             };

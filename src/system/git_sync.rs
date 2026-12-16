@@ -40,7 +40,7 @@ impl GitSync {
     {
         let SystemInput {
             root,
-            base_dirs,
+            dirs,
             allocator,
             file_system,
             state,
@@ -58,7 +58,7 @@ impl GitSync {
 
         let mut units = Vec::new();
 
-        let path = match self.path.as_path(root, base_dirs, facts, environment)? {
+        let path = match self.path.as_path(root, dirs, facts, environment)? {
             Some(path) => path,
             None => return Ok(units),
         };

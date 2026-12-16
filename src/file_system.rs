@@ -5,7 +5,7 @@ use crate::opts::Opts;
 use crate::os;
 use crate::unit::{
     CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
-    UnitAllocator, WriteTemplate,
+    UnitAllocator, WriteFile, WriteTemplate,
 };
 use anyhow::{Context as _, Error, anyhow, bail};
 use fxhash::FxHashMap;
@@ -225,6 +225,41 @@ impl<'a> FileSystem<'a> {
 
         unit.provides.push(self.file_dependency(to)?);
         Ok(Some(unit))
+    }
+
+    /// Set up writing generated contents to a file, creating its parent
+    /// directories as needed, unless it already has the same contents.
+    pub fn write_file(&self, to: &Path, content: Vec<u8>) -> Result<Vec<SystemUnit>, Error> {
+        if let Some(to_meta) = Self::try_open_meta(to)? {
+            if !to_meta.is_file() {
+                bail!("Exists but is not a file: {}", to.display());
+            }
+
+            let existing =
+                fs::read(to).with_context(|| anyhow!("failed to read: {}", to.display()))?;
+
+            if existing == content {
+                return Ok(Vec::new());
+            }
+        }
+
+        let mut units = Vec::new();
+
+        let mut unit = self.allocator.unit(WriteFile {
+            to: to.to_owned(),
+            content,
+        });
+
+        if let Some(parent) = to.parent()
+            && !parent.is_dir()
+        {
+            units.extend(self.create_dir_all(parent)?);
+            unit.dependencies.push(self.dir_dependency(parent)?);
+        }
+
+        unit.provides.push(self.file_dependency(to)?);
+        units.push(unit);
+        Ok(units)
     }
 
     /// Set up a unit to sync permissions onto an existing destination file, if

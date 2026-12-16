@@ -123,6 +123,7 @@ unit![
     CopyFile,
     CopyTemplate,
     WriteTemplate,
+    WriteFile,
     CopyPermissions,
     Symlink,
     CreateDir,
@@ -470,6 +471,35 @@ impl WriteTemplate {
 impl From<WriteTemplate> for Unit {
     fn from(value: WriteTemplate) -> Unit {
         Unit::WriteTemplate(value)
+    }
+}
+
+/// Write generated contents to a file.
+#[derive(Debug)]
+pub struct WriteFile {
+    /// The destination file.
+    pub to: PathBuf,
+    /// The contents to write.
+    pub content: Vec<u8>,
+}
+
+impl fmt::Display for WriteFile {
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+        write!(fmt, "write file {}", self.to.display())
+    }
+}
+
+impl WriteFile {
+    fn apply(&self, _: UnitInput) -> Result<(), Error> {
+        log::info!("write {}", self.to.display());
+        std::fs::write(&self.to, &self.content)
+            .with_context(|| anyhow!("failed to write: {}", self.to.display()))
+    }
+}
+
+impl From<WriteFile> for Unit {
+    fn from(value: WriteFile) -> Unit {
+        Unit::WriteFile(value)
     }
 }
 

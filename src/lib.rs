@@ -142,7 +142,7 @@ pub use self::config::Config;
 pub use self::file_operations::{Load, Save};
 pub use self::file_system::FileSystem;
 pub use self::state::{DiskState, State};
-pub use self::template::Template;
+pub use self::template::{Dirs, Template};
 pub use self::timestamp::Timestamp;
 
 pub(crate) use self::facts::Facts;

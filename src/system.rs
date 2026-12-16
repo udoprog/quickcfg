@@ -1,11 +1,10 @@
 //! Things to do.
 
 use crate::{
-    Data, Facts, FileSystem, Opts, SystemUnit, Timestamp, UnitAllocator, UnitId, environment as e,
-    git, packages, state::State,
+    Data, Dirs, Facts, FileSystem, Opts, SystemUnit, Timestamp, UnitAllocator, UnitId,
+    environment as e, git, packages, state::State,
 };
 use anyhow::Error;
-use directories::BaseDirs;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
@@ -23,6 +22,7 @@ mod install;
 mod link;
 mod link_dir;
 mod only_for;
+mod path;
 
 use self::copy_dir::CopyDir;
 use self::download::Download;
@@ -33,6 +33,7 @@ use self::install::Install;
 use self::link::Link;
 use self::link_dir::LinkDir;
 use self::only_for::OnlyFor;
+use self::path::Paths;
 
 /// What should happen after a system has been translated.
 pub enum Translation<'a> {
@@ -130,6 +131,8 @@ pub enum System {
     OnlyFor(OnlyFor),
     #[serde(rename = "from-db")]
     FromDb(FromDb),
+    #[serde(rename = "path")]
+    Paths(Paths),
 }
 
 system_impl![
@@ -142,6 +145,7 @@ system_impl![
     GitSync,
     OnlyFor,
     FromDb,
+    Paths,
 ];
 
 /// All inputs for a system.
@@ -152,8 +156,8 @@ where
 {
     /// The root directory of the project being built.
     pub root: &'a Path,
-    /// Known base directories to use.
-    pub base_dirs: Option<&'a BaseDirs>,
+    /// The user's directories, which `qc://<what>` paths resolve against.
+    pub dirs: Option<&'a Dirs>,
     /// Set of facts.
     pub facts: &'a Facts,
     /// Data loaded from hierarchy.
