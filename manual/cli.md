@@ -8,7 +8,10 @@ qc [OPTIONS] migrate [--dry-run]
 ```
 
 With no options, `qc` checks your configuration repository for updates when
-due and applies the configuration. It exits with status 1 if anything fails.
+due and applies the configuration. Before changing anything it checks every
+file it would overwrite, and stops if one was changed since `qc` wrote it (see
+[Files changed outside qc](state.md#files-changed-outside-qc)). It exits with
+status 1 if anything fails.
 
 ## Choosing a configuration
 
@@ -39,7 +42,7 @@ path.
 
 The path is looked up in the [state database](state.md#what-qc-remembers), so
 it is an error if `qc` has not written it. A file which was already up to date
-is recorded the next time `qc` writes it. A symlink is looked up as itself
+before `qc` kept this record is recorded by the next run of `qc`. A symlink is looked up as itself
 rather than as what it points to, and a file reached through a symlinked
 directory is not found unless `qc` wrote it by that path.
 
@@ -67,8 +70,8 @@ planning options are rejected.
   anything. See [Plans, diffs and the unit graph](plan.md).
 * `--plan-format <format>`: print the plan as `text` (default), `json` or
   `dot`. Implies `--plan`.
-* `--full-diff`: show full content diffs in the plan instead of truncating
-  them after 40 lines.
+* `--full-diff`: show full content diffs in the plan and in conflicts instead
+  of truncating them after 40 lines.
 
 ## Running
 
@@ -79,9 +82,11 @@ planning options are rejected.
   print progress as plain lines instead of the live terminal view. External
   programs `qc` invokes, such as `sudo`, may still prompt for input.
 * `--force`: reset repositories to the fetched commit during updates
-  (discarding local commits and edits), and repoint existing symlinks that
-  point elsewhere. Combined with `--self-update`, reinstalls the latest
-  release even when already up to date.
+  (discarding local commits and edits), and overwrite files and symlinks that
+  were changed since `qc` wrote them or that `qc` did not write, still
+  printing their diffs (see [Files changed outside
+  qc](state.md#files-changed-outside-qc)). Combined with `--self-update`,
+  reinstalls the latest release even when already up to date.
 * `--debug`: enable detailed log output.
 * `-h`, `--help`: print help.
 * `-V`, `--version`: print the version.

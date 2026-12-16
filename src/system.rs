@@ -5,7 +5,7 @@ use crate::{
     environment as e,
     error::{Error, Message},
     git, packages,
-    state::State,
+    state::{FileKind, State},
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -199,7 +199,15 @@ where
     /// The current git system.
     pub git_system: &'a dyn git::GitSystem,
     /// Paths the system manages which are already up to date.
-    pub unchanged: &'a Mutex<Vec<PathBuf>>,
+    pub unchanged: &'a Mutex<Vec<Unchanged>>,
+}
+
+/// A managed path which is already up to date, and what it is written from.
+#[derive(Debug)]
+pub struct Unchanged {
+    pub path: PathBuf,
+    pub kind: FileKind,
+    pub from: Option<PathBuf>,
 }
 
 impl<E> SystemInput<'_, '_, E>
@@ -207,11 +215,20 @@ where
     E: e::Environment,
 {
     /// Record a managed path which needs no change.
-    pub fn record_unchanged(&self, path: &Path) -> Result<(), Error> {
+    pub fn record_unchanged(
+        &self,
+        path: &Path,
+        kind: FileKind,
+        from: Option<&Path>,
+    ) -> Result<(), Error> {
         self.unchanged
             .lock()
             .map_err(|_| Message::LockPoisoned)?
-            .push(path.to_owned());
+            .push(Unchanged {
+                path: path.to_owned(),
+                kind,
+                from: from.map(Path::to_owned),
+            });
         Ok(())
     }
 }

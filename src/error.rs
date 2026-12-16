@@ -77,15 +77,6 @@ pub(crate) enum Message {
     NotCreatedAsDirectory(PathBuf),
     #[message("file exists but is not a symlink: {0}")]
     NotASymlink(PathBuf),
-    #[message(
-        "symlink exists `{path}`, but contains the wrong link `{actual}`, \
-         expected: {expected} (use `--force` to override)"
-    )]
-    WrongLink {
-        path: PathBuf,
-        actual: PathBuf,
-        expected: PathBuf,
-    },
     #[message("exists but is not a file: {0}")]
     NotAFile(PathBuf),
     #[message("exists but is not a directory: {0}")]
@@ -246,6 +237,13 @@ pub(crate) enum Message {
     RemovingReplaced(PathBuf),
     #[message("missing configuration directory: {0}")]
     MissingRoot(PathBuf),
+    #[message("writing the paths in conflict")]
+    WritingConflicts,
+    #[message(
+        "{0} path(s) were changed since qc wrote them or were not written by qc, \
+         so nothing was applied (use `--force` to overwrite them)"
+    )]
+    Conflicts(usize),
 }
 
 #[derive(Debug, because::Source)]

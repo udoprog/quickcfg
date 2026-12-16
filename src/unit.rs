@@ -239,25 +239,29 @@ impl SystemUnit {
 }
 
 /// The SHA-256 in hex of the contents of a file or the target of a symlink.
-fn checksum(kind: FileKind, path: &Path) -> std::io::Result<Option<String>> {
-    use sha2::{Digest, Sha256};
-    use std::fmt::Write;
-
-    let digest = match kind {
-        FileKind::File => Sha256::digest(std::fs::read(path)?),
-        FileKind::Symlink => {
-            Sha256::digest(std::fs::read_link(path)?.as_os_str().as_encoded_bytes())
-        }
+pub(crate) fn checksum(kind: FileKind, path: &Path) -> std::io::Result<Option<String>> {
+    let checksum = match kind {
+        FileKind::File => sha256(&std::fs::read(path)?),
+        FileKind::Symlink => sha256(std::fs::read_link(path)?.as_os_str().as_encoded_bytes()),
         FileKind::Directory => return Ok(None),
     };
 
+    Ok(Some(checksum))
+}
+
+/// The SHA-256 of `bytes` in hex.
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+
     let mut out = String::with_capacity(64);
 
-    for b in digest {
-        write!(out, "{b:02x}").map_err(std::io::Error::other)?;
+    for b in Sha256::digest(bytes) {
+        // Writing to a string cannot fail.
+        let _ = write!(out, "{b:02x}");
     }
 
-    Ok(Some(out))
+    out
 }
 
 impl Unit {

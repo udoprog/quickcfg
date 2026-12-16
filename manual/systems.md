@@ -87,8 +87,11 @@ configuration root unless it starts with `qc://`. It is written into the
 symlink relative to `path`'s parent directory, so the example above creates
 `~/.vimrc -> .config/nvim/init.vim`.
 
-An existing symlink pointing elsewhere is an error unless `--force` is given.
-An existing regular file or directory at `path` is always an error.
+An existing symlink pointing elsewhere is repointed if `qc` made it and it
+has not been changed since; otherwise `qc` stops before changing anything
+unless `--force` is given (see [Files changed outside
+qc](state.md#files-changed-outside-qc)). An existing regular file or
+directory at `path` is always an error.
 
 ## `git-sync`
 

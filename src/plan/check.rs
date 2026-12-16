@@ -1,0 +1,237 @@
+//! Checking what a plan would overwrite against what was last written, before
+//! anything runs.
+
+use super::{Change, Plan, TextOptions, describe_change};
+use crate::{
+    Data, FileSystem, UnitId,
+    error::{Error, Message},
+    hierarchy::HashTable,
+    state::{FileKind, FileRecord, State},
+    unit::{self, Unit},
+};
+use because::Context as _;
+use serde::Serialize;
+use std::fmt;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+/// Why a path stops a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reason {
+    /// It was changed since it was last written.
+    Modified,
+    /// It was never written, and differs from what would be.
+    Untracked,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::Modified => "modified",
+            Reason::Untracked => "untracked",
+        }
+    }
+
+    pub(super) fn describe(self) -> &'static str {
+        match self {
+            Reason::Modified => "changed since qc wrote it",
+            Reason::Untracked => "not written by qc",
+        }
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+/// A path the plan would overwrite.
+#[derive(Debug, Clone, Serialize)]
+pub struct Conflict {
+    /// The unit which writes it.
+    pub unit: UnitId,
+    pub path: PathBuf,
+    pub reason: Reason,
+    /// From what is there to what would be written.
+    #[serde(skip)]
+    pub change: Change,
+}
+
+/// What checking a plan found.
+#[derive(Debug, Default)]
+pub struct Check {
+    pub conflicts: Vec<Conflict>,
+    /// Up to date paths which are not recorded yet, by URI.
+    pub adopt: Vec<(String, FileRecord)>,
+}
+
+impl Check {
+    /// Write each conflict with a diff, then fail unless `force`.
+    pub fn guard(
+        &self,
+        force: bool,
+        out: &mut dyn Write,
+        options: &TextOptions,
+    ) -> Result<(), Error> {
+        if self.conflicts.is_empty() {
+            return Ok(());
+        }
+
+        super::render::write_conflicts(out, &self.conflicts, force, options)
+            .context(Message::WritingConflicts)?;
+
+        if force {
+            return Ok(());
+        }
+
+        Err(Message::Conflicts(self.conflicts.len()).into())
+    }
+}
+
+impl Plan {
+    /// Check every path the plan writes against what is recorded as last
+    /// written there.
+    ///
+    /// A path which was recorded and is still as written, or is already what
+    /// would be written, is fine. Otherwise it is a conflict.
+    pub fn check(&self, data: &Data, state: &State<'_>) -> Result<Check, Error> {
+        let mut check = Check::default();
+
+        for unit in self.units() {
+            let Some((path, kind, _)) = unit.unit().writes() else {
+                continue;
+            };
+
+            // Directories are only created where there are none.
+            if kind == FileKind::Directory {
+                continue;
+            }
+
+            let Some(disk) = on_disk(path)? else {
+                continue;
+            };
+
+            let Some(expected) = expected(unit.unit(), data, state)? else {
+                continue;
+            };
+
+            if disk.kind == Some(kind) && disk.checksum.as_deref() == Some(expected.as_str()) {
+                continue;
+            }
+
+            let recorded = unit
+                .record
+                .as_deref()
+                .and_then(|(uri, file)| state.files.get(uri).filter(|r| r.path == file.path));
+
+            let reason = match recorded {
+                Some(r) if disk.kind == Some(r.kind) && disk.checksum == r.checksum => continue,
+                Some(..) => Reason::Modified,
+                None => Reason::Untracked,
+            };
+
+            let Some(change) = describe_change(unit.unit(), data, state)? else {
+                continue;
+            };
+
+            check.conflicts.push(Conflict {
+                unit: unit.id,
+                path: path.to_owned(),
+                reason,
+                change,
+            });
+        }
+
+        for system in &self.systems {
+            for (uri, file) in &system.records {
+                if state.files.get(uri).is_some_and(|r| r.path == file.path) {
+                    continue;
+                }
+
+                let path = Path::new(&file.path);
+
+                let Some(disk) = on_disk(path)? else {
+                    continue;
+                };
+
+                if disk.kind != Some(file.kind) {
+                    continue;
+                }
+
+                let file = FileRecord {
+                    checksum: disk.checksum,
+                    updated: state.now,
+                    ..file.clone()
+                };
+
+                check.adopt.push((uri.clone(), file));
+            }
+        }
+
+        Ok(check)
+    }
+}
+
+/// What is at a path.
+struct Disk {
+    /// `None` for anything but a file, symlink or directory.
+    kind: Option<FileKind>,
+    checksum: Option<String>,
+}
+
+fn on_disk(path: &Path) -> Result<Option<Disk>, Error> {
+    let Some(meta) = FileSystem::try_open_meta(path)? else {
+        return Ok(None);
+    };
+
+    let ty = meta.file_type();
+
+    let kind = if ty.is_symlink() {
+        Some(FileKind::Symlink)
+    } else if ty.is_file() {
+        Some(FileKind::File)
+    } else if ty.is_dir() {
+        Some(FileKind::Directory)
+    } else {
+        None
+    };
+
+    let checksum = match kind {
+        Some(kind) => {
+            unit::checksum(kind, path).with_context(|| Message::Checksumming(path.to_owned()))?
+        }
+        None => None,
+    };
+
+    Ok(Some(Disk { kind, checksum }))
+}
+
+/// The checksum of what a unit writes, or `None` if it leaves the contents as
+/// they are.
+fn expected(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option<String>, Error> {
+    let checksum = match unit {
+        Unit::CopyFile(u) => {
+            let content =
+                std::fs::read(&u.from).with_context(|| Message::Reading(u.from.clone()))?;
+            unit::sha256(&content)
+        }
+        Unit::CopyTemplate(u) => {
+            let (template, values) = unit::CopyTemplate::load(&u.from, data)?;
+
+            // Only touched, see `CopyTemplate::apply`.
+            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {
+                return Ok(None);
+            }
+
+            unit::sha256(&unit::CopyTemplate::render(&u.from, &template, &values)?)
+        }
+        Unit::WriteTemplate(u) => unit::sha256(&u.content),
+        Unit::WriteFile(u) => unit::sha256(&u.content),
+        Unit::Symlink(u) => unit::sha256(u.link.as_os_str().as_encoded_bytes()),
+        _ => return Ok(None),
+    };
+
+    Ok(Some(checksum))
+}

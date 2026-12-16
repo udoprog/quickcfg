@@ -1,6 +1,7 @@
 use crate::{
     FileSystem, environment as e,
     error::{Error, Message},
+    state::FileKind,
     system::SystemInput,
     template::{Template, jinja},
     unit::{CopyTemplate, SystemUnit},
@@ -126,7 +127,7 @@ impl CopyDir {
 
                 match file_system.symlink(from_path, &to_path, link, to.as_ref())? {
                     Some(unit) => units.push(unit),
-                    None => input.record_unchanged(&to_path)?,
+                    None => input.record_unchanged(&to_path, FileKind::Symlink, Some(from_path))?,
                 }
 
                 continue;
@@ -169,7 +170,7 @@ impl CopyDir {
 
                 match unit {
                     Some(unit) => units.push(unit),
-                    None => input.record_unchanged(&to_path)?,
+                    None => input.record_unchanged(&to_path, FileKind::File, Some(from_path))?,
                 }
 
                 continue;

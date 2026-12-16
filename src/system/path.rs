@@ -1,6 +1,7 @@
 use crate::{
     Dirs, Facts, environment as e,
     error::{Error, Message},
+    state::FileKind,
     system::SystemInput,
     template::Template,
     unit::SystemUnit,
@@ -75,7 +76,7 @@ impl Paths {
             let new = file_system.write_file(&to, content.into_bytes())?;
 
             if new.is_empty() {
-                input.record_unchanged(&to)?;
+                input.record_unchanged(&to, FileKind::File, None)?;
             }
 
             units.extend(new);

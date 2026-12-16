@@ -1,6 +1,7 @@
 use crate::{
     FileSystem, environment as e,
     error::{Error, Message},
+    state::FileKind,
     system::SystemInput,
     template::Template,
     unit::SystemUnit,
@@ -68,7 +69,7 @@ impl Link {
 
         match file_system.symlink(&link, &path, relative, m.as_ref())? {
             Some(unit) => units.push(unit),
-            None => input.record_unchanged(&path)?,
+            None => input.record_unchanged(&path, FileKind::Symlink, Some(&link))?,
         }
 
         Ok(units)

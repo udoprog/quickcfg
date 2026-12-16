@@ -3,7 +3,7 @@
 //! Text is always written with ANSI styles; the caller strips them where the
 //! output does not support colour (see [anstream::AutoStream]).
 
-use super::{Action, Change, Content, Report, UnitReport};
+use super::{Action, Change, Conflict, Content, Report, UnitReport};
 use anstyle::{AnsiColor, Color, Style};
 use similar::{ChangeTag, TextDiff};
 use std::io::{self, Write};
@@ -83,6 +83,11 @@ impl Report {
                             change.path.display()
                         )?;
                         write_meta_change(out, change)?;
+
+                        if let Some(c) = self.conflicts.iter().find(|c| c.unit == unit.id) {
+                            write!(out, " {RED}! {} ({}){RED:#}", c.reason, c.reason.describe())?;
+                        }
+
                         writeln!(out)?;
                         write_content(out, change, opts)?;
                     }
@@ -238,6 +243,15 @@ impl Report {
             )?;
         }
 
+        if !self.conflicts.is_empty() {
+            writeln!(
+                out,
+                "{RED}conflict:{RED:#} {} path(s) marked `!` would be overwritten, \
+                 so a run stops before changing anything unless `--force` is given",
+                self.conflicts.len()
+            )?;
+        }
+
         Ok(())
     }
 
@@ -330,6 +344,42 @@ fn escape(s: &str) -> String {
     }
 
     out
+}
+
+/// Write the paths in conflict, each with a diff from what is there to what
+/// would be written.
+pub(super) fn write_conflicts(
+    out: &mut dyn Write,
+    conflicts: &[Conflict],
+    force: bool,
+    opts: &TextOptions,
+) -> io::Result<()> {
+    writeln!(
+        out,
+        "{BOLD}conflicts{BOLD:#} {DIM}(- what is there, + what qc writes){DIM:#}"
+    )?;
+
+    for c in conflicts {
+        write!(
+            out,
+            "  {RED}! {:<11}{RED:#} {}",
+            c.reason,
+            c.change.path.display()
+        )?;
+        write_meta_change(out, &c.change)?;
+        writeln!(out, " {DIM}{}{DIM:#}", c.reason.describe())?;
+        write_content(out, &c.change, opts)?;
+    }
+
+    if force {
+        writeln!(
+            out,
+            "{YELLOW}overwriting{YELLOW:#} {} path(s) (--force)",
+            conflicts.len()
+        )?;
+    }
+
+    Ok(())
 }
 
 /// Characters for a tree branch, and the indentation of its children.

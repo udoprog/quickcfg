@@ -2,7 +2,6 @@
 
 use crate::error::{Error, Message};
 use crate::hierarchy::Data;
-use crate::opts::Opts;
 use crate::os;
 use crate::unit::{
     CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
@@ -26,7 +25,6 @@ pub struct FileSystemInner {
 
 /// Helper and tracker of any filesystem modifications.
 pub struct FileSystem<'a> {
-    opts: &'a Opts,
     state_dir: PathBuf,
     allocator: &'a UnitAllocator,
     data: &'a Data,
@@ -52,14 +50,8 @@ macro_rules! dependency {
 
 impl<'a> FileSystem<'a> {
     /// Create new, thread-safe file utilities.
-    pub fn new(
-        opts: &'a Opts,
-        state_dir: &Path,
-        allocator: &'a UnitAllocator,
-        data: &'a Data,
-    ) -> FileSystem<'a> {
+    pub fn new(state_dir: &Path, allocator: &'a UnitAllocator, data: &'a Data) -> FileSystem<'a> {
         FileSystem {
-            opts,
             state_dir: state_dir.to_owned(),
             allocator,
             data,
@@ -89,7 +81,7 @@ impl<'a> FileSystem<'a> {
         dependency!(Dir, self, path)
     }
 
-    /// Try to create a symlink.
+    /// Try to create a symlink, replacing one which points elsewhere.
     pub fn symlink(
         &self,
         from: &Path,
@@ -110,15 +102,6 @@ impl<'a> FileSystem<'a> {
 
                 if actual_link == link {
                     return Ok(None);
-                }
-
-                if !self.opts.force {
-                    return Err(Message::WrongLink {
-                        path: path.to_owned(),
-                        actual: actual_link,
-                        expected: link,
-                    }
-                    .into());
                 }
 
                 true

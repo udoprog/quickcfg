@@ -82,7 +82,7 @@ Each path change is marked with what happens to it:
 | `.`  | `touch`       | The contents stay; timestamps and permissions are synced. |
 | `%`  | `permissions` | Only the permissions change.                              |
 | `>`  | `link`        | A symlink is created.                                     |
-| `>`  | `relink`      | An existing symlink is pointed elsewhere (`--force`).     |
+| `>`  | `relink`      | An existing symlink is pointed elsewhere.                 |
 | `=`  | `unchanged`   | A managed path that is already up to date.                |
 
 Units that don't modify a single path—such as installing packages or cloning a
@@ -95,6 +95,33 @@ never provided are listed as unscheduled.
 Text files show a content diff truncated after 40 lines; pass `--full-diff` to
 see the full diff. Binary files and files over 1 MiB are listed without a
 diff.
+
+## Conflicts
+
+A path is marked `! modified` when the plan would overwrite a file or symlink
+that was changed since `qc` wrote it, and `! untracked` when `qc` did not
+write it and it differs from what `qc` would write. The summary then ends
+with a `conflict:` line counting them:
+
+```text
+system #0 copy directory from `home` to `qc://home`
+  ~ update      /home/john/.gitconfig (76 -> 77 bytes) ! modified (changed since qc wrote it)
+      │ @@ -2,4 +2,4 @@
+      │  [user]
+      │      name = John Doe
+      │  [core]
+      │ -    editor = emacs
+      │ +    editor = nvim
+...
+summary: 1 unit(s) in 1 stage(s); 1 update
+conflict: 1 path(s) marked `!` would be overwritten, so a run stops before changing anything unless `--force` is given
+```
+
+A run checks the same before changing anything: with a conflict it prints
+each path with a diff from what is there (`-`) to what `qc` would write
+(`+`), applies nothing and exits with status 1. Take the change into your
+configuration, or pass `--force` to overwrite. See [Files changed outside
+qc](state.md#files-changed-outside-qc).
 
 Every template is rendered while planning—including files that look up to
 date—so `qc --plan` shows the rendered output as a diff and catches broken
@@ -114,14 +141,17 @@ run does.
   when piped or when `NO_COLOR` is set.
 * `json`: the same data as a JSON document, containing `systems`, `stages`
   (with each unit's dependencies, path changes, sizes, modes, checksums and
-  old/new contents), `unscheduled` and a `summary` count per action.
+  old/new contents), `unscheduled`, a `summary` count per action and
+  `conflicts`, each with its `unit`, `path` and `reason` (`modified` or
+  `untracked`).
 * `dot`: the unit graph in [Graphviz](https://graphviz.org/) format, with one
   cluster per system coloured by action. Render it with
   `qc --plan-format dot | dot -Tsvg > plan.svg`.
 
 ## While it runs
 
-A real run executes the same stages in order. On a terminal, `qc` shows a live
+A real run checks the plan for [conflicts](#conflicts), then executes the
+same stages in order. On a terminal, `qc` shows a live
 progress view with an overall progress bar and a line per running unit,
 updating each to `done`, `failed` or `skipped` along with its elapsed time.
 When stdout is not a terminal—or with `--non-interactive`—those lines are

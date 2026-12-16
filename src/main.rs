@@ -362,7 +362,7 @@ fn try_apply_config(
 
     let allocator = UnitAllocator::default();
 
-    let file_system = FileSystem::new(opts, state_dir, &allocator, &data);
+    let file_system = FileSystem::new(state_dir, &allocator, &data);
 
     // translate systems that needs translation.
     let systems = {
@@ -416,6 +416,20 @@ fn try_apply_config(
 
     if opts.dry_run() {
         return print_plan(&plan, opts, &data, state);
+    }
+
+    let check = plan.check(&data, state)?;
+
+    check.guard(
+        opts.force,
+        &mut anstream::AutoStream::auto(std::io::stderr().lock()),
+        &TextOptions {
+            full_diff: opts.full_diff,
+        },
+    )?;
+
+    for (uri, file) in check.adopt {
+        state.record_file(uri, file);
     }
 
     let live = !opts.non_interactive && std::io::stdout().is_terminal();

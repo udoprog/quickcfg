@@ -11,8 +11,8 @@ use crate::{
     hierarchy::HashTable,
     os, packages,
     stage::{self, Schedule},
-    state::{FileRecord, State},
-    system::{self, System, SystemInput},
+    state::{FileKind, FileRecord, State},
+    system::{self, System, SystemInput, Unchanged},
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
 use because::Context as _;
@@ -24,8 +24,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod check;
 mod render;
 
+pub use self::check::{Check, Conflict, Reason};
 pub use self::render::{TextOptions, action_style};
 
 /// Files larger than this are not read for checksums or content diffs.
@@ -58,6 +60,8 @@ pub struct PlannedSystem {
     pub requires: Vec<String>,
     /// Managed paths which are already up to date.
     pub unchanged: Vec<PathBuf>,
+    /// What to record for the unchanged paths, by URI.
+    records: Vec<(String, FileRecord)>,
 }
 
 /// A system which failed to plan.
@@ -126,6 +130,7 @@ impl Plan {
                 description: system.to_string(),
                 requires: system.requires().to_vec(),
                 unchanged: Vec::new(),
+                records: Vec::new(),
             };
 
             let (mut units, unchanged) = match result {
@@ -140,12 +145,22 @@ impl Plan {
                 }
             };
 
-            entry.unchanged = unchanged;
+            for Unchanged { path, kind, from } in unchanged {
+                entry
+                    .records
+                    .extend(record(&path, kind, from.as_deref(), &input, index, system));
+                entry.unchanged.push(path);
+            }
+
             planned.push(entry);
 
             for unit in &mut units {
                 unit.system = Some(index);
-                unit.record = record(unit.unit(), &input, index, system);
+                unit.record = unit
+                    .unit()
+                    .writes()
+                    .and_then(|(path, kind, from)| record(path, kind, from, &input, index, system))
+                    .map(Box::new);
             }
 
             if !system.requires().is_empty() {
@@ -284,28 +299,30 @@ impl Plan {
             summary.insert(Action::Unchanged, unchanged);
         }
 
+        let conflicts = self.check(data, state)?.conflicts;
+
         Ok(Report {
             systems,
             stages,
             unscheduled,
             summary,
+            conflicts,
         })
     }
 }
 
-/// What to record for a unit which writes a file, unless its path is not
-/// UTF-8.
+/// What to record for a path a system writes, unless it is not UTF-8.
 fn record<E>(
-    unit: &Unit,
+    path: &Path,
+    kind: FileKind,
+    from: Option<&Path>,
     input: &PlanInput<'_, '_, E>,
     index: usize,
     system: &System,
-) -> Option<Box<(String, FileRecord)>>
+) -> Option<(String, FileRecord)>
 where
     E: e::Environment,
 {
-    let (path, kind, from) = unit.writes()?;
-
     let uri = match input.dirs {
         Some(dirs) => dirs.uri(path),
         None => path.to_str().map(str::to_owned),
@@ -337,7 +354,7 @@ where
         updated: input.now,
     };
 
-    Some(Box::new((uri, file)))
+    Some((uri, file))
 }
 
 fn dependency_name(d: &Dependency) -> String {
@@ -482,6 +499,8 @@ pub struct Report {
     pub unscheduled: Vec<UnitReport>,
     /// Number of paths per action.
     pub summary: BTreeMap<Action, usize>,
+    /// Paths which stop a run unless it is forced.
+    pub conflicts: Vec<Conflict>,
 }
 
 impl Report {

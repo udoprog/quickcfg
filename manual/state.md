@@ -34,8 +34,9 @@ each kind of thing `qc` remembers:
   a SHA-256 checksum of a file's contents or a symlink's target, the system
   that wrote it (its number as `qc --plan` shows it, its `id` and its `type`)
   and the file it came from, relative to the configuration root when it is in
-  there. A row is added or updated each time `qc` writes the path, so a file
-  that was already up to date is recorded the next time it changes.
+  there. A row is added or updated each time `qc` writes the path. A path
+  that is already up to date but has no row, such as every file `qc` wrote
+  before it kept this record, is recorded as it is by the next run.
 
 Timestamps are stored in milliseconds since the Unix epoch. The database is
 created on the first run and only written when something in it changes, never
@@ -74,8 +75,8 @@ parsed, `qc` reports the error and asks whether to remove it
 * **Directories**: created when missing.
 * **Symlinks** ([`link`](systems.md#link), [`link-dir`](systems.md#link-dir),
   and symlinks inside `copy-dir`): created when missing and left alone when
-  they already point to the right target. A symlink pointing elsewhere is an
-  error unless `--force` is passed to repoint it.
+  they already point to the right target. A symlink pointing elsewhere is
+  repointed, once checked as below.
 * **Packages** ([`install`](systems.md#install)): skipped if the package list
   matches the last successful install and that install happened less than
   `package_refresh` ago. Otherwise `qc` queries installed packages and
@@ -90,6 +91,29 @@ parsed, `qc` reports the error and asks whether to remove it
 If a path already exists as the wrong kind of entry (for example, a directory
 where a file should go, or a regular file where a symlink should go), `qc`
 reports an error rather than deleting it.
+
+## Files changed outside qc
+
+Before changing anything, `qc` checks every file and symlink it is about to
+overwrite against the `files` table:
+
+* **Missing:** it is written.
+* **Recorded, and still as `qc` wrote it** (same SHA-256 checksum): it is
+  written.
+* **Already what `qc` would write:** it is written, and recorded.
+* **Recorded, but changed since** (edited by hand, or a symlink pointed
+  elsewhere): a conflict.
+* **Not recorded, and different from what `qc` would write:** a conflict.
+
+With any conflict, `qc` prints each path with a diff from what is there to
+what it would write, applies nothing and exits with status 1. Take the change
+into your configuration (`qc edit <path>` opens its source), or run
+`qc --force` to overwrite: the diffs are still printed. `qc --plan` marks
+conflicts with `!` (see [Conflicts](plan.md#conflicts)).
+
+A file that is not rewritten is not checked. A Handlebars template whose
+template and values are unchanged is only touched, so an edit to its output
+stays until they change, and is a conflict then.
 
 ## Doing something again
 

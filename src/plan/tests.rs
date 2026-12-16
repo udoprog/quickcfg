@@ -40,7 +40,7 @@ fn build(
     let facts = Facts::new([]);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system = FileSystem::new(&opts, &root.join(".state"), &allocator, data);
+    let file_system = FileSystem::new(&root.join(".state"), &allocator, data);
     let git_system = git::setup().unwrap();
     let systems = toml::from_str::<Systems>(systems).unwrap().systems;
     let systems = systems.iter().collect::<Vec<_>>();
@@ -73,15 +73,55 @@ fn build(
     Ok(plan)
 }
 
-/// Plan and run every unit stage by stage, with the state stored in `db`.
-fn run(root: &Path, systems: &str, data: Data, db: &Db) {
-    let config = Config {
+fn config() -> Config {
+    Config {
         package_refresh: std::time::Duration::from_secs(3600),
         ..Config::default()
-    };
+    }
+}
+
+/// Plan with the state stored in `db`.
+fn plan_with(root: &Path, args: &[&str], systems: &str, db: &Db) -> Planned {
+    let config = config();
+    let state = db.load().unwrap().into_state(&config, Timestamp::now());
+    let data = Data::new(None, []);
+    let plan = build(root, args, systems, &data, &state).unwrap();
+    let report = plan.report(&data, &state).unwrap();
+    Planned { plan, report }
+}
+
+/// Plan and run every unit stage by stage, with the state stored in `db`.
+fn run(root: &Path, systems: &str, data: Data, db: &Db) {
+    try_run(root, &[], systems, data, db).unwrap();
+}
+
+/// Plan, check and run, returning what the check wrote, or the error it
+/// stopped with and what it wrote.
+fn try_run(
+    root: &Path,
+    args: &[&str],
+    systems: &str,
+    data: Data,
+    db: &Db,
+) -> Result<String, String> {
+    let config = config();
     let mut state = db.load().unwrap().into_state(&config, Timestamp::now());
-    let plan = build(root, &[], systems, &data, &state).unwrap();
+    let plan = build(root, args, systems, &data, &state).unwrap();
     assert!(plan.schedule.unscheduled.is_empty());
+
+    let check = plan.check(&data, &state).unwrap();
+    let mut out = Vec::new();
+    let result = check.guard(args.contains(&"--force"), &mut out, &TextOptions::default());
+    let out = String::from_utf8(out).unwrap();
+    let out = anstream::adapter::strip_str(&out).to_string();
+
+    if let Err(error) = result {
+        return Err(format!("{error:#}\n{out}"));
+    }
+
+    for (uri, file) in check.adopt {
+        state.record_file(uri, file);
+    }
 
     let packages = <packages::Provider as Default>::default();
     let git_system = git::setup().unwrap();
@@ -107,6 +147,8 @@ fn run(root: &Path, systems: &str, data: Data, db: &Db) {
     if let Some(state) = state.serialize() {
         db.save(&state).unwrap();
     }
+
+    Ok(out)
 }
 
 fn files(db: &Db) -> BTreeMap<String, FileRecord> {
@@ -693,6 +735,268 @@ to = "qc://home/copied"
     assert_eq!(l.checksum, sha256("f"));
     assert_eq!(l.source.as_deref(), Some("copied/l"));
     assert_eq!(files["qc://home/copied/f"].kind, FileKind::File);
+}
+
+const COPY: &str = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n";
+
+#[test]
+fn check_recorded_and_unmodified() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    run(root, COPY, Data::new(None, []), &db);
+
+    let a = root.join("dst/a.txt");
+    write(&root.join("src/a.txt"), "two\n");
+    age(&a);
+
+    assert_eq!(
+        try_run(root, &[], COPY, Data::new(None, []), &db),
+        Ok(String::new())
+    );
+    assert_eq!(fs::read_to_string(&a).unwrap(), "two\n");
+}
+
+#[test]
+fn check_modified() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    run(root, COPY, Data::new(None, []), &db);
+
+    let a = root.join("dst/a.txt");
+    write(&a, "mine\n");
+    write(&root.join("src/a.txt"), "two\n");
+    write(&root.join("src/b.txt"), "b\n");
+    age(&a);
+
+    let error = try_run(root, &[], COPY, Data::new(None, []), &db).unwrap_err();
+    assert!(error.starts_with("1 path(s) were changed"), "{error}");
+    assert!(error.contains("--force"), "{error}");
+    assert!(
+        error.contains(&format!("! modified    {}", a.display())),
+        "{error}"
+    );
+    assert!(error.contains("│ -mine\n      │ +two\n"), "{error}");
+
+    // Nothing is applied.
+    assert_eq!(fs::read_to_string(&a).unwrap(), "mine\n");
+    assert!(!root.join("dst/b.txt").exists());
+
+    // Taking the change into the source settles it.
+    write(&root.join("src/a.txt"), "mine\n");
+    assert!(try_run(root, &[], COPY, Data::new(None, []), &db).is_ok());
+    assert!(root.join("dst/b.txt").exists());
+}
+
+#[test]
+fn check_force() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    run(root, COPY, Data::new(None, []), &db);
+
+    let a = root.join("dst/a.txt");
+    write(&a, "mine\n");
+    write(&root.join("src/a.txt"), "two\n");
+    age(&a);
+
+    let out = try_run(root, &["--force"], COPY, Data::new(None, []), &db).unwrap();
+    assert!(out.contains("│ -mine\n      │ +two\n"), "{out}");
+    assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
+    assert_eq!(fs::read_to_string(&a).unwrap(), "two\n");
+
+    let uri = a.to_str().unwrap();
+    assert_eq!(files(&db)[uri].checksum, sha256("two\n"));
+}
+
+#[test]
+fn check_untracked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/same.txt"), "same\n");
+    write(&root.join("dst/same.txt"), "same\n");
+    age(&root.join("dst/same.txt"));
+    write(&root.join("src/other.txt"), "theirs\n");
+    write(&root.join("dst/other.txt"), "mine\n");
+    age(&root.join("dst/other.txt"));
+
+    let error = try_run(root, &[], COPY, Data::new(None, []), &db).unwrap_err();
+    let other = root.join("dst/other.txt");
+    assert!(
+        error.contains(&format!("! untracked   {}", other.display())),
+        "{error}"
+    );
+    assert!(!error.contains("same.txt"), "{error}");
+    assert!(files(&db).is_empty());
+
+    // Identical files are adopted.
+    fs::remove_file(root.join("src/other.txt")).unwrap();
+    run(root, COPY, Data::new(None, []), &db);
+
+    let same = root.join("dst/same.txt");
+    let files = files(&db);
+    assert_eq!(files[same.to_str().unwrap()].checksum, sha256("same\n"));
+    assert!(!files.contains_key(other.to_str().unwrap()));
+}
+
+#[test]
+fn check_missing() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    run(root, COPY, Data::new(None, []), &db);
+
+    let a = root.join("dst/a.txt");
+    fs::remove_file(&a).unwrap();
+    write(&root.join("src/a.txt"), "two\n");
+
+    assert!(try_run(root, &[], COPY, Data::new(None, []), &db).is_ok());
+    assert_eq!(fs::read_to_string(&a).unwrap(), "two\n");
+}
+
+#[test]
+fn check_adopts_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    write(&root.join("dst/a.txt"), "one\n");
+    let a = root.join("dst/a.txt");
+    sync_mtime(&root.join("src/a.txt"), &a);
+
+    let p = plan_with(root, &["--plan"], COPY, &db);
+    assert_eq!(p.report.systems[0].unchanged, std::slice::from_ref(&a));
+
+    run(root, COPY, Data::new(None, []), &db);
+    let recorded = &files(&db)[a.to_str().unwrap()];
+    assert_eq!(recorded.checksum, sha256("one\n"));
+    assert_eq!(recorded.source.as_deref(), Some("src/a.txt"));
+
+    // Once recorded, a later change to the source goes ahead.
+    write(&root.join("src/a.txt"), "two\n");
+    age(&a);
+    run(root, COPY, Data::new(None, []), &db);
+    assert_eq!(fs::read_to_string(&a).unwrap(), "two\n");
+}
+
+#[test]
+fn check_plan_report() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    run(root, COPY, Data::new(None, []), &db);
+
+    let a = root.join("dst/a.txt");
+    write(&a, "mine\n");
+    write(&root.join("src/a.txt"), "two\n");
+    write(&root.join("src/b.txt"), "b\n");
+    age(&a);
+
+    let p = plan_with(root, &["--plan"], COPY, &db);
+    let unit = p.unit_for(&a).id;
+
+    let json = serde_json::to_value(&p.report).unwrap();
+    assert_eq!(
+        json["conflicts"],
+        serde_json::json!([{
+            "unit": unit,
+            "path": a,
+            "reason": "modified",
+        }])
+    );
+
+    let text = p.text(TextOptions::default());
+    assert!(
+        text.contains(&format!(
+            "~ update      {} (5 -> 4 bytes) ! modified (changed since qc wrote it)\n",
+            a.display()
+        )),
+        "{text}"
+    );
+    assert!(
+        text.contains("conflict: 1 path(s) marked `!` would be overwritten"),
+        "{text}"
+    );
+
+    // A plan without conflicts has an empty list.
+    fs::remove_file(&a).unwrap();
+    let p = plan_with(root, &["--plan"], COPY, &db);
+    let json = serde_json::to_value(&p.report).unwrap();
+    assert_eq!(json["conflicts"], serde_json::json!([]));
+}
+
+#[cfg(unix)]
+#[test]
+fn check_links() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("dots/a"), "a");
+    write(&root.join("dots/b"), "b");
+    fs::create_dir_all(root.join("home")).unwrap();
+
+    let link =
+        |to: &str| format!("[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"{to}\"\n");
+    let l = root.join("home/l");
+
+    run(root, &link("dots/a"), Data::new(None, []), &db);
+    assert_eq!(fs::read_link(&l).unwrap(), Path::new("../dots/a"));
+
+    // Pointed elsewhere by the configuration: relinked without --force.
+    let out = try_run(root, &[], &link("dots/b"), Data::new(None, []), &db).unwrap();
+    assert_eq!(out, "");
+    assert_eq!(fs::read_link(&l).unwrap(), Path::new("../dots/b"));
+
+    // Pointed elsewhere by hand.
+    fs::remove_file(&l).unwrap();
+    symlink("elsewhere", &l).unwrap();
+
+    let error = try_run(root, &[], &link("dots/a"), Data::new(None, []), &db).unwrap_err();
+    assert!(
+        error.contains(&format!(
+            "! modified    {} (elsewhere -> ../dots/a)",
+            l.display()
+        )),
+        "{error}"
+    );
+    assert_eq!(fs::read_link(&l).unwrap(), Path::new("elsewhere"));
+
+    try_run(
+        root,
+        &["--force"],
+        &link("dots/a"),
+        Data::new(None, []),
+        &db,
+    )
+    .unwrap();
+    assert_eq!(fs::read_link(&l).unwrap(), Path::new("../dots/a"));
+
+    // A link not made by qc.
+    let m = root.join("home/m");
+    symlink("elsewhere", &m).unwrap();
+    let systems = "[[systems]]\ntype = \"link\"\npath = \"home/m\"\nlink = \"dots/a\"\n";
+    let error = try_run(root, &[], systems, Data::new(None, []), &db).unwrap_err();
+    assert!(
+        error.contains(&format!("! untracked   {}", m.display())),
+        "{error}"
+    );
 }
 
 #[cfg(target_os = "linux")]
