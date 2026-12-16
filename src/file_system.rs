@@ -28,6 +28,8 @@ pub struct FileSystem<'a> {
     state_dir: PathBuf,
     allocator: &'a UnitAllocator,
     data: &'a Data,
+    /// Plan every file as out of date, whatever its modification time.
+    ignore_modified: bool,
     inner: Mutex<FileSystemInner>,
 }
 
@@ -55,8 +57,15 @@ impl<'a> FileSystem<'a> {
             state_dir: state_dir.to_owned(),
             allocator,
             data,
+            ignore_modified: false,
             inner: Mutex::new(FileSystemInner::default()),
         }
+    }
+
+    /// Plan copying every file, even those which look up to date.
+    pub(crate) fn ignoring_modified_times(mut self) -> Self {
+        self.ignore_modified = true;
+        self
     }
 
     /// Validate that we haven't created any conflicting files.
@@ -483,7 +492,7 @@ impl<'a> FileSystem<'a> {
             &from_modified
         };
 
-        if *modified != to_modified {
+        if self.ignore_modified || *modified != to_modified {
             return Ok(Some(*modified));
         }
 

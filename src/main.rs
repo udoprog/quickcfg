@@ -15,6 +15,7 @@ use quickcfg::{
     progress::{self, Progress},
     self_update, stage, sync, system,
     unit::{SystemUnit, UnitAllocator, UnitInput},
+    verify,
 };
 use std::collections::HashSet;
 use std::fs;
@@ -116,6 +117,17 @@ fn try_main() -> Result<(), Error> {
         return Err(Message::SyncOptions.into());
     }
 
+    if let Some(Action::Verify) = &opts.action
+        && (opts.init.is_some()
+            || opts.paths
+            || opts.self_update
+            || opts.dry_run()
+            || opts.force
+            || opts.updates_only)
+    {
+        return Err(Message::VerifyOptions.into());
+    }
+
     if opts.self_update {
         self_update::run(self_update::SelfUpdate {
             force: opts.force,
@@ -148,6 +160,26 @@ fn try_main() -> Result<(), Error> {
 
     if let Some(Action::Sync) = &opts.action {
         return try_sync(&opts, &root);
+    }
+
+    if let Some(Action::Verify) = &opts.action {
+        if !root.is_dir() {
+            return Err(Message::MissingRoot(root).into());
+        }
+
+        // A copy in memory, so that nothing is written.
+        let db = Db::snapshot(&db_path)?;
+        let dirs = base_dirs.as_ref().map(Dirs::from);
+
+        return verify::run(
+            verify::Verify {
+                root: &root,
+                dirs: dirs.as_ref(),
+                db: &db,
+                opts: &opts,
+            },
+            &mut anstream::AutoStream::auto(io::stdout().lock()),
+        );
     }
 
     if opts.dry_run() && opts.init.is_some() {
@@ -372,24 +404,7 @@ fn try_apply_config(
 
     let file_system = FileSystem::new(state_dir, &allocator, &data);
 
-    // translate systems that needs translation.
-    let systems = {
-        use std::collections::VecDeque;
-
-        let mut out = Vec::with_capacity(config.systems.len());
-        let mut queue = VecDeque::new();
-        queue.extend(&config.systems);
-
-        while let Some(system) = queue.pop_back() {
-            match system.translate() {
-                system::Translation::Discard => {}
-                system::Translation::Keep => out.push(system),
-                system::Translation::Expand(systems) => queue.extend(systems),
-            }
-        }
-
-        out
-    };
+    let systems = system::translate(&config.systems);
 
     let (plan, errors) = pool.install(|| {
         Plan::build(

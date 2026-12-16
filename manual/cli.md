@@ -4,6 +4,7 @@
 qc [OPTIONS]
 qc edit [--root <dir>] [<path>]
 qc sync [--root <dir>]
+qc verify [--root <dir>] [--full-diff]
 qc [OPTIONS] migrate [--dry-run]
 ```
 
@@ -63,6 +64,31 @@ ways](updates.md#synchronizing-both-ways).
 Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
 `--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the
 planning options are rejected.
+
+## Verifying
+
+`qc verify` compares every path in the [`files`
+table](state.md#what-qc-remembers) with what is on disk. It prints nothing and
+exits with status 0 when all of them are as `qc` wrote them. Otherwise it
+prints one line for each problem, with the `qc://` URI, the path and what is
+wrong, and exits with status 1:
+
+* `missing`: nothing is at the path.
+* `contents changed`: the file's SHA-256 checksum differs.
+* `link target changed`: the symlink points elsewhere.
+* `no longer a file` (or `symlink`, or `directory`): something else is there.
+* `moved`: the URI now resolves to another path, such as when
+  `XDG_CONFIG_HOME` has changed. The recorded path is still the one compared.
+
+A changed text file is followed by a diff from what is there to what `qc`
+would write with the current configuration, which also includes any changes to
+the configuration not yet applied. There is no diff if the two are the same,
+for binary files or if the system which writes the file cannot be planned.
+
+It does not check for updates, apply anything, write state or run package
+managers. Of the options below, use it with `--root`, `--full-diff` and
+`--debug`; `--init`, `--paths`, `--self-update`, `--force`, `--updates-only`,
+`--plan` and `--plan-format` are rejected.
 
 ## Planning
 

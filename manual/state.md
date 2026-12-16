@@ -115,6 +115,9 @@ A file that is not rewritten is not checked. A Handlebars template whose
 template and values are unchanged is only touched, so an edit to its output
 stays until they change, and is a conflict then.
 
+To see whether what is recorded still matches what is on disk, run
+[`qc verify`](cli.md#verifying).
+
 ## Doing something again
 
 Entries are removed with the `sqlite3` command line tool, run from the

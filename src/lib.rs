@@ -143,6 +143,7 @@ pub mod system;
 mod template;
 mod timestamp;
 pub mod unit;
+pub mod verify;
 
 pub use self::command::Command;
 pub use self::config::Config;

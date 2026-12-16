@@ -8,7 +8,7 @@ use crate::{
     state::{FileKind, State},
 };
 use serde::Deserialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -168,6 +168,23 @@ impl System {
     }
 }
 
+/// The systems to apply, with those which stand for others expanded.
+pub fn translate(systems: &[System]) -> Vec<&System> {
+    let mut out = Vec::with_capacity(systems.len());
+    let mut queue = VecDeque::new();
+    queue.extend(systems);
+
+    while let Some(system) = queue.pop_back() {
+        match system.translate() {
+            Translation::Discard => {}
+            Translation::Keep => out.push(system),
+            Translation::Expand(systems) => queue.extend(systems),
+        }
+    }
+
+    out
+}
+
 /// All inputs for a system.
 #[derive(Clone, Copy)]
 pub struct SystemInput<'a, 'f, E>
@@ -251,8 +268,6 @@ impl<'a> Dependency<'a> {
         &self,
         systems: &HashMap<&'a str, Dependency<'a>>,
     ) -> impl IntoIterator<Item = crate::unit::Dependency> {
-        use std::collections::VecDeque;
-
         let mut ids = Vec::new();
 
         let mut queue = VecDeque::new();

@@ -7,6 +7,7 @@ use super::{Action, Change, Conflict, Content, Report, UnitReport};
 use anstyle::{AnsiColor, Color, Style};
 use similar::{ChangeTag, TextDiff};
 use std::io::{self, Write};
+use std::path::Path;
 
 /// Number of diff lines shown per file unless full diffs are requested.
 const DIFF_LINES: usize = 40;
@@ -380,6 +381,25 @@ pub(super) fn write_conflicts(
     }
 
     Ok(())
+}
+
+/// Write a diff from `old` to `new`, as the contents of the file at `path`.
+pub(crate) fn write_file_diff(
+    out: &mut dyn Write,
+    path: &Path,
+    old: &[u8],
+    new: &[u8],
+    opts: &TextOptions,
+) -> io::Result<()> {
+    let change = Change {
+        path: path.to_owned(),
+        action: Action::Update,
+        old: None,
+        new: None,
+        content: super::content(Some(old), Some(new)),
+    };
+
+    write_content(out, &change, opts)
 }
 
 /// Characters for a tree branch, and the indentation of its children.

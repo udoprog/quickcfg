@@ -78,6 +78,15 @@ impl Dirs {
         dir.with_context(|| Message::MissingDirectory(what.to_owned()))
     }
 
+    /// The path a `qc://<what>/<path>` URI refers to.
+    pub(crate) fn resolve(&self, uri: &str) -> Option<PathBuf> {
+        let rest = uri.strip_prefix("qc://")?;
+        let (what, rest) = rest.split_once('/').unwrap_or((rest, ""));
+        let mut path = self.get(what).ok()?.to_owned();
+        path.extend(rest.split('/').filter(|part| !part.is_empty()));
+        Some(path)
+    }
+
     /// The `qc://<what>/<path>` URI of a path by the innermost directory it is
     /// in, or the path itself if it is in none of them. `None` if it is not
     /// UTF-8.

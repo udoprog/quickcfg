@@ -1,0 +1,309 @@
+//! Comparing what is recorded as written with what is on disk, without changing
+//! anything.
+
+use crate::environment as e;
+use crate::error::{Error, Message};
+use crate::facts::Facts;
+use crate::plan::{self, Plan, PlanInput, TextOptions};
+use crate::state::{FileKind, FileRecord, State};
+use crate::system::{self, System};
+use crate::unit::{self, Unit, UnitAllocator};
+use crate::{Config, Db, Dirs, FileSystem, Opts, Timestamp, git, hierarchy, packages};
+use anstyle::{AnsiColor, Style};
+use because::Context as _;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+const PROBLEM: Style = AnsiColor::Red.on_default();
+const BOLD: Style = Style::new().bold();
+
+/// What [run] works with.
+pub struct Verify<'a> {
+    /// The configuration root.
+    pub root: &'a Path,
+    pub dirs: Option<&'a Dirs>,
+    /// The state database.
+    pub db: &'a Db,
+    pub opts: &'a Opts,
+}
+
+/// Something which is not as recorded.
+#[derive(Debug, PartialEq, Eq)]
+struct Problem {
+    uri: String,
+    /// The path recorded as written.
+    path: PathBuf,
+    issue: Issue,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Issue {
+    Missing,
+    /// The contents of a file differ.
+    Contents,
+    /// A symlink points to the given target instead.
+    Target(PathBuf),
+    /// Something else is where the given kind of entry was written.
+    Kind(FileKind),
+    /// The URI now resolves to the given path, or to none.
+    Moved(Option<PathBuf>),
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Issue::Missing => f.write_str("missing"),
+            Issue::Contents => f.write_str("contents changed"),
+            Issue::Target(target) => {
+                write!(f, "link target changed, now {}", target.display())
+            }
+            Issue::Kind(kind) => write!(f, "no longer a {}", kind.as_str()),
+            Issue::Moved(Some(path)) => {
+                write!(f, "moved, now resolves to {}", path.display())
+            }
+            Issue::Moved(None) => f.write_str("moved, no longer resolves to a path"),
+        }
+    }
+}
+
+/// Write one line to `out` for each recorded path which differs, with a diff
+/// from a changed text file to what would be written to it.
+///
+/// Fails if anything differs.
+pub fn run(verify: Verify<'_>, out: &mut dyn Write) -> Result<(), Error> {
+    let state = verify.db.load()?;
+    let problems = inspect(&state.files, verify.dirs)?;
+
+    if problems.is_empty() {
+        return Ok(());
+    }
+
+    // Only a changed file needs the configuration, to tell what it should be.
+    let expected = if problems.iter().any(|p| p.issue == Issue::Contents) {
+        expected(&verify, state)
+    } else {
+        Ok(HashMap::new())
+    };
+
+    // The problems are listed even if there is nothing to compare them with.
+    let none = HashMap::new();
+    let contents = expected.as_ref().unwrap_or(&none);
+    let options = TextOptions {
+        full_diff: verify.opts.full_diff,
+    };
+
+    for problem in &problems {
+        write_problem(out, problem, contents, &options)?;
+    }
+
+    expected?;
+    Err(Message::Differs(problems.len()).into())
+}
+
+fn inspect(
+    files: &BTreeMap<String, FileRecord>,
+    dirs: Option<&Dirs>,
+) -> Result<Vec<Problem>, Error> {
+    // A path can be recorded under more than one URI, of which only the latest
+    // says what was written there.
+    let mut latest = HashMap::<&str, &FileRecord>::new();
+
+    for file in files.values() {
+        let entry = latest.entry(&file.path).or_insert(file);
+
+        if file.updated > entry.updated {
+            *entry = file;
+        }
+    }
+
+    let mut problems = Vec::new();
+
+    for (uri, file) in files {
+        let path = Path::new(&file.path);
+
+        let mut problem = |issue| {
+            problems.push(Problem {
+                uri: uri.clone(),
+                path: path.to_owned(),
+                issue,
+            })
+        };
+
+        if let Some(dirs) = dirs
+            && uri.starts_with("qc://")
+        {
+            let now = dirs.resolve(uri);
+
+            if now.as_deref() != Some(path) {
+                problem(Issue::Moved(now));
+            }
+        }
+
+        if latest
+            .get(file.path.as_str())
+            .is_some_and(|l| std::ptr::eq(*l, file))
+            && let Some(issue) = compare(path, file)?
+        {
+            problem(issue);
+        }
+    }
+
+    Ok(problems)
+}
+
+/// Compare what is at `path` with what was written there.
+fn compare(path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        // Also when a directory above it has been replaced by a file.
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(Some(Issue::Missing));
+        }
+        Err(e) => return Err(e).with_context(|| Message::ReadingMetadata(path.to_owned())),
+    };
+
+    let ty = meta.file_type();
+
+    let same_kind = match file.kind {
+        FileKind::File => ty.is_file(),
+        FileKind::Symlink => ty.is_symlink(),
+        FileKind::Directory => ty.is_dir(),
+    };
+
+    if !same_kind {
+        return Ok(Some(Issue::Kind(file.kind)));
+    }
+
+    let checksum =
+        unit::checksum(file.kind, path).with_context(|| Message::Checksumming(path.to_owned()))?;
+
+    if checksum == file.checksum {
+        return Ok(None);
+    }
+
+    if file.kind == FileKind::Symlink {
+        let target = fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?;
+        return Ok(Some(Issue::Target(target)));
+    }
+
+    Ok(Some(Issue::Contents))
+}
+
+/// What the configuration would write to each file, by path.
+///
+/// Systems which fail to plan are reported and left out.
+fn expected(
+    verify: &Verify<'_>,
+    state: crate::DiskState,
+) -> Result<HashMap<PathBuf, Vec<u8>>, Error> {
+    let root = verify.root;
+    let config = Config::load(root)?.unwrap_or_default();
+    let now = Timestamp::now();
+    let state: State<'_> = state.into_state(&config, now);
+
+    let facts = Facts::load().context(Message::LoadingFacts)?;
+    let data = hierarchy::load(&config.hierarchy, root, &facts, e::Real)
+        .with_context(|| Message::LoadingHierarchy(root.to_owned()))?;
+
+    // Only systems which write files are planned, which need no package
+    // manager.
+    let systems = system::translate(&config.systems)
+        .into_iter()
+        .filter(|s| {
+            matches!(
+                s,
+                System::CopyDir(..) | System::LinkDir(..) | System::Link(..) | System::Paths(..)
+            )
+        })
+        .collect::<Vec<_>>();
+
+    let packages = <packages::Provider as Default>::default();
+    let allocator = UnitAllocator::default();
+    let file_system =
+        FileSystem::new(&root.join(".state"), &allocator, &data).ignoring_modified_times();
+    let git_system = git::setup()?;
+
+    let (plan, errors) = Plan::build(
+        &systems,
+        PlanInput {
+            root,
+            dirs: verify.dirs,
+            facts: &facts,
+            data: &data,
+            environment: e::Real,
+            packages: &packages,
+            allocator: &allocator,
+            file_system: &file_system,
+            state: &state,
+            now,
+            opts: verify.opts,
+            git_system: &*git_system,
+        },
+    )?;
+
+    for e in errors {
+        log::warn!("No diffs for system {}: {:#}", e.system, e.error);
+    }
+
+    let mut out = HashMap::new();
+
+    for unit in plan.units() {
+        let (path, content) = match unit.unit() {
+            Unit::CopyFile(u) => {
+                let content =
+                    fs::read(&u.from).with_context(|| Message::Reading(u.from.clone()))?;
+                (&u.to, content)
+            }
+            Unit::CopyTemplate(u) => {
+                let (template, values) = unit::CopyTemplate::load(&u.from, &data)?;
+                let content = unit::CopyTemplate::render(&u.from, &template, &values)?;
+                (&u.to, content)
+            }
+            Unit::WriteTemplate(u) => (&u.to, u.content.clone()),
+            Unit::WriteFile(u) => (&u.to, u.content.clone()),
+            _ => continue,
+        };
+
+        out.insert(path.clone(), content);
+    }
+
+    Ok(out)
+}
+
+fn write_problem(
+    out: &mut dyn Write,
+    problem: &Problem,
+    contents: &HashMap<PathBuf, Vec<u8>>,
+    options: &TextOptions,
+) -> Result<(), Error> {
+    let Problem { uri, path, issue } = problem;
+
+    writeln!(
+        out,
+        "{BOLD}{uri}{BOLD:#} {}: {PROBLEM}{issue}{PROBLEM:#}",
+        path.display()
+    )
+    .context(Message::WritingProblems)?;
+
+    if *issue != Issue::Contents {
+        return Ok(());
+    }
+
+    let Some(new) = contents.get(path) else {
+        return Ok(());
+    };
+
+    let old = fs::read(path).with_context(|| Message::Reading(path.clone()))?;
+    plan::write_file_diff(out, path, &old, new, options).context(Message::WritingProblems)
+}
+
+#[cfg(test)]
+mod tests;

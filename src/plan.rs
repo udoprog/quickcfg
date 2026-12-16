@@ -28,6 +28,7 @@ mod check;
 mod render;
 
 pub use self::check::{Check, Conflict, Reason};
+pub(crate) use self::render::write_file_diff;
 pub use self::render::{TextOptions, action_style};
 
 /// Files larger than this are not read for checksums or content diffs.
@@ -208,7 +209,7 @@ impl Plan {
         Ok((plan, errors))
     }
 
-    fn units(&self) -> impl Iterator<Item = &SystemUnit> {
+    pub(crate) fn units(&self) -> impl Iterator<Item = &SystemUnit> {
         self.schedule
             .stages
             .iter()

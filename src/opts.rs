@@ -48,7 +48,7 @@ pub struct Opts {
     #[arg(long, value_enum, name = "format")]
     pub plan_format: Option<PlanFormat>,
     /// Show content diffs in the plan in full, rather than truncated.
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub full_diff: bool,
 }
 
@@ -69,6 +69,8 @@ pub enum Action {
     },
     /// Convert quickcfg.yml and the hierarchy files it names to TOML.
     Migrate(Migrate),
+    /// Compare the files written by qc with what is on disk.
+    Verify,
     /// Pull the configuration repository, rebasing local commits, then push
     /// them.
     Sync,
@@ -181,5 +183,12 @@ mod tests {
 
         let opts = Opts::try_parse_from(["qc", "--plan"]).expect("parses");
         assert!(opts.action.is_none());
+    }
+
+    #[test]
+    fn parse_verify() {
+        let opts = Opts::try_parse_from(["qc", "verify", "--full-diff"]).expect("parses");
+        assert!(matches!(opts.action, Some(Action::Verify)));
+        assert!(opts.full_diff);
     }
 }

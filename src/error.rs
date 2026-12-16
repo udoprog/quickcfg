@@ -290,6 +290,10 @@ pub enum Message {
          so nothing was applied (use `--force` to overwrite them)"
     )]
     Conflicts(usize),
+    #[message("writing the paths which differ")]
+    WritingProblems,
+    #[message("found {0} problem(s) with the files qc has written")]
+    Differs(usize),
     #[message("opening state database {0}")]
     OpeningDatabase(PathBuf),
     #[message("migrating state database {0}")]
@@ -315,6 +319,11 @@ pub enum Message {
          or --updates-only"
     )]
     SyncOptions,
+    #[message(
+        "`qc verify` cannot be combined with --init, --paths, --self-update, --plan, --force \
+         or --updates-only"
+    )]
+    VerifyOptions,
     #[message("--init cannot be used with --plan")]
     InitWithPlan,
     #[message("getting the current directory")]
