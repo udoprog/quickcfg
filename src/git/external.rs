@@ -1,5 +1,5 @@
 use crate::{command, os};
-use anyhow::Error;
+use anyhow::{Error, bail};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -90,6 +90,19 @@ impl External {
         Ok(String::from("HEAD"))
     }
 
+    /// The value of the given configuration variable, if it is set.
+    fn config(&self, name: &str) -> Result<Option<String>, Error> {
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(["config", "--get", name]);
+        let output = command.run()?;
+
+        Ok(output
+            .status
+            .success()
+            .then(|| output.stdout.trim_end().to_owned()))
+    }
+
     /// Find the merge base between two commits.
     fn merge_base(&self, a: &str, b: &str) -> Result<String, Error> {
         let mut command = self.command.clone();
@@ -172,5 +185,82 @@ impl super::Git for External {
         command.args(&["merge", "--ff-only", "FETCH_HEAD"]);
         command.run_checked()?;
         Ok(true)
+    }
+
+    fn changes(&self) -> Result<Vec<String>, Error> {
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args([
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ]);
+
+        // Each entry is two status letters and a space followed by the path.
+        Ok(command
+            .run_stdout()?
+            .split_terminator('\0')
+            .filter_map(|entry| entry.get(3..))
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn fetch_upstream(&self) -> Result<super::Upstream, Error> {
+        let head = self.head_branch()?;
+
+        let Some(branch) = head.strip_prefix("refs/heads/") else {
+            bail!("HEAD is detached, check out the branch to synchronize");
+        };
+
+        let remote = self.config(&format!("branch.{branch}.remote"))?;
+        let merge = self.config(&format!("branch.{branch}.merge"))?;
+
+        let (Some(remote), Some(merge)) = (remote, merge) else {
+            bail!("`{branch}` has no upstream branch, set one with `git branch --set-upstream-to`");
+        };
+
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(["fetch", remote.as_str(), merge.as_str()]);
+        command.run_checked()?;
+
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(["rev-parse", "--symbolic-full-name"]);
+        command.arg(format!("{branch}@{{upstream}}"));
+        let output = command.run()?;
+        let tracking = output.stdout.trim_end();
+
+        if output.status.success() && !tracking.is_empty() {
+            return Ok(super::Upstream {
+                onto: tracking.to_owned(),
+                tracking: true,
+            });
+        }
+
+        Ok(super::Upstream {
+            onto: self.rev_parse("FETCH_HEAD")?,
+            tracking: false,
+        })
+    }
+
+    fn divergence(&self) -> Result<super::Divergence, Error> {
+        let head = self.rev_parse("HEAD")?;
+        let fetched = self.rev_parse("FETCH_HEAD")?;
+
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(["merge-base", head.as_str(), fetched.as_str()]);
+        // Prints nothing when the histories are unrelated.
+        let base = command.run()?.stdout;
+        let base = base.trim_end();
+
+        Ok(super::Divergence {
+            ahead: base != head,
+            behind: base != fetched,
+            head,
+        })
     }
 }

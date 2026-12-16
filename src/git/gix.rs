@@ -7,6 +7,8 @@ use gix::index::entry::{Flags, Mode};
 use gix::progress::Discard;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix::remote::Direction;
+use gix::status::UntrackedFiles;
+use gix::status::tree_index::TrackRenames;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -41,7 +43,7 @@ impl super::GitSystem for GitSystem {
 pub struct Gix {
     path: PathBuf,
     repo: gix::Repository,
-    /// The commit fetched by the last call to `needs_update`.
+    /// The commit last fetched.
     fetched: Cell<Option<ObjectId>>,
 }
 
@@ -82,15 +84,42 @@ impl Gix {
         Ok(self.repo.merge_base(a, b)?.map(|id| id.detach()))
     }
 
-    /// Paths of tracked files which differ from `HEAD`, either in the index or
-    /// in the working tree.
-    fn modified_paths(&self) -> Result<HashSet<BString>> {
+    /// Fetch the single ref described by `refspec` from `remote`.
+    fn fetch(&self, remote: gix::Remote<'_>, refspec: &BStr) -> Result<ObjectId> {
+        let mut remote = remote.with_fetch_tags(gix::remote::fetch::Tags::None);
+        remote.replace_refspecs(Some(refspec), Direction::Fetch)?;
+
+        let interrupt = AtomicBool::new(false);
+
+        let outcome = remote
+            .connect(Direction::Fetch)?
+            .prepare_fetch(Discard, Default::default())?
+            .receive(Discard, &interrupt)?;
+
+        let fetched = outcome
+            .ref_map
+            .mappings
+            .iter()
+            .find_map(|m| m.remote.as_id())
+            .map(|id| id.to_owned())
+            .ok_or_else(|| anyhow!("remote has nothing matching `{refspec}`"))?;
+
+        self.fetched.set(Some(fetched));
+        Ok(fetched)
+    }
+
+    /// Paths which differ from `HEAD`, either in the index or in the working
+    /// tree.
+    fn modified_paths(&self, untracked: UntrackedFiles) -> Result<HashSet<BString>> {
         let mut paths = HashSet::new();
 
+        // Both sides of a rename are wanted, so don't pair them up.
         let status = self
             .repo
             .status(Discard)?
-            .untracked_files(gix::status::UntrackedFiles::None)
+            .untracked_files(untracked)
+            .index_worktree_rewrites(None)
+            .tree_index_track_renames(TrackRenames::Disabled)
             .into_iter(None)?;
 
         for item in status {
@@ -117,7 +146,7 @@ impl Gix {
 
         let wanted = entries(&index);
         let at_head = entries(&head_index);
-        let modified = self.modified_paths()?;
+        let modified = self.modified_paths(UntrackedFiles::None)?;
 
         let mut changed = HashSet::new();
 
@@ -255,25 +284,7 @@ impl super::Git for Gix {
             None => BString::from("HEAD"),
         };
 
-        let mut remote = remote.with_fetch_tags(gix::remote::fetch::Tags::None);
-        remote.replace_refspecs(Some(head_branch.as_bstr()), Direction::Fetch)?;
-
-        let interrupt = AtomicBool::new(false);
-
-        let outcome = remote
-            .connect(Direction::Fetch)?
-            .prepare_fetch(Discard, Default::default())?
-            .receive(Discard, &interrupt)?;
-
-        let fetched = outcome
-            .ref_map
-            .mappings
-            .iter()
-            .find_map(|m| m.remote.as_id())
-            .map(|id| id.to_owned())
-            .ok_or_else(|| anyhow!("`origin` has no `{head_branch}`"))?;
-
-        self.fetched.set(Some(fetched));
+        let fetched = self.fetch(remote, head_branch.as_bstr())?;
 
         let head = self.repo.head_id()?.detach();
 
@@ -317,6 +328,80 @@ impl super::Git for Gix {
 
         self.checkout(fetched, Checkout::Safe)?;
         Ok(true)
+    }
+
+    fn changes(&self) -> Result<Vec<String>> {
+        Ok(self
+            .modified_paths(UntrackedFiles::Files)?
+            .into_iter()
+            .map(|path| path.to_string())
+            .collect())
+    }
+
+    fn fetch_upstream(&self) -> Result<super::Upstream> {
+        let head = self
+            .repo
+            .head_name()?
+            .context("HEAD is detached, check out the branch to synchronize")?;
+
+        let no_upstream = || {
+            anyhow!(
+                "`{}` has no upstream branch, set one with `git branch --set-upstream-to`",
+                head.shorten()
+            )
+        };
+
+        let merge = self
+            .repo
+            .branch_remote_ref_name(head.as_ref(), Direction::Fetch)
+            .with_context(no_upstream)??;
+
+        let remote = self
+            .repo
+            .branch_remote_name(head.shorten(), Direction::Fetch)
+            .with_context(no_upstream)?;
+
+        let remote = self.repo.find_remote(remote.as_bstr())?;
+
+        let tracking = self
+            .repo
+            .branch_remote_tracking_ref_name(head.as_ref(), Direction::Fetch)
+            .transpose()?;
+
+        let refspec = match &tracking {
+            Some(tracking) => format!("+{}:{}", merge.as_bstr(), tracking.as_bstr()),
+            None => merge.as_bstr().to_string(),
+        };
+
+        let fetched = self.fetch(remote, refspec.as_str().into())?;
+
+        Ok(match tracking {
+            Some(tracking) => super::Upstream {
+                onto: tracking.as_bstr().to_string(),
+                tracking: true,
+            },
+            None => super::Upstream {
+                onto: fetched.to_string(),
+                tracking: false,
+            },
+        })
+    }
+
+    fn divergence(&self) -> Result<super::Divergence> {
+        let head = self.repo.head_id()?.detach();
+        let fetched = self.fetched()?;
+
+        let base = if head == fetched {
+            Some(head)
+        } else {
+            self.merge_base(head, fetched)?
+        };
+
+        Ok(super::Divergence {
+            head: head.to_string(),
+            ahead: base != Some(head),
+            behind: base != Some(fetched),
+        })
     }
 }
 

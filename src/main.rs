@@ -2,7 +2,8 @@ use anyhow::{Context as _, Error, anyhow, bail};
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, Db, Dirs, FileSystem, Legacy, Load, State, Timestamp, edit, environment as e,
+    Config, Db, Dirs, DiskState, FileSystem, Legacy, Load, State, Timestamp, edit,
+    environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
@@ -11,7 +12,7 @@ use quickcfg::{
     packages,
     plan::{Plan, PlanInput, TextOptions},
     progress::{self, Progress},
-    self_update, stage, system,
+    self_update, stage, sync, system,
     unit::{SystemUnit, UnitAllocator, UnitInput},
 };
 use std::collections::HashSet;
@@ -84,6 +85,19 @@ fn try_main() -> Result<(), Error> {
         std::process::exit(edit::run(&root.join("quickcfg.yml"))?);
     }
 
+    if let Some(Action::Sync) = &opts.action
+        && (opts.init.is_some()
+            || opts.paths
+            || opts.self_update
+            || opts.dry_run()
+            || opts.force
+            || opts.updates_only)
+    {
+        bail!(
+            "`qc sync` cannot be combined with --init, --paths, --self-update, --plan, --force or --updates-only"
+        );
+    }
+
     if opts.self_update {
         log::set_max_level(if opts.debug {
             log::LevelFilter::Trace
@@ -126,6 +140,10 @@ fn try_main() -> Result<(), Error> {
         return migrate::run(&root, m.dry_run || opts.dry_run());
     }
 
+    if let Some(Action::Sync) = &opts.action {
+        return try_sync(&opts, &root);
+    }
+
     if opts.dry_run() && opts.init.is_some() {
         bail!("--init cannot be used with --plan");
     }
@@ -154,41 +172,14 @@ fn try_main() -> Result<(), Error> {
         bail!("Missing configuration directory: {}", root.display());
     }
 
-    if !opts.dry_run() && !state_dir.is_dir() {
-        fs::create_dir(&state_dir).with_context(|| {
-            anyhow!("Failed to create state directory: {}", state_dir.display())
-        })?;
-    }
-
     let config = Config::load(&config_path)
         .with_context(|| anyhow!("Failed to load configuration: {}", config_path.display()))?
         .unwrap_or_default();
     let now = Timestamp::now();
 
-    let db = if opts.dry_run() {
-        Db::snapshot(&db_path)?
-    } else {
-        Db::open(&db_path)?
+    let Some(db) = open_db(&opts, &state_path, &state_dir, &db_path)? else {
+        return Ok(());
     };
-
-    match db.import(&state_path, opts.dry_run())? {
-        Legacy::Missing => {}
-        Legacy::Imported => {
-            log::trace!("Imported state: {}", state_path.display());
-        }
-        Legacy::Invalid(err) => {
-            log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
-
-            if !opts.dry_run() {
-                if !opts.prompt("Remove it?", true)? {
-                    return Ok(());
-                }
-
-                fs::remove_file(&state_path)
-                    .with_context(|| anyhow!("Failed to remove {}", state_path.display()))?;
-            }
-        }
-    }
 
     let mut state = db.load()?.into_state(&config, now);
 
@@ -213,6 +204,98 @@ fn try_main() -> Result<(), Error> {
     }
 
     result
+}
+
+/// Open the state database, importing any legacy state beside it.
+///
+/// Returns `None` if the legacy state is invalid and the user wants to keep it.
+fn open_db(
+    opts: &Opts,
+    state_path: &Path,
+    state_dir: &Path,
+    db_path: &Path,
+) -> Result<Option<Db>, Error> {
+    if !opts.dry_run() && !state_dir.is_dir() {
+        fs::create_dir(state_dir).with_context(|| {
+            anyhow!("Failed to create state directory: {}", state_dir.display())
+        })?;
+    }
+
+    let db = if opts.dry_run() {
+        Db::snapshot(db_path)?
+    } else {
+        Db::open(db_path)?
+    };
+
+    match db.import(state_path, opts.dry_run())? {
+        Legacy::Missing => {}
+        Legacy::Imported => {
+            log::trace!("Imported state: {}", state_path.display());
+        }
+        Legacy::Invalid(err) => {
+            log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
+
+            if !opts.dry_run() {
+                if !opts.prompt("Remove it?", true)? {
+                    return Ok(None);
+                }
+
+                fs::remove_file(state_path)
+                    .with_context(|| anyhow!("Failed to remove {}", state_path.display()))?;
+            }
+        }
+    }
+
+    Ok(Some(db))
+}
+
+/// Synchronize the configuration repository without applying it.
+///
+/// The configuration is not loaded, so that a broken one can be fixed by
+/// pulling.
+fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
+    if !root.is_dir() {
+        bail!("Missing configuration directory: {}", root.display());
+    }
+
+    let git_system = git::setup().with_context(|| "failed to set up git system")?;
+
+    if !git_system.test()? {
+        bail!("No working git command found");
+    }
+
+    let git = git_system.open(root).context("Opening git repository")?;
+    let state_dir = root.join(".state");
+
+    let Some(db) = open_db(
+        opts,
+        &root.join(".state.yml"),
+        &state_dir,
+        &state_dir.join("qc.db"),
+    )?
+    else {
+        return Ok(());
+    };
+
+    let record = || {
+        let mut state = DiskState::default();
+        state
+            .last_update
+            .insert(String::from("git"), Timestamp::now());
+        db.save(&state)
+    };
+
+    let outcome = sync::run(&*git, record, sync::push)?;
+
+    match (outcome.updated, outcome.pushed) {
+        (false, false) => log::info!("Already up to date"),
+        (true, false) => log::info!("Updated from upstream"),
+        (false, true) => log::info!("Pushed local commits"),
+        (true, true) => log::info!("Updated from upstream and pushed local commits"),
+    }
+
+    log::info!("Run `qc` to apply the configuration");
+    Ok(())
 }
 
 /// Try to initialize the repository from the given path.

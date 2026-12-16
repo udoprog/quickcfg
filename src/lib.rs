@@ -135,6 +135,7 @@ mod rustup;
 pub mod self_update;
 pub mod stage;
 mod state;
+pub mod sync;
 pub mod system;
 mod template;
 mod timestamp;

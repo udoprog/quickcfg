@@ -42,9 +42,38 @@ with a warning.
 
 By default, quickcfg talks to git through [gitoxide](https://github.com/GitoxideLabs/gitoxide),
 a git implementation built into `qc`. Only cloning or fetching from a local
-path runs `git upload-pack`, and SSH remotes run `ssh`, from your `PATH`. When
-compiled with `--no-default-features`, it runs the `git` command on your `PATH`
-instead.
+path runs `git upload-pack`, SSH remotes run `ssh`, and
+[`qc sync`](#synchronizing-both-ways) runs `git` to rebase and push, all from
+your `PATH`. When compiled with `--no-default-features`, it runs the `git`
+command on your `PATH` for everything instead.
+
+## Synchronizing both ways
+
+The update check only pulls. To also publish the commits you made on this
+machine, run:
+
+```bash
+qc sync
+```
+
+It works on the configuration root:
+
+1. refuses to do anything if there are uncommitted changes, including untracked
+   files which aren't ignored, and lists them (anything in `.state/` doesn't
+   count). Committing is left to you, so nothing gets published by accident;
+2. fetches the upstream of the current branch, which is set up for you by
+   `qc --init` and `git clone`;
+3. fast-forwards to it, or rebases your local commits onto it if you have any,
+   keeping merge commits;
+4. runs `git push` if local commits remain. It is connected to your terminal,
+   so SSH and credential helpers can prompt.
+
+If the rebase hits a conflict it is aborted, leaving the checkout as it was,
+and the conflicting files are listed. Run `git pull --rebase` in the
+configuration root to resolve them, then `qc sync` again.
+
+Syncing counts as an update check. It neither reads nor applies your
+configuration, so run `qc` afterwards.
 
 ## Updating qc itself
 

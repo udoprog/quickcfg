@@ -67,6 +67,9 @@ pub enum Action {
     },
     /// Convert quickcfg.yml and the hierarchy files it names to TOML.
     Migrate(Migrate),
+    /// Pull the configuration repository, rebasing local commits, then push
+    /// them.
+    Sync,
 }
 
 /// Output format for `--plan`.

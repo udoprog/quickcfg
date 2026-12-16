@@ -3,6 +3,7 @@
 ```text
 qc [OPTIONS]
 qc edit [--root <dir>]
+qc sync [--root <dir>]
 qc [OPTIONS] migrate [--dry-run]
 ```
 
@@ -32,6 +33,17 @@ split into words using shell quoting: quote a program path which contains
 spaces. Nothing is expanded, so `~` and `$HOME` are passed through as written.
 On Windows a backslash is an ordinary character, and a batch file must be
 named with its extension (`code.cmd -w`).
+
+## Synchronizing the configuration
+
+`qc sync` pulls new commits into the configuration root, rebasing your local
+commits onto them, and pushes what you have committed. It refuses to run with
+uncommitted changes and applies nothing. See [Synchronizing both
+ways](updates.md#synchronizing-both-ways).
+
+Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
+`--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the
+planning options are rejected.
 
 ## Planning
 
