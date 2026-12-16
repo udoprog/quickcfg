@@ -76,6 +76,7 @@ pub fn create_symlink(symlink: &Symlink) -> Result<(), Error> {
         remove,
         ref path,
         ref link,
+        ..
     } = *symlink;
 
     if remove {

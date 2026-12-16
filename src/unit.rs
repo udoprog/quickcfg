@@ -1,8 +1,12 @@
 //! A unit of work. Does a single thing and DOES IT WELL.
 
 use crate::{
-    FileSystem, Timestamp, git::GitSystem, hierarchy::Data, os, packages, packages::PackageManager,
-    state::State,
+    FileSystem, Timestamp,
+    git::GitSystem,
+    hierarchy::Data,
+    os, packages,
+    packages::PackageManager,
+    state::{FileKind, FileRecord, State},
 };
 use anyhow::{Context as _, Error, anyhow};
 use serde_yaml::Mapping;
@@ -72,6 +76,24 @@ pub struct UnitInput<'a, 's> {
     pub git_system: &'a dyn GitSystem,
 }
 
+/// What a unit's apply returns: `bool` for one which might leave its file as
+/// it was.
+trait Outcome {
+    fn written(self) -> bool;
+}
+
+impl Outcome for () {
+    fn written(self) -> bool {
+        true
+    }
+}
+
+impl Outcome for bool {
+    fn written(self) -> bool {
+        self
+    }
+}
+
 /// Declare unit enum.
 macro_rules! unit {
     ($($name:ident,)*) => {
@@ -91,14 +113,16 @@ macro_rules! unit {
                 }
             }
 
-            pub fn apply(&self, input: UnitInput) -> Result<(), Error> {
+            /// Apply the unit, returning `false` if it left its file as it
+            /// was.
+            pub fn apply(&self, input: UnitInput) -> Result<bool, Error> {
                 use self::Unit::*;
 
                 let res = match *self {
                     // do nothing.
-                    System => Ok(()),
+                    System => Ok(true),
                     // do something.
-                    $($name(ref unit) => unit.apply(input),)*
+                    $($name(ref unit) => unit.apply(input).map(Outcome::written),)*
                 };
 
                 res.with_context(|| anyhow!("Failed to run unit: {:?}", self))
@@ -148,6 +172,9 @@ pub struct SystemUnit {
     pub thread_local: bool,
     /// Index of the system this unit was planned for.
     pub system: Option<usize>,
+    /// What to record in the state once the unit has written its file, by
+    /// URI. Its checksum and timestamp are filled in then.
+    pub record: Option<Box<(String, FileRecord)>>,
     /// The unit of work.
     /// Note: box to make it cheaper to move.
     unit: Box<Unit>,
@@ -172,6 +199,7 @@ impl SystemUnit {
             provides: Vec::new(),
             thread_local: false,
             system: None,
+            record: None,
             unit: Box::new(unit.into()),
         }
     }
@@ -181,9 +209,79 @@ impl SystemUnit {
         &self.unit
     }
 
-    /// Apply the unit of work.
+    /// Apply the unit of work, recording what it wrote.
     pub fn apply(&self, input: UnitInput) -> Result<(), Error> {
-        self.unit.apply(input)
+        let UnitInput {
+            packages,
+            data,
+            read_state,
+            state,
+            now,
+            git_system,
+        } = input;
+
+        let written = self.unit.apply(UnitInput {
+            packages,
+            data,
+            read_state,
+            state: &mut *state,
+            now,
+            git_system,
+        })?;
+
+        if let Some((uri, file)) = self.record.as_deref().filter(|_| written) {
+            let path = Path::new(&file.path);
+
+            let checksum = checksum(file.kind, path)
+                .with_context(|| anyhow!("Failed to checksum: {}", path.display()))?;
+
+            let file = FileRecord {
+                checksum,
+                updated: Timestamp::now(),
+                ..file.clone()
+            };
+
+            state.record_file(uri.clone(), file);
+        }
+
+        Ok(())
+    }
+}
+
+/// The SHA-256 in hex of the contents of a file or the target of a symlink.
+fn checksum(kind: FileKind, path: &Path) -> Result<Option<String>, Error> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write;
+
+    let digest = match kind {
+        FileKind::File => Sha256::digest(std::fs::read(path)?),
+        FileKind::Symlink => {
+            Sha256::digest(std::fs::read_link(path)?.as_os_str().as_encoded_bytes())
+        }
+        FileKind::Directory => return Ok(None),
+    };
+
+    let mut out = String::with_capacity(64);
+
+    for b in digest {
+        write!(out, "{b:02x}")?;
+    }
+
+    Ok(Some(out))
+}
+
+impl Unit {
+    /// The path a unit writes, what it writes there and what from.
+    pub fn writes(&self) -> Option<(&Path, FileKind, Option<&Path>)> {
+        match self {
+            Unit::CopyFile(u) => Some((&u.to, FileKind::File, Some(&u.from))),
+            Unit::CopyTemplate(u) => Some((&u.to, FileKind::File, Some(&u.from))),
+            Unit::WriteTemplate(u) => Some((&u.to, FileKind::File, Some(&u.from))),
+            Unit::WriteFile(u) => Some((&u.to, FileKind::File, None)),
+            Unit::Symlink(u) => Some((&u.path, FileKind::Symlink, Some(&u.from))),
+            Unit::CreateDir(u) => Some((&u.0, FileKind::Directory, None)),
+            _ => None,
+        }
     }
 }
 
@@ -384,7 +482,9 @@ impl CopyTemplate {
         Ok(())
     }
 
-    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+    /// Returns `false` if the template would render the same, and the
+    /// destination is only touched.
+    fn apply(&self, input: UnitInput) -> Result<bool, Error> {
         use std::fs::File;
         use std::io::Write;
 
@@ -414,7 +514,8 @@ impl CopyTemplate {
             log::info!("touching {}", to.display());
             // permissions might still have drifted, so re-sync them.
             os::copy_permissions(from, to)?;
-            return FileSystem::touch(to, from_modified);
+            FileSystem::touch(to, from_modified)?;
+            return Ok(false);
         }
 
         let out = Self::render(from, &content, &data)?;
@@ -423,7 +524,8 @@ impl CopyTemplate {
         File::create(to)?.write_all(&out)?;
         os::copy_permissions(from, to)?;
         state.touch_hash(&id, hash)?;
-        FileSystem::touch(to, from_modified)
+        FileSystem::touch(to, from_modified)?;
+        Ok(true)
     }
 }
 
@@ -544,6 +646,8 @@ impl From<CopyPermissions> for Unit {
 /// The configuration for a unit to create a symlink.
 #[derive(Debug)]
 pub struct Symlink {
+    /// What the link stands for: the copied symlink or the file linked to.
+    pub from: PathBuf,
     /// `true` if the destination file needs to be removed.
     pub remove: bool,
     /// destination file to create.

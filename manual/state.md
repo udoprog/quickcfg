@@ -23,6 +23,19 @@ each kind of thing `qc` remembers:
   rendered Handlebars [template](templating.md) and one per
   [`install`](systems.md#install) system (by id) covering the package list it
   installed.
+* `files`: every file, symlink and directory `qc` has written with
+  [`copy-dir`](systems.md#copy-dir) (templates included),
+  [`link-dir`](systems.md#link-dir), [`link`](systems.md#link) and
+  [`path`](systems.md#path), and every directory it creates.
+  Each is stored by where it went, as a `qc://<what>/<path>`
+  [path](configuration.md#directories) by the innermost of your directories it
+  is in, or its absolute path if it is in none of them. Beside it are the
+  absolute path it was written to, whether it is a file, symlink or directory,
+  a SHA-256 checksum of a file's contents or a symlink's target, the system
+  that wrote it (its number as `qc --plan` shows it, its `id` and its `type`)
+  and the file it came from, relative to the configuration root when it is in
+  there. A row is added or updated each time `qc` writes the path, so a file
+  that was already up to date is recorded the next time it changes.
 
 Timestamps are stored in milliseconds since the Unix epoch. The database is
 created on the first run and only written when something in it changes, never

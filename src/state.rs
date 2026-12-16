@@ -17,6 +17,52 @@ pub struct Hashed {
     pub updated: Timestamp,
 }
 
+/// What was written to a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    File,
+    Symlink,
+    Directory,
+}
+
+impl FileKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileKind::File => "file",
+            FileKind::Symlink => "symlink",
+            FileKind::Directory => "directory",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "file" => Some(FileKind::File),
+            "symlink" => Some(FileKind::Symlink),
+            "directory" => Some(FileKind::Directory),
+            _ => None,
+        }
+    }
+}
+
+/// A file, symlink or directory which was written, stored by its URI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileRecord {
+    /// The absolute path the URI resolved to when it was written.
+    pub path: String,
+    pub kind: FileKind,
+    /// SHA-256 in hex of the contents of a file or the target of a symlink.
+    pub checksum: Option<String>,
+    /// The index of the system which wrote it, as `--plan` numbers them.
+    pub system_index: usize,
+    pub system_id: Option<String>,
+    /// The `type:` of the system which wrote it.
+    pub system_type: String,
+    /// What it was written from, relative to the configuration root when in
+    /// it.
+    pub source: Option<String>,
+    pub updated: Timestamp,
+}
+
 /// The persisted state, as stored in the database and in `.state.yml`.
 #[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -29,6 +75,9 @@ pub struct DiskState {
     pub once: BTreeMap<String, Timestamp>,
     #[serde(default)]
     pub hashes: BTreeMap<String, Hashed>,
+    /// Files written, by URI. Only stored in the database.
+    #[serde(skip)]
+    pub files: BTreeMap<String, FileRecord>,
 }
 
 impl DiskState {
@@ -39,6 +88,7 @@ impl DiskState {
             last_update: self.last_update,
             once: self.once,
             hashes: self.hashes,
+            files: self.files,
             config,
             now,
         }
@@ -57,6 +107,8 @@ pub struct State<'a> {
     pub once: BTreeMap<String, Timestamp>,
     /// Things that have been tested against a hash.
     pub hashes: BTreeMap<String, Hashed>,
+    /// Files written, by URI.
+    pub files: BTreeMap<String, FileRecord>,
     /// The current configuration.
     pub config: &'a Config,
     /// Current timestamp.
@@ -70,6 +122,7 @@ impl<'a> State<'a> {
             last_update: Default::default(),
             once: Default::default(),
             hashes: Default::default(),
+            files: Default::default(),
             config,
             now,
         }
@@ -133,6 +186,12 @@ impl<'a> State<'a> {
         Ok(())
     }
 
+    /// Record a file which was written.
+    pub fn record_file(&mut self, uri: String, file: FileRecord) {
+        self.dirty = true;
+        self.files.insert(uri, file);
+    }
+
     /// Extend this state with another.
     pub fn extend(&mut self, other: State) {
         // nothing to extend.
@@ -144,6 +203,7 @@ impl<'a> State<'a> {
         self.last_update.extend(other.last_update);
         self.once.extend(other.once);
         self.hashes.extend(other.hashes);
+        self.files.extend(other.files);
     }
 
     /// Serialize the state, returning `None` unless it is dirty.
@@ -156,6 +216,7 @@ impl<'a> State<'a> {
             last_update: self.last_update,
             once: self.once,
             hashes: self.hashes,
+            files: self.files,
         })
     }
 }

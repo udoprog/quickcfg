@@ -8,17 +8,23 @@ use std::time::Duration;
 use anyhow::{Context as _, Error, anyhow};
 use sqll::{Connection, Migrations, OpenOptions};
 
-use crate::state::{DiskState, Hashed};
+use crate::state::{DiskState, FileKind, FileRecord, Hashed};
 use crate::{Load, Timestamp};
 
 /// What a new database is built from. See its top for how to change it.
 const SCHEMA: &str = include_str!("../migrations/0000-00-00-00-schema.sql");
 
 /// What an existing database is brought up to [`SCHEMA`] by, in order.
-const MIGRATIONS: &[(&str, &str)] = &[(
-    "2026-12-16-00-state",
-    include_str!("../migrations/2026-12-16-00-state.sql"),
-)];
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "2026-12-16-00-state",
+        include_str!("../migrations/2026-12-16-00-state.sql"),
+    ),
+    (
+        "2026-12-16-01-files",
+        include_str!("../migrations/2026-12-16-01-files.sql"),
+    ),
+];
 
 fn migrate(c: &Connection) -> Result<(), sqll::Error> {
     Migrations::new()
@@ -131,6 +137,43 @@ impl Db {
             state.hashes.insert(id, hashed);
         }
 
+        let mut stmt = self.c.prepare(
+            "SELECT uri, path, kind, checksum, system_index, system_id, system_type, source, updated FROM files",
+        )?;
+
+        type Row = (
+            String,
+            String,
+            String,
+            Option<String>,
+            i64,
+            Option<String>,
+            String,
+            Option<String>,
+            i64,
+        );
+
+        while let Some(row) = stmt.next::<Row>()? {
+            let (uri, path, kind, checksum, system_index, system_id, system_type, source, updated) =
+                row;
+
+            let kind = FileKind::parse(&kind)
+                .ok_or_else(|| anyhow!("Stored file `{uri}` has unknown kind `{kind}`"))?;
+
+            let file = FileRecord {
+                path,
+                kind,
+                checksum,
+                system_index: usize::try_from(system_index)?,
+                system_id,
+                system_type,
+                source,
+                updated: timestamp(updated)?,
+            };
+
+            state.files.insert(uri, file);
+        }
+
         Ok(state)
     }
 
@@ -157,6 +200,24 @@ impl Db {
             for (id, hashed) in &state.hashes {
                 let hash = hashed.hash.cast_signed();
                 stmt.execute((id.as_str(), hash, millis(hashed.updated)?))?;
+            }
+
+            let mut stmt = c.prepare(
+                "INSERT OR REPLACE INTO files (uri, path, kind, checksum, system_index, system_id, system_type, source, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            )?;
+
+            for (uri, file) in &state.files {
+                stmt.execute((
+                    uri.as_str(),
+                    file.path.as_str(),
+                    file.kind.as_str(),
+                    file.checksum.as_deref(),
+                    i64::try_from(file.system_index)?,
+                    file.system_id.as_deref(),
+                    file.system_type.as_str(),
+                    file.source.as_deref(),
+                    millis(file.updated)?,
+                ))?;
             }
 
             Ok(())

@@ -1,5 +1,7 @@
 use super::*;
-use crate::{Config, Dirs};
+use crate::state::FileKind;
+use crate::unit::UnitInput;
+use crate::{Config, Db, Dirs};
 use clap::Parser;
 use std::collections::HashMap;
 
@@ -14,14 +16,25 @@ fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
 
 /// Plan, returning the first system error.
 fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planned, String> {
-    let opts = Opts::try_parse_from(["qc"].iter().chain(args)).unwrap();
     let config = Config::default();
-    let now = Timestamp::now();
-    let state = State::new(&config, now);
+    let state = State::new(&config, Timestamp::now());
+    let plan = build(root, args, yaml, &data, &state)?;
+    let report = plan.report(&data, &state).unwrap();
+    Ok(Planned { plan, report })
+}
+
+fn build(
+    root: &Path,
+    args: &[&str],
+    yaml: &str,
+    data: &Data,
+    state: &State<'_>,
+) -> Result<Plan, String> {
+    let opts = Opts::try_parse_from(["qc"].iter().chain(args)).unwrap();
     let facts = Facts::new([]);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system = FileSystem::new(&opts, &root.join(".state"), &allocator, &data);
+    let file_system = FileSystem::new(&opts, &root.join(".state"), &allocator, data);
     let git_system = git::setup().unwrap();
     let systems = serde_yaml::from_str::<Vec<System>>(yaml).unwrap();
     let systems = systems.iter().collect::<Vec<_>>();
@@ -33,13 +46,13 @@ fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planne
             root,
             dirs: Some(&dirs),
             facts: &facts,
-            data: &data,
+            data,
             environment: &HashMap::from([("HOME".to_string(), "/home/me".to_string())]),
             packages: &packages,
             allocator: &allocator,
             file_system: &file_system,
-            state: &state,
-            now,
+            state,
+            now: state.now,
             opts: &opts,
             git_system: &*git_system,
         },
@@ -51,8 +64,54 @@ fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planne
     }
 
     file_system.validate().unwrap();
-    let report = plan.report(&data, &state).unwrap();
-    Ok(Planned { plan, report })
+    Ok(plan)
+}
+
+/// Plan and run every unit stage by stage, with the state stored in `db`.
+fn run(root: &Path, yaml: &str, data: Data, db: &Db) {
+    let config = Config {
+        package_refresh: std::time::Duration::from_secs(3600),
+        ..Config::default()
+    };
+    let mut state = db.load().unwrap().into_state(&config, Timestamp::now());
+    let plan = build(root, &[], yaml, &data, &state).unwrap();
+    assert!(plan.schedule.unscheduled.is_empty());
+
+    let packages = <packages::Provider as Default>::default();
+    let git_system = git::setup().unwrap();
+
+    for stage in plan.schedule.stages {
+        for unit in stage.units {
+            let mut s = State::new(&config, state.now);
+
+            unit.apply(UnitInput {
+                packages: &packages,
+                data: &data,
+                read_state: &state,
+                state: &mut s,
+                now: state.now,
+                git_system: &*git_system,
+            })
+            .unwrap();
+
+            state.extend(s);
+        }
+    }
+
+    if let Some(state) = state.serialize() {
+        db.save(&state).unwrap();
+    }
+}
+
+fn files(db: &Db) -> BTreeMap<String, FileRecord> {
+    db.load().unwrap().files
+}
+
+fn sha256(content: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+
+    let digest = Sha256::digest(content);
+    Some(digest.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 impl Planned {
@@ -423,6 +482,186 @@ fn requires_orders_systems() {
     assert_eq!(json["systems"][1]["requires"][0], "first");
 }
 
+#[test]
+fn records_copy_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "a\n");
+    write(&root.join("src/sub/b.txt"), "b\n");
+    fs::create_dir_all(root.join("home")).unwrap();
+
+    let yaml = "- type: copy-dir\n  id: dots\n  from: src\n  to: qc://home/dst\n";
+    run(root, yaml, Data::new(None, []), &db);
+
+    let files = files(&db);
+    let uris = files.keys().map(String::as_str).collect::<Vec<_>>();
+    assert_eq!(
+        uris,
+        [
+            "qc://home/dst",
+            "qc://home/dst/a.txt",
+            "qc://home/dst/sub",
+            "qc://home/dst/sub/b.txt",
+        ]
+    );
+
+    let a = &files["qc://home/dst/a.txt"];
+    let path = root.join("home/dst/a.txt");
+    assert_eq!(a.path, path.to_str().unwrap());
+    assert_eq!(a.kind, FileKind::File);
+    assert_eq!(a.checksum, sha256("a\n"));
+    assert_eq!(a.system_index, 0);
+    assert_eq!(a.system_id.as_deref(), Some("dots"));
+    assert_eq!(a.system_type, "copy-dir");
+    assert_eq!(a.source.as_deref(), Some("src/a.txt"));
+
+    let sub = &files["qc://home/dst/sub"];
+    assert_eq!(sub.kind, FileKind::Directory);
+    assert_eq!(sub.checksum, None);
+    assert_eq!(sub.source, None);
+}
+
+#[test]
+fn records_rewrites() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("src/a.txt"), "one\n");
+    write(&root.join("src/b.txt"), "b\n");
+
+    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n";
+    run(root, yaml, Data::new(None, []), &db);
+
+    let before = files(&db);
+    let a = root.join("dst/a.txt");
+    let uri = a.to_str().unwrap();
+    assert_eq!(before[uri].checksum, sha256("one\n"));
+
+    // Nothing is written, so nothing is recorded.
+    run(root, yaml, Data::new(None, []), &db);
+    assert_eq!(files(&db), before);
+
+    write(&root.join("src/a.txt"), "two\n");
+    age(&a);
+    run(root, yaml, Data::new(None, []), &db);
+
+    let after = files(&db);
+    assert_eq!(after.len(), before.len());
+    assert_eq!(after[uri].checksum, sha256("two\n"));
+    assert!(after[uri].updated >= before[uri].updated);
+
+    let b = root.join("dst/b.txt");
+    let b = b.to_str().unwrap();
+    assert_eq!(after[b], before[b]);
+}
+
+#[test]
+fn records_templates() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("hbs/t.txt"), "# quickcfg: name\nhi {{name}}\n");
+    write(&root.join("jinja/t.txt"), "hi {{ name }}\n");
+    fs::create_dir_all(root.join("home/.config")).unwrap();
+
+    let yaml = "\
+- type: copy-dir
+  from: hbs
+  to: qc://config/hbs
+  templates: handlebars
+- type: copy-dir
+  from: jinja
+  to: out
+  templates: jinja
+";
+    run(root, yaml, hierarchy("name: you\n"), &db);
+    let recorded = files(&db);
+
+    let hbs = &recorded["qc://config/hbs/t.txt"];
+    assert_eq!(
+        fs::read_to_string(&hbs.path).unwrap(),
+        "# quickcfg: name\nhi you\n"
+    );
+    assert_eq!(hbs.kind, FileKind::File);
+    assert_eq!(hbs.checksum, sha256("# quickcfg: name\nhi you\n"));
+    assert_eq!(hbs.source.as_deref(), Some("hbs/t.txt"));
+    assert_eq!(hbs.system_index, 0);
+
+    let out = root.join("out/t.txt");
+    let jinja = &recorded[out.to_str().unwrap()];
+    assert_eq!(jinja.path, out.to_str().unwrap());
+    assert_eq!(jinja.checksum, sha256("hi you\n"));
+    assert_eq!(jinja.source.as_deref(), Some("jinja/t.txt"));
+    assert_eq!(jinja.system_index, 1);
+    assert_eq!(jinja.system_type, "copy-dir");
+
+    // An edit to a rendered template is only touched while the template
+    // renders the same, so what was written stays recorded.
+    let path = Path::new(&hbs.path);
+    age(path);
+    run(root, yaml, hierarchy("name: you\n"), &db);
+    let hbs = files(&db)["qc://config/hbs/t.txt"].clone();
+    assert_eq!(hbs.checksum, sha256("# quickcfg: name\nhi you\n"));
+
+    fs::write(&hbs.path, "edited\n").unwrap();
+    age(Path::new(&hbs.path));
+    run(root, yaml, hierarchy("name: you\n"), &db);
+    assert_eq!(fs::read_to_string(&hbs.path).unwrap(), "edited\n");
+    assert_eq!(files(&db)["qc://config/hbs/t.txt"], hbs);
+}
+
+#[cfg(unix)]
+#[test]
+fn records_links() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+    write(&root.join("dots/a"), "a");
+    write(&root.join("copied/f"), "f");
+    std::os::unix::fs::symlink("f", root.join("copied/l")).unwrap();
+    fs::create_dir_all(root.join("home")).unwrap();
+
+    let yaml = "\
+- type: link-dir
+  from: dots
+  to: qc://home
+- type: link
+  id: c
+  path: qc://home/c
+  link: dots/a
+- type: copy-dir
+  from: copied
+  to: qc://home/copied
+";
+    run(root, yaml, Data::new(None, []), &db);
+    let files = files(&db);
+
+    let a = &files["qc://home/a"];
+    assert_eq!(a.kind, FileKind::Symlink);
+    assert_eq!(a.checksum, sha256("../dots/a"));
+    assert_eq!(a.system_type, "link-dir");
+    assert_eq!(a.source.as_deref(), Some("dots/a"));
+
+    let c = &files["qc://home/c"];
+    assert_eq!(c.path, root.join("home/c").to_str().unwrap());
+    assert_eq!(c.checksum, sha256("../dots/a"));
+    assert_eq!(c.system_index, 1);
+    assert_eq!(c.system_id.as_deref(), Some("c"));
+    assert_eq!(c.system_type, "link");
+    assert_eq!(c.source.as_deref(), Some("dots/a"));
+
+    let l = &files["qc://home/copied/l"];
+    assert_eq!(l.kind, FileKind::Symlink);
+    assert_eq!(l.checksum, sha256("f"));
+    assert_eq!(l.source.as_deref(), Some("copied/l"));
+    assert_eq!(files["qc://home/copied/f"].kind, FileKind::File);
+}
+
 #[cfg(target_os = "linux")]
 mod path {
     use super::*;
@@ -540,6 +779,29 @@ mod path {
             })
         );
         assert_eq!(p.report.units().filter(|u| u.change.is_some()).count(), 1);
+    }
+
+    #[test]
+    fn records() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+
+        fs::create_dir_all(root.join("home/.local/bin")).unwrap();
+        run(root, &yaml(root), Data::new(None, []), &db);
+
+        let recorded = super::files(&db);
+        let conf = &recorded["qc://config/environment.d/00-paths.conf"];
+        assert_eq!(conf.kind, FileKind::File);
+        assert_eq!(conf.checksum, sha256("PATH=$HOME/.local/bin:$PATH\n"));
+        assert_eq!(conf.system_type, "path");
+        assert_eq!(conf.source, None);
+
+        let sh = &recorded["qc://config/plasma-workspace/env/00-paths.sh"];
+        assert_eq!(sh.path, files(root).1.to_str().unwrap());
+
+        let env = &recorded["qc://config/plasma-workspace/env"];
+        assert_eq!(env.kind, FileKind::Directory);
     }
 
     #[test]

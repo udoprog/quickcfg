@@ -5,7 +5,7 @@ use sqll::{Connection, Migrations};
 
 use super::{Db, Legacy, MIGRATIONS, SCHEMA};
 use crate::Timestamp;
-use crate::state::{DiskState, Hashed};
+use crate::state::{DiskState, FileKind, FileRecord, Hashed};
 
 fn at(millis: u64) -> Timestamp {
     Timestamp::from_millis(millis).unwrap()
@@ -31,6 +31,7 @@ fn state() -> DiskState {
                 },
             ),
         ]),
+        files: BTreeMap::new(),
     }
 }
 
@@ -149,6 +150,61 @@ fn every_kind_round_trips() {
     let mut expected = state;
     expected.last_update.extend(newer.last_update);
     assert_eq!(db.load().unwrap(), expected);
+}
+
+#[test]
+fn files_round_trip() {
+    let db = Db::snapshot("/nonexistent/qc.db".as_ref()).unwrap();
+
+    let file = FileRecord {
+        path: "/h/.vimrc".to_owned(),
+        kind: FileKind::File,
+        checksum: Some("ab".repeat(32)),
+        system_index: 2,
+        system_id: Some("dots".to_owned()),
+        system_type: "copy-dir".to_owned(),
+        source: Some("home/.vimrc".to_owned()),
+        updated: at(1_700_000_000_004),
+    };
+
+    let dir = FileRecord {
+        path: "/opt/a".to_owned(),
+        kind: FileKind::Directory,
+        checksum: None,
+        system_index: 0,
+        system_id: None,
+        system_type: "path".to_owned(),
+        source: None,
+        updated: at(1_700_000_000_005),
+    };
+
+    let mut state = DiskState::default();
+    state
+        .files
+        .insert("qc://home/.vimrc".to_owned(), file.clone());
+    state.files.insert("/opt/a".to_owned(), dir);
+    db.save(&state).unwrap();
+    assert_eq!(db.load().unwrap(), state);
+
+    // A rewrite replaces the row.
+    let link = FileRecord {
+        kind: FileKind::Symlink,
+        checksum: Some("cd".repeat(32)),
+        updated: at(1_700_000_000_006),
+        ..file
+    };
+
+    let mut newer = DiskState::default();
+    newer.files.insert("qc://home/.vimrc".to_owned(), link);
+    db.save(&newer).unwrap();
+    state.files.extend(newer.files);
+    assert_eq!(db.load().unwrap(), state);
+
+    // Unknown kinds are refused by the database.
+    let error =
+        db.c.execute("UPDATE files SET kind = 'fifo' WHERE uri = '/opt/a'")
+            .unwrap_err();
+    assert!(error.to_string().contains("CHECK"), "{error}");
 }
 
 #[test]

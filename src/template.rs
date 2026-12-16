@@ -5,7 +5,7 @@ use directories::BaseDirs;
 use relative_path::{RelativePath, RelativePathBuf};
 use serde::de;
 use std::fmt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 pub(crate) mod jinja;
 
@@ -77,6 +77,62 @@ impl Dirs {
         };
 
         dir.ok_or_else(|| anyhow!("No directory for `qc://{what}` on this platform"))
+    }
+
+    /// The `qc://<what>/<path>` URI of a path by the innermost directory it is
+    /// in, or the path itself if it is in none of them. `None` if it is not
+    /// UTF-8.
+    pub fn uri(&self, path: &Path) -> Option<String> {
+        // Home goes last, so that it is only used when nothing else is as
+        // deep.
+        let dirs = [
+            ("config", Some(&self.config)),
+            ("cache", Some(&self.cache)),
+            ("data", Some(&self.data)),
+            ("bin", self.bin.as_ref()),
+            ("home", Some(&self.home)),
+        ];
+
+        let mut found = None::<(usize, String)>;
+
+        for (what, dir) in dirs {
+            let Some(rest) = dir.and_then(|dir| path.strip_prefix(dir).ok()) else {
+                continue;
+            };
+
+            let parts = rest
+                .components()
+                .map(|c| match c {
+                    Component::Normal(part) => part.to_str(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>();
+
+            let Some(parts) = parts else {
+                continue;
+            };
+
+            if found
+                .as_ref()
+                .is_some_and(|(depth, _)| *depth <= parts.len())
+            {
+                continue;
+            }
+
+            let mut uri = format!("qc://{what}");
+
+            for part in &parts {
+                uri.push('/');
+                uri.push_str(part);
+            }
+
+            found = Some((parts.len(), uri));
+        }
+
+        match found {
+            Some((_, uri)) => Some(uri),
+            None => path.to_str().map(str::to_owned),
+        }
     }
 }
 
@@ -430,5 +486,53 @@ mod tests {
         fails("qc://bin/a", Some(&dirs), "No directory for `qc://bin`");
         fails("qc://data/a", None, "required for `qc://data`");
         fails("file://a", Some(&dirs), "Unsupported protocol `file`");
+    }
+
+    #[test]
+    fn test_uri() {
+        let nested = Dirs {
+            home: PathBuf::from("/h"),
+            bin: Some(PathBuf::from("/h/.local/bin")),
+            data: PathBuf::from("/h/.local/share"),
+            cache: PathBuf::from("/h/.cache"),
+            config: PathBuf::from("/h/.config"),
+        };
+
+        for (dirs, path, expected) in [
+            (&nested, "/h", "qc://home"),
+            (&nested, "/h/.vimrc", "qc://home/.vimrc"),
+            (&nested, "/h/.local/bin/a", "qc://bin/a"),
+            (&nested, "/h/.local/share/a/b", "qc://data/a/b"),
+            (&nested, "/h/.cache/a", "qc://cache/a"),
+            (&nested, "/h/.config/a", "qc://config/a"),
+            // Only whole components are the same.
+            (&nested, "/h/.configs/a", "qc://home/.configs/a"),
+            (&nested, "/etc/a", "/etc/a"),
+            (&nested, "/h/.config/../a", "/h/.config/../a"),
+            (&dirs(None), "/bin/a", "/bin/a"),
+            (&dirs(Some("/bin")), "/bin/a", "qc://bin/a"),
+        ] {
+            let uri = dirs.uri(Path::new(path)).unwrap();
+            assert_eq!(uri, expected, "{path}");
+
+            if !Path::new(&uri).is_absolute() {
+                assert_eq!(
+                    resolve(&uri, Some(dirs)).unwrap(),
+                    Some(PathBuf::from(path)),
+                    "{uri}"
+                );
+            }
+        }
+
+        // With everything in one place, home is used last.
+        let shared = Dirs {
+            home: PathBuf::from("/h"),
+            bin: None,
+            data: PathBuf::from("/h"),
+            cache: PathBuf::from("/h"),
+            config: PathBuf::from("/h"),
+        };
+
+        assert_eq!(shared.uri(Path::new("/h/a")).unwrap(), "qc://config/a");
     }
 }

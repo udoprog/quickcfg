@@ -82,6 +82,7 @@ pub fn create_symlink(symlink: &Symlink) -> Result<()> {
         remove,
         ref path,
         ref link,
+        ..
     } = *symlink;
 
     if remove {

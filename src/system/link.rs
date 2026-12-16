@@ -46,15 +46,15 @@ impl Link {
         let m = FileSystem::try_open_meta(&path)?;
 
         // try to relativize link.
-        let link = if link.is_absolute() {
+        let relative = if link.is_absolute() {
             path.parent()
                 .and_then(|p| FileSystem::path_relative_from(&link, p))
-                .unwrap_or(link)
+                .unwrap_or_else(|| link.clone())
         } else {
-            link
+            link.clone()
         };
 
-        match file_system.symlink(&path, link, m.as_ref())? {
+        match file_system.symlink(&link, &path, relative, m.as_ref())? {
             Some(unit) => units.push(unit),
             None => input.record_unchanged(&path)?,
         }

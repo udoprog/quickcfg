@@ -8,11 +8,12 @@ use crate::{
     Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git, os,
     packages,
     stage::{self, Schedule},
-    state::State,
+    state::{FileRecord, State},
     system::{self, System, SystemInput},
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
 use anyhow::{Error, anyhow};
+use relative_path::RelativePathBuf;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -143,6 +144,7 @@ impl Plan {
 
             for unit in &mut units {
                 unit.system = Some(index);
+                unit.record = record(unit.unit(), &input, index, system);
             }
 
             if !system.requires().is_empty() {
@@ -288,6 +290,53 @@ impl Plan {
             summary,
         })
     }
+}
+
+/// What to record for a unit which writes a file, unless its path is not
+/// UTF-8.
+fn record<E>(
+    unit: &Unit,
+    input: &PlanInput<'_, '_, E>,
+    index: usize,
+    system: &System,
+) -> Option<Box<(String, FileRecord)>>
+where
+    E: e::Environment,
+{
+    let (path, kind, from) = unit.writes()?;
+
+    let uri = match input.dirs {
+        Some(dirs) => dirs.uri(path),
+        None => path.to_str().map(str::to_owned),
+    };
+
+    let (Some(uri), Some(text)) = (uri, path.to_str()) else {
+        log::warn!(
+            "Not recording a path which is not UTF-8: {}",
+            path.display()
+        );
+        return None;
+    };
+
+    let source = from.and_then(|from| match from.strip_prefix(input.root) {
+        Ok(rest) => RelativePathBuf::from_path(rest)
+            .ok()
+            .map(RelativePathBuf::into_string),
+        Err(..) => from.to_str().map(str::to_owned),
+    });
+
+    let file = FileRecord {
+        path: text.to_owned(),
+        kind,
+        checksum: None,
+        system_index: index,
+        system_id: system.id().map(str::to_owned),
+        system_type: system.kind().to_owned(),
+        source,
+        updated: input.now,
+    };
+
+    Some(Box::new((uri, file)))
 }
 
 fn dependency_name(d: &Dependency) -> String {

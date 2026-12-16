@@ -148,6 +148,24 @@ system_impl![
     Paths,
 ];
 
+impl System {
+    /// The system's `type:`.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            System::CopyDir(..) => "copy-dir",
+            System::LinkDir(..) => "link-dir",
+            System::Install(..) => "install",
+            System::DownloadAndRun(..) => "download-and-run",
+            System::Download(..) => "download",
+            System::Link(..) => "link",
+            System::GitSync(..) => "git-sync",
+            System::OnlyFor(..) => "only-for",
+            System::FromDb(..) => "from-db",
+            System::Paths(..) => "path",
+        }
+    }
+}
+
 /// All inputs for a system.
 #[derive(Clone, Copy)]
 pub struct SystemInput<'a, 'f, E>

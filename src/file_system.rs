@@ -94,6 +94,7 @@ impl<'a> FileSystem<'a> {
     /// Try to create a symlink.
     pub fn symlink(
         &self,
+        from: &Path,
         path: &Path,
         link: PathBuf,
         meta: Option<&fs::Metadata>,
@@ -127,6 +128,7 @@ impl<'a> FileSystem<'a> {
         };
 
         let mut unit = self.allocator.unit(Symlink {
+            from: from.to_owned(),
             remove,
             path: path.to_owned(),
             link,

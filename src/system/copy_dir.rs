@@ -104,7 +104,7 @@ impl CopyDir {
             if source_type.is_symlink() {
                 let link = fs::read_link(from_path)?;
 
-                match file_system.symlink(&to_path, link, to.as_ref())? {
+                match file_system.symlink(from_path, &to_path, link, to.as_ref())? {
                     Some(unit) => units.push(unit),
                     None => input.record_unchanged(&to_path)?,
                 }
