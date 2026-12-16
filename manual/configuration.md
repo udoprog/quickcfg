@@ -17,12 +17,12 @@ systems:
   - type: copy-dir
     id: dotfiles
     from: home
-    to: home://
+    to: qc://home
     templates: true
   - type: link
     requires: [dotfiles]
-    path: home://.vimrc
-    link: home://.config/nvim/init.vim
+    path: qc://home/.vimrc
+    link: qc://home/.config/nvim/init.vim
   - type: install
 ```
 
@@ -64,12 +64,12 @@ after `git-sync` has cloned `~/.oh-my-zsh`:
 systems:
   - type: git-sync
     id: oh-my-zsh
-    path: home://.oh-my-zsh
+    path: qc://home/.oh-my-zsh
     remote: https://github.com/ohmyzsh/ohmyzsh.git
   - type: copy-dir
     requires: [oh-my-zsh]
     from: zsh-custom
-    to: home://.oh-my-zsh/custom
+    to: qc://home/.oh-my-zsh/custom
 ```
 
 Ids in `requires` that don't match any system are ignored.
@@ -87,8 +87,8 @@ Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and entries in
 `hierarchy`) are relative to the configuration root, and can use three forms
 of expansion:
 
-* `home://` at the start makes the path relative to your home directory
-  instead, such as `home://.config/nvim`.
+* `qc://<what>/` at the start makes the path relative to one of your
+  [directories](#directories) instead, such as `qc://config/nvim`.
 * `{name}` expands to the [fact](hierarchy.md#facts) named `name`, such as
   `db/{distro}.yml`.
 * `$NAME` expands to the environment variable `NAME` (uppercase letters and
@@ -98,7 +98,8 @@ An empty `{}`, an unclosed `{`, or a `$` not followed by an uppercase variable
 name makes the configuration fail to load.
 
 Paths are never absolute: they always resolve inside the configuration root or
-your home directory, even if an expanded variable contains a leading `/`.
+the directory named by `qc://<what>`, even if an expanded variable contains a
+leading `/`.
 
 If a fact or environment variable used in a path is unset, that path is
 skipped: a hierarchy entry is ignored, and a system using it does nothing.
@@ -106,3 +107,22 @@ That is why `db/{distro}.yml` drops out cleanly on machines where no Linux
 distribution is detected. The one exception is
 [`download`](systems.md#download), which fails if its target path cannot be
 resolved.
+
+### Directories
+
+`<what>` in `qc://<what>/<path>` is one of the following. `qc://home` on its own
+is the directory itself, and the same goes for the others.
+
+| `<what>` | Linux            | macOS                           | Windows          |
+| -------- | ---------------- | ------------------------------- | ---------------- |
+| `home`   | `~`              | `~`                             | `%USERPROFILE%`  |
+| `bin`    | `~/.local/bin`   | none                            | none             |
+| `data`   | `~/.local/share` | `~/Library/Application Support` | `%APPDATA%`      |
+| `cache`  | `~/.cache`       | `~/Library/Caches`              | `%LOCALAPPDATA%` |
+| `config` | `~/.config`      | `~/Library/Application Support` | `%APPDATA%`      |
+
+On Linux the `XDG_*` environment variables change these. Using an unknown
+`<what>`, or one which has no directory on your platform, is an error.
+`hierarchy` entries are always relative to the configuration root and don't
+take `qc://`. The older `home://<path>` is still accepted and means the same as
+`qc://home/<path>`.

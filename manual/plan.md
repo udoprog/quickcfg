@@ -42,9 +42,9 @@ qc --plan
 prints what would change, grouped by system, followed by the execution stages:
 
 ```text
-system #0 link `home://.vimrc` to `home://.config/nvim/init.vim` (requires: dotfiles)
+system #0 link `qc://home/.vimrc` to `qc://home/.config/nvim/init.vim` (requires: dotfiles)
   > link        /home/john/.vimrc -> .config/nvim/init.vim
-system #1 dotfiles: copy directory from `home` to `home://` [id: dotfiles]
+system #1 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
       │ @@ -2,4 +2,4 @@
       │  [user]
@@ -64,9 +64,9 @@ stages
 ├─ 2 parallel (1 unit(s))
 │  └─ #5 create /home/john/.config/nvim/init.vim <- #4
 ├─ 3 system boundary
-│  └─ #8 system boundary: dotfiles: copy directory from `home` to `home://` <- #2, #4, #5
+│  └─ #8 system boundary: dotfiles: copy directory from `home` to `qc://home` <- #2, #4, #5
 ├─ 4 system boundary
-│  └─ #7 system boundary: link `home://.vimrc` to `home://.config/nvim/init.vim` <- #8
+│  └─ #7 system boundary: link `qc://home/.vimrc` to `qc://home/.config/nvim/init.vim` <- #8
 └─ 5 parallel (1 unit(s))
    └─ #0 link /home/john/.vimrc <- #7
 

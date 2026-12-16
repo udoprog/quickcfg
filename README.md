@@ -55,7 +55,7 @@ Later, `qc --self-update` replaces it with the newest release.
 A `quickcfg.yml` file at the root of your repository lists two things:
 `hierarchy` (the YAML data files to read, most specific first) and `systems`
 (the steps to apply). This example copies `home/` into your home directory
-(`home://`), fills in templates from those data files, and installs the
+(`qc://home`), fills in templates from those data files, and installs the
 packages they list:
 
 ```yaml
@@ -67,7 +67,7 @@ hierarchy:
 systems:
   - type: copy-dir
     from: home
-    to: home://
+    to: qc://home
     templates: true
   - type: install
 ```
@@ -90,7 +90,7 @@ qc
 ```text
 system #0 install packages using primary provider
   * run         fedora: install packages (installed set not checked): git, neovim, zsh
-system #1 copy directory from `home` to `home://`
+system #1 copy directory from `home` to `qc://home`
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
       │ @@ -2,4 +2,4 @@
       │  [user]

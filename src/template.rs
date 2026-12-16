@@ -45,6 +45,52 @@ enum Part {
     Environ(String),
 }
 
+/// The protocols a path can start with.
+#[derive(Clone, Copy)]
+enum Scheme {
+    Qc,
+    /// `home://<path>`, short for `qc://home/<path>`.
+    Home,
+}
+
+/// The directories which `qc://<what>` can refer to.
+struct Dirs<'a> {
+    home: &'a Path,
+    bin: Option<&'a Path>,
+    data: &'a Path,
+    cache: &'a Path,
+    config: &'a Path,
+}
+
+impl<'a> Dirs<'a> {
+    fn get(&self, what: &str) -> Result<&'a Path, Error> {
+        let dir = match what {
+            "home" => Some(self.home),
+            "bin" => self.bin,
+            "data" => Some(self.data),
+            "cache" => Some(self.cache),
+            "config" => Some(self.config),
+            what => {
+                bail!("Unknown directory `qc://{what}`, expected home, bin, data, cache or config")
+            }
+        };
+
+        dir.ok_or_else(|| anyhow!("No directory for `qc://{what}` on this platform"))
+    }
+}
+
+impl<'a> From<&'a BaseDirs> for Dirs<'a> {
+    fn from(base_dirs: &'a BaseDirs) -> Self {
+        Self {
+            home: base_dirs.home_dir(),
+            bin: base_dirs.executable_dir(),
+            data: base_dirs.data_dir(),
+            cache: base_dirs.cache_dir(),
+            config: base_dirs.config_dir(),
+        }
+    }
+}
+
 /// Trait to access variables.
 pub trait Vars {
     /// Access a variable used for expansion.
@@ -135,6 +181,9 @@ impl Template {
     }
 
     /// Render as a path.
+    ///
+    /// A path starting with `qc://<what>/` is relative to one of the user's
+    /// directories rather than to `root`.
     pub fn as_path(
         &self,
         root: &Path,
@@ -142,19 +191,26 @@ impl Template {
         vars: impl Vars,
         environment: impl Environment,
     ) -> Result<Option<PathBuf>, Error> {
-        let mut base = Some(root);
+        let dirs = base_dirs.map(Dirs::from);
+        self.resolve(root, dirs.as_ref(), vars, environment)
+    }
+
+    fn resolve(
+        &self,
+        root: &Path,
+        dirs: Option<&Dirs<'_>>,
+        vars: impl Vars,
+        environment: impl Environment,
+    ) -> Result<Option<PathBuf>, Error> {
+        let mut scheme = None;
 
         let protocol = |proto: &str| {
-            let b = match proto {
-                "home" => base_dirs
-                    .ok_or_else(|| anyhow!("Base dirs are required for home directory"))?
-                    .home_dir(),
-                proto => {
-                    bail!("Unsupported protocol `{}`", proto);
-                }
-            };
+            scheme = Some(match proto {
+                "qc" => Scheme::Qc,
+                "home" => Scheme::Home,
+                proto => bail!("Unsupported protocol `{}`", proto),
+            });
 
-            base = Some(b);
             Ok(())
         };
 
@@ -163,16 +219,22 @@ impl Template {
             None => return Ok(None),
         };
 
-        let base = match base {
-            Some(base) => base,
-            None => {
-                let mut buf = PathBuf::new();
-                buf.extend(RelativePath::new(&value).components().map(|c| c.as_str()));
-                return Ok(Some(buf));
+        let (base, path) = match scheme {
+            None => (root, value.as_str()),
+            Some(scheme) => {
+                let (what, path) = match scheme {
+                    Scheme::Home => ("home", value.as_str()),
+                    Scheme::Qc => value.split_once('/').unwrap_or((value.as_str(), "")),
+                };
+
+                let dirs =
+                    dirs.ok_or_else(|| anyhow!("Base directories are required for `qc://{what}`"))?;
+
+                (dirs.get(what)?, path)
             }
         };
 
-        Ok(Some(RelativePath::new(&value).to_path(base)))
+        Ok(Some(RelativePath::new(path).to_path(base)))
     }
 
     /// Simplified to render as string.
@@ -228,9 +290,32 @@ impl<'de> de::Deserialize<'de> for Template {
 #[cfg(test)]
 mod tests {
     use self::Part::*;
-    use super::{Part, Template};
+    use super::{Dirs, Part, Template};
     use crate::facts::Facts;
     use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+
+    fn dirs(bin: Option<&'static str>) -> Dirs<'static> {
+        Dirs {
+            home: Path::new("/h"),
+            bin: bin.map(Path::new),
+            data: Path::new("/data"),
+            cache: Path::new("/cache"),
+            config: Path::new("/config"),
+        }
+    }
+
+    fn resolve(input: &str, dirs: Option<&Dirs<'_>>) -> Result<Option<PathBuf>, anyhow::Error> {
+        let facts = Facts::new(vec![("what".to_string(), "data".to_string())]);
+        let environment: HashMap<String, String> = HashMap::new();
+        Template::parse(input)?.resolve(Path::new("/root"), dirs, &facts, &environment)
+    }
+
+    #[track_caller]
+    fn fails(input: &str, dirs: Option<&Dirs<'_>>, expected: &str) {
+        let error = resolve(input, dirs).unwrap_err().to_string();
+        assert!(error.contains(expected), "{input}: {error}");
+    }
 
     #[test]
     fn test_parse_trailing_variable() {
@@ -298,5 +383,44 @@ mod tests {
             t.render(&facts, &environment, |_| Ok(())).unwrap(),
             Some("root/baz/home/bar.yaml".to_string())
         );
+    }
+
+    #[test]
+    fn test_qc_directories() {
+        let dirs = dirs(Some("/bin"));
+
+        for (input, expected) in [
+            ("a/b", "/root/a/b"),
+            ("qc://home", "/h"),
+            ("qc://home/", "/h"),
+            ("qc://home/a/b", "/h/a/b"),
+            ("qc://bin/a", "/bin/a"),
+            ("qc://data/a", "/data/a"),
+            ("qc://cache/a", "/cache/a"),
+            ("qc://config/a", "/config/a"),
+            ("qc://{what}/a", "/data/a"),
+            ("home://", "/h"),
+            ("home://.vimrc", "/h/.vimrc"),
+            ("home://data/a", "/h/data/a"),
+        ] {
+            assert_eq!(
+                resolve(input, Some(&dirs)).unwrap(),
+                Some(PathBuf::from(expected)),
+                "{input}"
+            );
+        }
+
+        assert_eq!(resolve("qc://home/{missing}", Some(&dirs)).unwrap(), None);
+    }
+
+    #[test]
+    fn test_qc_errors() {
+        let dirs = dirs(None);
+
+        fails("qc://nope/a", Some(&dirs), "Unknown directory `qc://nope`");
+        fails("qc://", Some(&dirs), "Unknown directory `qc://`");
+        fails("qc://bin/a", Some(&dirs), "No directory for `qc://bin`");
+        fails("qc://data/a", None, "required for `qc://data`");
+        fails("file://a", Some(&dirs), "Unsupported protocol `file`");
     }
 }

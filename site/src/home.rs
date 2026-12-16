@@ -47,7 +47,7 @@ const EXAMPLE: &str = "hierarchy:
 systems:
   - type: copy-dir
     from: home
-    to: home://
+    to: qc://home
     templates: true
   - type: install";
 
@@ -55,7 +55,7 @@ systems:
 const PLAN: &str = "$ qc --plan
 system #0 install packages using primary provider
   * run         fedora: install packages (installed set not checked): git, neovim, zsh
-system #1 copy directory from `home` to `home://`
+system #1 copy directory from `home` to `qc://home`
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
       │ @@ -2,4 +2,4 @@
       │  [user]
@@ -187,7 +187,7 @@ pub fn Home() -> Html {
                         { " (the YAML data files to read, most specific first) and " }
                         <code>{ "systems" }</code>
                         { " (the steps to apply). This example copies " }<code>{ "home/" }</code>
-                        { " into your home directory (" }<code>{ "home://" }</code>
+                        { " into your home directory (" }<code>{ "qc://home" }</code>
                         { "), fills in templates from those data files, and installs the packages they list:" }
                     </p>
                     <CodeSnippet code={EXAMPLE} class={classes!(class::TERMINAL, class::COMMAND)} />

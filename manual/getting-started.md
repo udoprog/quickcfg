@@ -62,7 +62,7 @@ hierarchy:
 systems:
   - type: copy-dir
     from: home
-    to: home://
+    to: qc://home
     templates: true
   - type: install
 ```
@@ -73,7 +73,7 @@ override `db/{distro}.yml`, which in turn overrides `db/common.yml`.
 that don't exist on the current machine are skipped.
 
 Under `systems`, `copy-dir` copies everything in `home/` into your home
-directory (`home://`) and fills in any [templates](templating.md) from the
+directory (`qc://home`) and fills in any [templates](templating.md) from the
 [hierarchy](hierarchy.md). `install` installs the `packages` listed in the
 hierarchy using your distribution's package manager. See
 [Configuration](configuration.md) for the full file format and

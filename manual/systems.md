@@ -29,7 +29,7 @@ recreates symlinks.
 ```yaml
 type: copy-dir
 from: home
-to: home://
+to: qc://home
 templates: true
 ```
 
@@ -54,7 +54,7 @@ and creates a symlink in `to` for every file in `from`.
 ```yaml
 type: link-dir
 from: config/nvim
-to: home://.config/nvim
+to: qc://home/.config/nvim
 ```
 
 * `from` (required): the source directory whose files are linked.
@@ -71,15 +71,15 @@ Creates a single symlink.
 
 ```yaml
 type: link
-path: home://.vimrc
-link: home://.config/nvim/init.vim
+path: qc://home/.vimrc
+link: qc://home/.config/nvim/init.vim
 ```
 
 * `path` (required): where to create the symlink.
 * `link` (required): what the symlink points to.
 
 `link` uses the same path rules as any other path—relative to the
-configuration root unless it starts with `home://`. It is written into the
+configuration root unless it starts with `qc://`. It is written into the
 symlink relative to `path`'s parent directory, so the example above creates
 `~/.vimrc -> .config/nvim/init.vim`.
 
@@ -93,7 +93,7 @@ Clones a git repository and keeps it up to date.
 ```yaml
 type: git-sync
 id: oh-my-zsh
-path: home://.oh-my-zsh
+path: qc://home/.oh-my-zsh
 remote: https://github.com/ohmyzsh/ohmyzsh.git
 refresh: 1d
 ```
@@ -184,7 +184,7 @@ Downloads a file once.
 ```yaml
 type: download
 url: https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
-path: home://.local/share/nvim/site/autoload/plug.vim
+path: qc://home/.local/share/nvim/site/autoload/plug.vim
 ```
 
 * `url` (required): the URL to download.
@@ -266,10 +266,10 @@ key: git-sync
 # db/common.yml
 git-sync:
   - id: oh-my-zsh
-    path: home://.oh-my-zsh
+    path: qc://home/.oh-my-zsh
     remote: https://github.com/ohmyzsh/ohmyzsh.git
   - id: tpm
-    path: home://.tmux/plugins/tpm
+    path: qc://home/.tmux/plugins/tpm
     remote: https://github.com/tmux-plugins/tpm.git
 ```
 
