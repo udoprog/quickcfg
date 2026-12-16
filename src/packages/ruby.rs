@@ -1,9 +1,9 @@
 //! Packages abstraction for Ruby.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Gem {
@@ -22,15 +22,7 @@ impl Gem {
     pub fn test(&self) -> Result<bool, Error> {
         let mut gem = self.gem.clone();
         gem.arg("--version");
-
-        match gem.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        gem.test()
     }
 
     /// List all the packages which are installed.
@@ -43,7 +35,7 @@ impl Gem {
         gem.arg("install");
         gem.arg("--user-install");
         gem.args(packages);
-        gem.run()?;
+        gem.run_checked()?;
         Ok(())
     }
 
@@ -62,7 +54,9 @@ impl Gem {
 
             let mut it = line.split(' ');
 
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             out.push(Package {
                 name: name.to_string(),

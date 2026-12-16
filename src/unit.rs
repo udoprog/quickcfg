@@ -464,7 +464,7 @@ impl WriteTemplate {
         );
         std::fs::write(&self.to, &self.content)
             .with_context(|| anyhow!("failed to write: {}", self.to.display()))?;
-        os::copy_permissions(&self.from, &self.to)
+        Ok(os::copy_permissions(&self.from, &self.to)?)
     }
 }
 
@@ -531,7 +531,7 @@ impl CopyPermissions {
         let CopyPermissions { ref from, ref to } = *self;
 
         log::info!("{} -> {} (permissions)", from.display(), to.display());
-        os::copy_permissions(from, to)
+        Ok(os::copy_permissions(from, to)?)
     }
 }
 
@@ -565,7 +565,7 @@ impl fmt::Display for Symlink {
 
 impl Symlink {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        os::create_symlink(self)
+        Ok(os::create_symlink(self)?)
     }
 }
 
@@ -770,7 +770,7 @@ impl fmt::Display for AddMode {
 
 impl AddMode {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        os::add_mode(self)
+        Ok(os::add_mode(self)?)
     }
 }
 

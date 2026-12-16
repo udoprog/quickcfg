@@ -1,12 +1,11 @@
 //! Helper to run external commands.
 
-use anyhow::{Error, bail};
+use crate::error::{Exit, Message, Result};
+use because::Context as _;
 use std::ffi::{OsStr, OsString};
-use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process;
-use thiserror::Error;
 
 /// The decoded output after running a command.
 pub struct Output {
@@ -16,38 +15,12 @@ pub struct Output {
 }
 
 impl Output {
-    /// Convert output into a formatted error.
-    pub fn into_error(self) -> OutputError {
-        OutputError {
+    fn into_exit(self) -> Exit {
+        Exit {
             status: self.status,
             stdout: self.stdout,
             stderr: self.stderr,
         }
-    }
-}
-
-#[derive(Debug, Error)]
-pub struct OutputError {
-    pub status: process::ExitStatus,
-    pub stdout: String,
-    pub stderr: String,
-}
-
-impl fmt::Display for OutputError {
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        writeln!(fmt, "process exited with status: {}", self.status)?;
-
-        if !self.stdout.is_empty() {
-            writeln!(fmt, "stdout:")?;
-            self.stdout.fmt(fmt)?;
-        }
-
-        if !self.stderr.is_empty() {
-            writeln!(fmt, "stderr:")?;
-            self.stderr.fmt(fmt)?;
-        }
-
-        Ok(())
     }
 }
 
@@ -98,13 +71,25 @@ impl Command {
         cmd
     }
 
+    /// The command line, for messages.
+    fn display(&self) -> String {
+        let mut out = self.name.display().to_string();
+
+        for arg in &self.args {
+            out.push(' ');
+            out.push_str(&arg.to_string_lossy());
+        }
+
+        out
+    }
+
     /// Configure the working directory of this command.
     pub fn working_directory(&mut self, path: impl AsRef<Path>) {
         self.working_directory = Some(path.as_ref().to_owned());
     }
 
     /// Run the given command, return all lines printed to stdout on success.
-    pub fn run_lines(self) -> Result<Vec<String>, Error> {
+    pub fn run_lines(self) -> Result<Vec<String>> {
         let lines = self
             .run_stdout()?
             .split('\n')
@@ -115,41 +100,59 @@ impl Command {
     }
 
     /// Run the given command, return a string of all output.
-    pub fn run_stdout(self) -> Result<String, Error> {
-        let output = self.run()?;
-
-        if !output.status.success() {
-            return Err(Error::from(output.into_error()));
-        }
-
-        Ok(output.stdout)
+    pub fn run_stdout(self) -> Result<String> {
+        Ok(self.run_success()?.stdout)
     }
 
     /// Run the given command, only checking for status code and providing diagnostics.
-    pub fn run_checked(self) -> Result<(), Error> {
-        let output = self.run()?;
+    pub fn run_checked(self) -> Result<()> {
+        self.run_success()?;
+        Ok(())
+    }
+
+    /// Test whether the command runs and succeeds, `false` if it is not installed.
+    pub fn test(self) -> Result<bool> {
+        let display = self.display();
+
+        match self.run() {
+            Ok(output) => Ok(output.status.success()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e).context(Message::Running(display)),
+        }
+    }
+
+    /// Run the given command, failing with what it printed unless it succeeds.
+    fn run_success(self) -> Result<Output> {
+        let display = self.display();
+        let output = self
+            .run()
+            .with_context(|| Message::Running(display.clone()))?;
 
         if !output.status.success() {
-            return Err(Error::from(output.into_error()));
+            return Err::<_, Exit>(output.into_exit()).context(Message::Running(display));
         }
 
-        Ok(())
+        Ok(output)
     }
 
     /// Run the given command, inheriting stdout, stderr from the current process.
     ///
     /// This is discouraged, since it basically requires the command to be running on the main
     /// thread.
-    pub fn run_inherited(&self) -> Result<(), Error> {
-        let mut cmd = self.command();
-        let status = cmd.status()?;
+    pub fn run_inherited(&self) -> Result<()> {
+        let status = self
+            .command()
+            .status()
+            .with_context(|| Message::Running(self.display()))?;
 
         if !status.success() {
-            bail!(
-                "Command exited with non-zero status: {:?}: {:?}",
-                cmd,
-                status
-            );
+            let exit = Exit {
+                status,
+                stdout: String::new(),
+                stderr: String::new(),
+            };
+
+            return Err::<(), _>(exit).with_context(|| Message::Running(self.display()));
         }
 
         Ok(())
@@ -179,5 +182,29 @@ impl Command {
     #[cfg(windows)]
     pub fn runas(self) -> io::Result<i32> {
         crate::ffi::win::shellapi::runas(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Command;
+
+    #[test]
+    fn missing_program_is_not_installed() {
+        let mut command = Command::new("quickcfg-missing-program");
+        command.arg("--version");
+        assert!(!command.test().unwrap());
+    }
+
+    #[test]
+    fn missing_program_names_the_command() {
+        let mut command = Command::new("quickcfg-missing-program");
+        command.args(["list", "--installed"]);
+        let error = command.run_checked().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "running `quickcfg-missing-program list --installed`"
+        );
+        assert!(std::error::Error::source(&error).is_some());
     }
 }

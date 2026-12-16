@@ -1,7 +1,8 @@
 //! Windows-specific implementations.
 
+use crate::error::{Error, Message};
 use crate::unit::{AddMode, Symlink};
-use anyhow::{Error, bail};
+use because::Context as _;
 use std::borrow::Cow;
 use std::env::consts;
 use std::fs::Metadata;
@@ -38,7 +39,7 @@ pub fn add_mode(mode: &AddMode) -> Result<(), Error> {
     if mode.is_executable() {
         // NB: windows files are executable if they have the .exe extension.
         if mode.path.extension() != Some(consts::EXE_EXTENSION.as_ref()) {
-            bail!("non-exe files cannot be executable");
+            return Err(Message::NotExecutable(mode.path.clone()).into());
         }
     }
 
@@ -79,23 +80,26 @@ pub fn create_symlink(symlink: &Symlink) -> Result<(), Error> {
 
     if remove {
         log::info!("re-linking {} to {}", path.display(), link.display());
-        fs::remove_file(path)?;
+        fs::remove_file(path).with_context(|| Message::Removing(path.clone()))?;
     } else {
         log::info!("linking {} to {}", path.display(), link.display());
     }
 
     if path.is_file() {
-        symlink_file(path, path.join(link))?;
+        symlink_file(path, path.join(link)).with_context(|| Message::Linking {
+            path: path.clone(),
+            link: link.clone(),
+        })?;
         return Ok(());
     }
 
     if path.is_dir() {
-        symlink_dir(path, path.join(link))?;
+        symlink_dir(path, path.join(link)).with_context(|| Message::Linking {
+            path: path.clone(),
+            link: link.clone(),
+        })?;
         return Ok(());
     }
 
-    bail!(
-        "cannot symlink `{}`: not a file or directory",
-        path.display()
-    );
+    Err(Message::NotLinkable(path.clone()).into())
 }

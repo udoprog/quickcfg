@@ -1,8 +1,9 @@
 //! Replace the running `qc` with the latest GitHub release (`qc --self-update`).
 
+use crate::error::{Message, Result};
 use crate::opts::VERSION;
 use anstyle::{AnsiColor, Color, Style};
-use anyhow::{Context as _, Result};
+use because::Context as _;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 use reinstallme::reinstall::{Check, Event, Reporter, Update};
 use std::fmt;
@@ -36,9 +37,7 @@ pub fn run(options: SelfUpdate) -> Result<()> {
         .force(options.force)
         .reporter(reporter(bar.clone()));
 
-    let check = update
-        .check()
-        .context("Failed to check for a newer release of qc")?;
+    let check = update.check().context(Message::CheckingRelease)?;
 
     let pending = match check {
         Check::UpToDate { current, latest } => {
@@ -73,7 +72,7 @@ pub fn run(options: SelfUpdate) -> Result<()> {
         bar.finish_and_clear();
     }
 
-    result.with_context(|| format!("Failed to install qc {latest}"))?;
+    result.with_context(|| Message::InstallingRelease(latest.clone()))?;
 
     if current == latest {
         print(format_args!("{GREEN}reinstalled qc {latest}{GREEN:#}"));

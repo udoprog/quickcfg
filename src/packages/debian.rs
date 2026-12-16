@@ -1,9 +1,9 @@
 //! Packages abstraction for Debian.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Apt {
@@ -24,15 +24,7 @@ impl Apt {
     pub fn test(&self) -> Result<bool, Error> {
         let mut apt = self.apt.clone();
         apt.arg("--version");
-
-        match apt.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        apt.test()
     }
 
     /// List all the packages which are installed.
@@ -78,8 +70,12 @@ impl DpkgQuery {
             }
 
             let mut it = line.split(' ');
-            let status = it.next().ok_or_else(|| anyhow!("expected status"))?;
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let status = it
+                .next()
+                .with_context(|| Message::MissingPackageStatus(line.to_owned()))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             if status != "ii" {
                 continue;

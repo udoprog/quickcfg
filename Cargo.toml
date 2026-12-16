@@ -49,6 +49,7 @@ minijinja = { version = "3.1.0", features = ["serde"] }
 reinstallme = { version = "0.1.1", features = ["reinstall"] }
 sqll = { version = "0.16.0", features = ["bundled"] }
 gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "status", "revision", "sha1", "parallel"], optional = true }
+because = "0.2.2"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"

@@ -1,9 +1,9 @@
 //! Packages abstraction for Cargo.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Cargo {
@@ -22,15 +22,7 @@ impl Cargo {
     pub fn test(&self) -> Result<bool, Error> {
         let mut cargo = self.cargo.clone();
         cargo.arg("--version");
-
-        match cargo.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        cargo.test()
     }
 
     /// List all the packages which are installed.
@@ -42,7 +34,7 @@ impl Cargo {
         let mut cargo = self.cargo.clone();
         cargo.arg("install");
         cargo.args(packages);
-        cargo.run()?;
+        cargo.run_checked()?;
         Ok(())
     }
 
@@ -66,7 +58,9 @@ impl Cargo {
 
             let mut it = line.split(' ');
 
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             out.push(Package {
                 name: name.to_string(),

@@ -1,9 +1,9 @@
 //! Packages abstraction for rustup.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Rustup {
@@ -26,15 +26,7 @@ impl Rustup {
     pub fn test(&self) -> Result<bool, Error> {
         let mut rustup = self.rustup.clone();
         rustup.arg("--version");
-
-        match rustup.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        rustup.test()
     }
 
     /// List all the packages which are installed.
@@ -49,7 +41,7 @@ impl Rustup {
         rustup.arg(self.sub_command);
         rustup.arg(self.install);
         rustup.args(packages);
-        rustup.run()?;
+        rustup.run_checked()?;
         Ok(())
     }
 
@@ -76,7 +68,9 @@ impl Rustup {
 
             let mut it = line.split(' ');
 
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             match it.next() {
                 Some("(default)") => {}
@@ -84,8 +78,8 @@ impl Rustup {
                 _ => continue,
             }
 
-            let name = match name.find(consts::ARCH) {
-                Some(index) => name[..index].trim_matches('-'),
+            let name = match name.split_once(consts::ARCH) {
+                Some((name, _)) => name.trim_matches('-'),
                 None => continue,
             };
 

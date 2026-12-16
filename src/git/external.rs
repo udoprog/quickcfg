@@ -142,7 +142,7 @@ impl super::Git for External {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
         command.args(&["reset", "--hard", "FETCH_HEAD"]);
-        command.run_checked()
+        Ok(command.run_checked()?)
     }
 
     fn update(&self) -> Result<bool, Error> {

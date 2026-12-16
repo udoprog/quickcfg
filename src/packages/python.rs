@@ -1,9 +1,9 @@
 //! Packages abstraction for pip/pip3.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Pip {
@@ -22,15 +22,7 @@ impl Pip {
     pub fn test(&self) -> Result<bool, Error> {
         let mut command = self.command.clone();
         command.arg("--version");
-
-        match command.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        command.test()
     }
 
     /// List all the packages which are installed.
@@ -48,7 +40,9 @@ impl Pip {
             }
 
             let mut it = line.split(' ');
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             out.push(Package {
                 name: name.to_string(),
@@ -68,7 +62,7 @@ impl Pip {
         command.arg("install");
         command.arg("--user");
         command.args(packages);
-        command.run()?;
+        command.run_checked()?;
         Ok(())
     }
 }

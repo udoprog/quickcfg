@@ -1,7 +1,7 @@
 //! Packages abstraction for rustup components.
 
+use crate::error::Error;
 use crate::{packages::Package, rustup};
-use anyhow::Error;
 
 /// Packages abstraction for rustup components.
 #[derive(Debug)]

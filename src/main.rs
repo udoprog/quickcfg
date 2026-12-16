@@ -90,11 +90,13 @@ fn try_main() -> Result<(), Error> {
             log::LevelFilter::Info
         });
 
-        return self_update::run(self_update::SelfUpdate {
+        self_update::run(self_update::SelfUpdate {
             force: opts.force,
             plan: opts.dry_run(),
             live: !opts.non_interactive && std::io::stderr().is_terminal(),
-        });
+        })?;
+
+        return Ok(());
     }
 
     let root = opts.root(base_dirs.as_ref())?;

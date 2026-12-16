@@ -1,7 +1,8 @@
 //! Unix-specific implementations.
 
+use crate::error::{Message, Result};
 use crate::unit::{AddMode, Symlink};
-use anyhow::{Context, Result, anyhow};
+use because::Context as _;
 use std::borrow::Cow;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -29,12 +30,16 @@ pub fn add_mode(add_mode: &AddMode) -> Result<()> {
     use std::fs;
     use std::os::unix::fs::PermissionsExt;
 
-    let mut perm = add_mode.path.metadata()?.permissions();
+    let mut perm = add_mode
+        .path
+        .metadata()
+        .with_context(|| Message::ReadingMetadata(add_mode.path.clone()))?
+        .permissions();
     let mode = perm.mode() | add_mode.unix_mode();
     perm.set_mode(mode);
 
     fs::set_permissions(&add_mode.path, perm)
-        .with_context(|| anyhow!("failed to add mode: {}", add_mode.path.display()))?;
+        .with_context(|| Message::AddingMode(add_mode.path.clone()))?;
 
     Ok(())
 }
@@ -61,11 +66,10 @@ pub fn copy_permissions(from: &Path, to: &Path) -> Result<()> {
 
     let perm = from
         .metadata()
-        .with_context(|| anyhow!("failed to read metadata: {}", from.display()))?
+        .with_context(|| Message::ReadingMetadata(from.to_owned()))?
         .permissions();
 
-    fs::set_permissions(to, perm)
-        .with_context(|| anyhow!("failed to copy permissions: {}", to.display()))?;
+    fs::set_permissions(to, perm).with_context(|| Message::CopyingPermissions(to.to_owned()))?;
 
     Ok(())
 }
@@ -82,11 +86,14 @@ pub fn create_symlink(symlink: &Symlink) -> Result<()> {
 
     if remove {
         log::info!("re-linking {} to {}", path.display(), link.display());
-        fs::remove_file(path)?;
+        fs::remove_file(path).with_context(|| Message::Removing(path.clone()))?;
     } else {
         log::info!("linking {} to {}", path.display(), link.display());
     }
 
-    unix::fs::symlink(link, path)?;
+    unix::fs::symlink(link, path).with_context(|| Message::Linking {
+        path: path.clone(),
+        link: link.clone(),
+    })?;
     Ok(())
 }

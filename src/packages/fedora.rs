@@ -1,9 +1,9 @@
 //! Packages abstraction for Fedora.
 
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::ffi::OsStr;
-use std::io;
 
 #[derive(Debug)]
 pub struct Dnf {
@@ -24,15 +24,7 @@ impl Dnf {
     pub fn test(&self) -> Result<bool, Error> {
         let mut dnf = self.dnf.clone();
         dnf.arg("--version");
-
-        match dnf.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        dnf.test()
     }
 
     /// List all the packages which are installed.
@@ -64,11 +56,13 @@ impl Dnf {
             }
 
             let mut it = line.split(' ');
-            let name = it.next().ok_or_else(|| anyhow!("expected package name"))?;
+            let name = it
+                .next()
+                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
 
             let name = name
                 .split_once('.')
-                .ok_or_else(|| anyhow!("illegal name"))?
+                .with_context(|| Message::MissingArchitecture(name.to_owned()))?
                 .0;
 
             out.push(Package {

@@ -11,8 +11,8 @@ mod rustup_components;
 mod rustup_toolchains;
 mod winget;
 
+use crate::error::{Error, Message};
 use crate::facts::{self, Facts};
-use anyhow::{Error, bail};
 use log::warn;
 use std::fmt;
 use std::sync::Arc;
@@ -53,7 +53,7 @@ impl Provider {
             "winget" => test(winget::PackageManager::new()),
             "rust toolchains" => test(rustup_toolchains::PackageManager::new()),
             "rust components" => test(rustup_components::PackageManager::new()),
-            _ => bail!("No package manager provider for `{}`", name),
+            _ => Err(Message::UnknownPackageManager(name.to_owned()).into()),
         }
     }
 }
@@ -141,4 +141,18 @@ pub trait PackageManager: fmt::Debug + Sync + Send {
 
     /// Install the given packages.
     fn install_packages(&self, packages: &[String]) -> Result<(), Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Provider;
+
+    #[test]
+    fn unknown_package_manager() {
+        let Err(error) = <Provider as Default>::default().get("nope") else {
+            panic!("expected an error");
+        };
+
+        assert_eq!(error.to_string(), "no package manager named `nope`");
+    }
 }

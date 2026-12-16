@@ -1,7 +1,8 @@
 //! Packages abstraction for WinGet.
 
+use crate::error::Error;
 use crate::{command, os, packages::Package};
-use anyhow::Error;
+
 #[derive(Debug)]
 pub struct WinGet {
     winget: command::Command,
@@ -18,19 +19,9 @@ impl WinGet {
     /// Test that the command is available.
     #[cfg(windows)]
     pub fn test(&self) -> Result<bool, Error> {
-        use std::io;
-
         let mut winget = self.winget.clone();
         winget.arg("--version");
-
-        match winget.run() {
-            Ok(output) => Ok(output.status.success()),
-            Err(e) => match e.kind() {
-                // no such command.
-                io::ErrorKind::NotFound => Ok(false),
-                _ => Err(Error::from(e)),
-            },
-        }
+        winget.test()
     }
 
     /// NB: Only supported on Windows.
@@ -50,7 +41,7 @@ impl WinGet {
             winget.arg("install");
             winget.arg("-e");
             winget.arg(package.as_ref());
-            winget.run()?;
+            winget.run_checked()?;
         }
 
         Ok(())
@@ -59,9 +50,12 @@ impl WinGet {
     /// List all the packages which are installed.
     #[cfg(windows)]
     pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
+        use crate::error::Message;
+        use because::Context as _;
+
         let mut out = Vec::new();
 
-        for p in crate::ffi::win::msi::msi_enum_products()? {
+        for p in crate::ffi::win::msi::msi_enum_products().context(Message::ListingProducts)? {
             let mut it = p.name.split('.');
 
             match it.next_back() {
