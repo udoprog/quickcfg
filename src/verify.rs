@@ -11,6 +11,7 @@ use crate::unit::{self, Unit, UnitAllocator};
 use crate::{Config, Db, Dirs, FileSystem, Opts, Timestamp, git, hierarchy, packages};
 use anstyle::{AnsiColor, Style};
 use because::Context as _;
+use fanfare::Scope;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
@@ -28,6 +29,8 @@ pub struct Verify<'a> {
     /// The state database.
     pub db: &'a Db,
     pub opts: &'a Opts,
+    /// Where warnings are reported.
+    pub scope: &'a Scope,
 }
 
 /// Something which is not as recorded.
@@ -246,6 +249,7 @@ fn expected(
             now,
             opts: verify.opts,
             git_system: &*git_system,
+            scope: verify.scope,
         },
     )?;
 

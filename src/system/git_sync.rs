@@ -50,6 +50,7 @@ impl GitSync {
             now,
             opts,
             git_system,
+            scope,
             ..
         } = input;
 
@@ -79,7 +80,7 @@ impl GitSync {
         };
 
         if !git_system.test().context(Message::CheckingGit)? {
-            log::warn!("no working git command found");
+            scope.warning("no working git command found");
             return Ok(units);
         }
 

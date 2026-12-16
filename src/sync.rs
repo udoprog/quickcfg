@@ -1,6 +1,7 @@
 //! Synchronize the configuration repository with its upstream.
 
 use because::Context as _;
+use fanfare::Scope;
 use std::path::Path;
 
 use crate::error::{Message, Result};
@@ -22,6 +23,7 @@ pub struct Outcome {
 /// `.state/`. `pulled` is called once the checkout is up to date with the
 /// upstream, and `push` is only called if there are local commits left.
 pub fn run(
+    scope: &Scope,
     git: &dyn Git,
     pulled: impl FnOnce() -> Result<()>,
     push: impl FnOnce(&Path) -> Result<()>,
@@ -49,7 +51,7 @@ pub fn run(
             return Err(Message::RebaseConflict(paths.join("\n  ")).into());
         }
     } else if before.behind {
-        git.update()?;
+        git.update(scope)?;
     }
 
     let after = git.divergence()?;

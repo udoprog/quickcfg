@@ -3,6 +3,7 @@
 use because::Context as _;
 use clap::{Parser, Subcommand};
 use directories::BaseDirs;
+use fanfare::Scope;
 use std::path::PathBuf;
 
 use crate::error::{Message, Result};
@@ -86,12 +87,6 @@ pub enum PlanFormat {
     Dot,
 }
 
-/// Parse command-line options.
-pub fn opts() -> Result<Opts> {
-    let opts = Opts::parse();
-    Ok(opts)
-}
-
 impl Opts {
     /// Test if we should only plan, without changing anything.
     pub fn dry_run(&self) -> bool {
@@ -110,12 +105,14 @@ impl Opts {
     }
 
     /// Prompt for yes/no.
-    pub fn prompt(&self, question: &str, default: bool) -> Result<bool> {
+    pub fn prompt(&self, scope: &Scope, question: &str, default: bool) -> Result<bool> {
         use std::io::{self, Write};
 
         if self.non_interactive {
             return Ok(default);
         }
+
+        let _terminal = scope.interactive().reads_input();
 
         let stdin = io::stdin();
         let mut stdout = io::stdout();
@@ -145,12 +142,14 @@ impl Opts {
     }
 
     /// Prompt for input.
-    pub fn input(&self, prompt: &str) -> Result<Option<String>> {
+    pub fn input(&self, scope: &Scope, prompt: &str) -> Result<Option<String>> {
         use std::io::{self, Write};
 
         if self.non_interactive {
             return Ok(None);
         }
+
+        let _terminal = scope.interactive().reads_input();
 
         let stdin = io::stdin();
         let mut stdout = io::stdout();

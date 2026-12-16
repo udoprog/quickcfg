@@ -86,10 +86,10 @@ pub fn create_symlink(symlink: &Symlink) -> Result<()> {
     } = *symlink;
 
     if remove {
-        log::info!("re-linking {} to {}", path.display(), link.display());
+        log::debug!("re-linking {} to {}", path.display(), link.display());
         fs::remove_file(path).with_context(|| Message::Removing(path.clone()))?;
     } else {
-        log::info!("linking {} to {}", path.display(), link.display());
+        log::debug!("linking {} to {}", path.display(), link.display());
     }
 
     unix::fs::symlink(link, path).with_context(|| Message::Linking {

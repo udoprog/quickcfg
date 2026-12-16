@@ -1,6 +1,7 @@
-use anstyle::{AnsiColor, Style};
 use because::Context as _;
+use clap::Parser as _;
 use directories::BaseDirs;
+use fanfare::{App, Flags, Scope};
 
 use quickcfg::{
     Config, Db, Dirs, DiskState, Error, FileSystem, Legacy, Message, State, Timestamp, config,
@@ -9,81 +10,46 @@ use quickcfg::{
     git,
     hierarchy::{self, Data},
     migrate,
-    opts::{self, Action, Opts, PlanFormat},
+    opts::{Action, Opts, PlanFormat},
     packages,
     plan::{Plan, PlanInput, TextOptions},
-    progress::{self, Progress},
+    progress::Progress,
     self_update, stage, sync, system,
     unit::{SystemUnit, UnitAllocator, UnitInput},
     verify,
 };
 use std::collections::HashSet;
+use std::fmt;
 use std::fs;
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::time::Instant;
 
-const ERROR: Style = AnsiColor::Red.on_default().bold();
-const DIM: Style = Style::new().dimmed();
+fn main() -> ExitCode {
+    let opts = Opts::parse();
 
-/// Print an error to stderr, followed by everything which caused it.
-fn report_error(error: &Error) {
-    // There is nowhere left to report a failure to write to stderr.
-    let _ = write_error(&mut anstream::stderr().lock(), error);
+    // `--debug` has always shown everything which is logged.
+    let mut flags = Flags::default();
+    flags.trace = opts.debug;
+
+    let app = App::builder("qc").crates(["quickcfg"]).flags(flags).start();
+
+    app.run(|scope| try_main(scope, opts))
 }
 
-fn write_error(out: &mut dyn io::Write, error: &dyn std::error::Error) -> io::Result<()> {
-    writeln!(out, "{ERROR}Error:{ERROR:#} {error}")?;
-
-    let causes = std::iter::successors(error.source(), |e| e.source()).collect::<Vec<_>>();
-
-    if causes.is_empty() {
-        return Ok(());
-    }
-
-    writeln!(out, "\n{DIM}Caused by:{DIM:#}")?;
-
-    for (index, cause) in causes.iter().enumerate() {
-        let mut prefix = match causes.len() {
-            1 => String::from("    "),
-            _ => format!("    {index}: "),
-        };
-
-        // Causes such as the output of a command span several lines.
-        for line in cause.to_string().lines() {
-            writeln!(out, "{prefix}{line}")?;
-            prefix = " ".repeat(prefix.len());
-        }
-    }
-
-    Ok(())
-}
-
-fn main() {
-    use std::process;
-
-    if let Err(e) = try_main() {
-        report_error(&e);
-        process::exit(1);
+/// Report each failure as a step of its own, which failed with its error.
+fn report_failures<N>(scope: &Scope, failures: impl IntoIterator<Item = (N, Error)>)
+where
+    N: fmt::Display,
+{
+    for (name, error) in failures {
+        scope.step(name).fail_with(&error);
     }
 }
 
-fn try_main() -> Result<(), Error> {
-    let logger = pretty_env_logger::formatted_builder()
-        .parse_filters("trace")
-        .build();
-    progress::init_logger(Box::new(logger)).context(Message::SettingUpLogging)?;
-    log::set_max_level(log::LevelFilter::Trace);
-
+fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
     let base_dirs = BaseDirs::new();
-
-    let mut opts = opts::opts()?;
-
-    log::set_max_level(if opts.debug {
-        log::LevelFilter::Trace
-    } else {
-        log::LevelFilter::Info
-    });
 
     if let Some(Action::Edit { path }) = &opts.action {
         if opts.init.is_some() || opts.paths || opts.self_update || opts.dry_run() {
@@ -103,7 +69,10 @@ fn try_main() -> Result<(), Error> {
             None => vec![config_path],
         };
 
-        std::process::exit(edit::run(&files)?);
+        let terminal = scope.interactive();
+        let code = edit::run(&files)?;
+        drop(terminal);
+        return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
     }
 
     if let Some(Action::Sync) = &opts.action
@@ -135,7 +104,7 @@ fn try_main() -> Result<(), Error> {
             live: !opts.non_interactive && std::io::stderr().is_terminal(),
         })?;
 
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     let root = opts.root(base_dirs.as_ref())?;
@@ -151,15 +120,17 @@ fn try_main() -> Result<(), Error> {
         println!("Configuration File: {}", config_path.display());
         println!("State Database: {}", db_path.display());
         println!("State Dir: {}", state_dir.display());
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
-        return migrate::run(&root, m.dry_run || opts.dry_run());
+        migrate::run(&root, m.dry_run || opts.dry_run())?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Sync) = &opts.action {
-        return try_sync(&opts, &root);
+        try_sync(scope, &opts, &root)?;
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Verify) = &opts.action {
@@ -171,15 +142,18 @@ fn try_main() -> Result<(), Error> {
         let db = Db::snapshot(&db_path)?;
         let dirs = base_dirs.as_ref().map(Dirs::from);
 
-        return verify::run(
+        verify::run(
             verify::Verify {
                 root: &root,
                 dirs: dirs.as_ref(),
                 db: &db,
                 opts: &opts,
+                scope,
             },
             &mut anstream::AutoStream::auto(io::stdout().lock()),
-        );
+        )?;
+
+        return Ok(ExitCode::SUCCESS);
     }
 
     if opts.dry_run() && opts.init.is_some() {
@@ -190,17 +164,18 @@ fn try_main() -> Result<(), Error> {
         && !opts.dry_run()
         && opts.init.is_none()
         && opts.prompt(
+            scope,
             "No configuration directory, would you like to set it up?",
             true,
         )?
     {
-        opts.init = opts.input("[Git Repository]")?;
+        opts.init = opts.input(scope, "[Git Repository]")?;
     }
 
     let git_system = git::setup()?;
 
     if let Some(init) = opts.init.as_ref() {
-        log::info!("Initializing {} from {}", root.display(), init);
+        scope.note(format_args!("initializing {} from {init}", root.display()));
         try_init(&*git_system, init, &root)?;
     } else {
         log::trace!("Using config from {}", root.display());
@@ -213,13 +188,14 @@ fn try_main() -> Result<(), Error> {
     let config = Config::load(&root)?.unwrap_or_default();
     let now = Timestamp::now();
 
-    let Some(db) = open_db(&opts, &state_path, &state_dir, &db_path)? else {
-        return Ok(());
+    let Some(db) = open_db(scope, &opts, &state_path, &state_dir, &db_path)? else {
+        return Ok(ExitCode::SUCCESS);
     };
 
     let mut state = db.load()?.into_state(&config, now);
 
     let result = try_apply_config(
+        scope,
         &*git_system,
         &opts,
         &config,
@@ -230,22 +206,22 @@ fn try_main() -> Result<(), Error> {
         &mut state,
     );
 
-    if opts.dry_run() {
-        return result;
-    }
-
-    if let Some(serialized) = state.serialize() {
+    if !opts.dry_run()
+        && let Some(serialized) = state.serialize()
+    {
         log::trace!("Writing state: {}", db_path.display());
         db.save(&serialized)?;
     }
 
-    result
+    result?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Open the state database, importing any legacy state beside it.
 ///
 /// Returns `None` if the legacy state is invalid and the user wants to keep it.
 fn open_db(
+    scope: &Scope,
     opts: &Opts,
     state_path: &Path,
     state_dir: &Path,
@@ -268,10 +244,13 @@ fn open_db(
             log::trace!("Imported state: {}", state_path.display());
         }
         Legacy::Invalid(err) => {
-            log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
+            scope.warning(format_args!(
+                "invalid state file {}: {err}",
+                state_path.display()
+            ));
 
             if !opts.dry_run() {
-                if !opts.prompt("Remove it?", true)? {
+                if !opts.prompt(scope, "Remove it?", true)? {
                     return Ok(None);
                 }
 
@@ -288,7 +267,7 @@ fn open_db(
 ///
 /// The configuration is not loaded, so that a broken one can be fixed by
 /// pulling.
-fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
+fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
     if !root.is_dir() {
         return Err(Message::MissingRoot(root.to_owned()).into());
     }
@@ -303,6 +282,7 @@ fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
     let state_dir = root.join(".state");
 
     let Some(db) = open_db(
+        scope,
         opts,
         &root.join(".state.yml"),
         &state_dir,
@@ -320,16 +300,16 @@ fn try_sync(opts: &Opts, root: &Path) -> Result<(), Error> {
         db.save(&state)
     };
 
-    let outcome = sync::run(&*git, record, sync::push)?;
+    let outcome = sync::run(scope, &*git, record, sync::push)?;
 
-    match (outcome.updated, outcome.pushed) {
-        (false, false) => log::info!("Already up to date"),
-        (true, false) => log::info!("Updated from upstream"),
-        (false, true) => log::info!("Pushed local commits"),
-        (true, true) => log::info!("Updated from upstream and pushed local commits"),
-    }
+    scope.note(match (outcome.updated, outcome.pushed) {
+        (false, false) => "already up to date",
+        (true, false) => "updated from upstream",
+        (false, true) => "pushed local commits",
+        (true, true) => "updated from upstream and pushed local commits",
+    });
 
-    log::info!("Run `qc` to apply the configuration");
+    scope.hint("run `qc` to apply the configuration");
     Ok(())
 }
 
@@ -369,6 +349,7 @@ fn try_init(git_system: &dyn git::GitSystem, url: &str, root: &Path) -> Result<(
 #[allow(clippy::too_many_arguments)]
 /// Internal method to try to apply the given configuration.
 fn try_apply_config(
+    scope: &Scope,
     git_system: &dyn git::GitSystem,
     opts: &Opts,
     config: &Config,
@@ -383,14 +364,14 @@ fn try_apply_config(
         .context(Message::ConstructingThreadPool)?;
 
     if opts.dry_run() {
-        log::info!("Dry run: not checking for configuration updates");
-    } else if !try_update_config(git_system, opts, config, now, root, state)? {
+        scope.note("planning only: not checking for configuration updates");
+    } else if !try_update_config(scope, git_system, opts, config, now, root, state)? {
         // if we only want to run on updates, exit now.
         if opts.updates_only {
             return Ok(());
         }
     } else if opts.updates_only {
-        log::info!("Updated found, running...");
+        scope.note("configuration updated, applying it");
     }
 
     let facts = Facts::load().context(Message::LoadingFacts)?;
@@ -398,7 +379,7 @@ fn try_apply_config(
     let data = hierarchy::load(&config.hierarchy, root, &facts, environment)
         .with_context(|| Message::LoadingHierarchy(root.to_owned()))?;
 
-    let packages = packages::detect(&facts)?;
+    let packages = packages::detect(scope, &facts)?;
 
     let allocator = UnitAllocator::default();
 
@@ -422,6 +403,7 @@ fn try_apply_config(
                 now,
                 opts,
                 git_system,
+                scope,
             },
         )
     })?;
@@ -429,11 +411,7 @@ fn try_apply_config(
     file_system.validate()?;
 
     if !errors.is_empty() {
-        for e in errors {
-            log::error!("System failed: {}", e.system);
-            report_error(&e.error);
-        }
-
+        report_failures(scope, errors.into_iter().map(|e| (e.system, e.error)));
         return Err(Message::FailedSystems.into());
     }
 
@@ -455,20 +433,9 @@ fn try_apply_config(
 
     let live = !opts.non_interactive && std::io::stdout().is_terminal();
 
-    // Progress lines replace the info logged by each unit.
-    if !opts.debug {
-        log::set_max_level(log::LevelFilter::Warn);
-    }
-
-    let result = execute(
-        &pool, plan, live, config, now, &data, &packages, state, git_system,
-    );
-
-    if !opts.debug {
-        log::set_max_level(log::LevelFilter::Info);
-    }
-
-    result
+    execute(
+        scope, &pool, plan, live, config, now, &data, &packages, state, git_system,
+    )
 }
 
 /// Print the plan in the requested format.
@@ -506,6 +473,7 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
 /// A unit runs only once all of its dependencies have run successfully.
 #[allow(clippy::too_many_arguments)]
 fn execute(
+    scope: &Scope,
     pool: &rayon::ThreadPool,
     plan: Plan,
     live: bool,
@@ -580,6 +548,7 @@ fn execute(
                         state: &mut s,
                         now,
                         git_system,
+                        scope,
                     })
                 });
 
@@ -603,6 +572,7 @@ fn execute(
                                 state: &mut s,
                                 now,
                                 git_system,
+                                scope,
                             })
                         });
 
@@ -638,10 +608,12 @@ fn execute(
     progress.finish();
 
     if !errors.is_empty() {
-        for (i, (unit, e)) in errors.into_iter().enumerate() {
-            log::error!("{:2}: {}", i, unit);
-            report_error(&e);
-        }
+        report_failures(
+            scope,
+            errors
+                .into_iter()
+                .map(|(unit, e)| (unit.unit().to_string(), e)),
+        );
 
         return Err(Message::FailedUnits.into());
     }
@@ -667,6 +639,7 @@ fn execute(
 ///
 /// Returns `true` if we have successfully downloaded a new update. `false` otherwise.
 fn try_update_config(
+    scope: &Scope,
     git_system: &dyn git::GitSystem,
     opts: &Opts,
     config: &Config,
@@ -683,22 +656,22 @@ fn try_update_config(
             return Ok(false);
         }
 
-        log::info!("{}s since last git update...", duration.as_secs());
+        log::debug!("{}s since last git update", duration.as_secs());
     };
 
-    if !opts.prompt("Do you want to check for updates?", true)? {
+    if !opts.prompt(scope, "Do you want to check for updates?", true)? {
         return Ok(false);
     }
 
     if !git_system.test()? {
-        log::warn!("no working git command found");
+        scope.warning("no working git command found");
         state.touch("git");
         return Ok(false);
     }
 
     let git = git_system.open(root)?;
 
-    if !git.needs_update()? {
+    if !git.needs_update(scope)? {
         state.touch("git");
         return Ok(false);
     }
@@ -707,7 +680,7 @@ fn try_update_config(
         git.force_update()?;
         true
     } else {
-        git.update()?
+        git.update(scope)?
     };
 
     state.touch("git");
@@ -716,46 +689,37 @@ fn try_update_config(
 
 #[cfg(test)]
 mod tests {
-    use super::write_error;
-
-    #[derive(Debug)]
-    struct Failure(&'static str, Option<Box<Failure>>);
-
-    impl std::fmt::Display for Failure {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            f.write_str(self.0)
-        }
-    }
-
-    impl std::error::Error for Failure {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-            self.1
-                .as_deref()
-                .map(|e| e as &(dyn std::error::Error + 'static))
-        }
-    }
-
-    fn written(error: &Failure) -> String {
-        let mut out = anstream::StripStream::new(Vec::new());
-        write_error(&mut out, error).unwrap();
-        String::from_utf8(out.into_inner()).unwrap()
-    }
+    use super::report_failures;
+    use because::Context as _;
+    use fanfare::testing::{Outcome, Recorder};
+    use quickcfg::{Error, Message};
+    use std::io;
 
     #[test]
-    fn errors_are_written_with_their_causes() {
-        let leaf = |message| Failure(message, None);
-        let caused = |message, cause| Failure(message, Some(Box::new(cause)));
+    fn failures_are_steps_with_their_causes() {
+        let recorder = Recorder::new();
 
-        assert_eq!(written(&leaf("top")), "Error: top\n");
+        let failures = [
+            (
+                "a",
+                Err::<(), _>(io::Error::other("busy"))
+                    .context(Message::Removing("/a".into()))
+                    .unwrap_err(),
+            ),
+            ("b", Error::from(Message::FailedUnits)),
+        ];
 
-        assert_eq!(
-            written(&caused("top", leaf("root"))),
-            "Error: top\n\nCaused by:\n    root\n"
-        );
+        report_failures(&recorder, failures);
+        let described = recorder.end();
 
-        assert_eq!(
-            written(&caused("top", caused("middle", leaf("root\nstderr")))),
-            "Error: top\n\nCaused by:\n    0: middle\n    1: root\n       stderr\n"
-        );
+        let a = described.task("a");
+        assert_eq!(a.outcome(), Outcome::Failed);
+        assert_eq!(a.error(), Some("removing /a"));
+        assert_eq!(a.causes(), ["busy"]);
+
+        let b = described.task("b");
+        assert_eq!(b.outcome(), Outcome::Failed);
+        assert_eq!(b.error(), Some("failed to run all units"));
+        assert!(b.causes().is_empty());
     }
 }

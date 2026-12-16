@@ -2,6 +2,7 @@
 
 use crate::error::{Cause, Error, Message, Result};
 use because::Context as _;
+use fanfare::Scope;
 use gix::ObjectId;
 use gix::bstr::{BStr, BString, ByteSlice};
 use gix::index::entry::{Flags, Mode};
@@ -268,14 +269,14 @@ impl Gix {
         Ok(())
     }
 
-    fn try_needs_update(&self) -> Result<bool, Cause> {
+    fn try_needs_update(&self, scope: &Scope) -> Result<bool, Cause> {
         let remote = match self.repo.try_find_remote("origin") {
             Some(remote) => remote?,
             None => {
-                log::warn!(
+                scope.warning(format_args!(
                     "{}: no `origin` remote, not checking for updates",
                     self.path.display()
-                );
+                ));
                 return Ok(false);
             }
         };
@@ -305,7 +306,7 @@ impl Gix {
         self.checkout(self.fetched()?, Checkout::Force)
     }
 
-    fn try_update(&self) -> Result<bool, Cause> {
+    fn try_update(&self, scope: &Scope) -> Result<bool, Cause> {
         let fetched = self.fetched()?;
         let head = self.repo.head_id()?.detach();
 
@@ -320,10 +321,12 @@ impl Gix {
         }
 
         if base != Some(head) {
-            log::warn!(
-                "{}: local branch has diverged from `origin`, not updating (use --force to reset to the remote)",
-                self.path.display()
-            );
+            scope
+                .warning(format_args!(
+                    "{}: local branch has diverged from `origin`, not updating",
+                    self.path.display()
+                ))
+                .hint("use --force to reset it to the remote");
             return Ok(false);
         }
 
@@ -403,8 +406,8 @@ impl super::Git for Gix {
         &self.path
     }
 
-    fn needs_update(&self) -> Result<bool> {
-        self.try_needs_update()
+    fn needs_update(&self, scope: &Scope) -> Result<bool> {
+        self.try_needs_update(scope)
             .with_context(|| Message::CheckingRepository(self.path.clone()))
     }
 
@@ -418,8 +421,8 @@ impl super::Git for Gix {
             .with_context(|| Message::UpdatingRepository(self.path.clone()))
     }
 
-    fn update(&self) -> Result<bool> {
-        self.try_update()
+    fn update(&self, scope: &Scope) -> Result<bool> {
+        self.try_update(scope)
             .with_context(|| Message::UpdatingRepository(self.path.clone()))
     }
 
@@ -511,6 +514,7 @@ fn remove_file(workdir: &Path, path: &BStr) -> Result<(), Cause> {
 mod tests {
     use super::super::GitSystem as _;
     use super::*;
+    use fanfare::testing::Recorder;
     use gix::object::tree::EntryKind;
 
     /// A bare repository standing in for `origin`.
@@ -596,6 +600,7 @@ mod tests {
 
     #[test]
     fn up_to_date() {
+        let scope = Recorder::new();
         let dir = tempfile::tempdir().unwrap();
         let remote = Remote::new(&dir.path().join("remote"));
         remote.commit(&[("a.txt", "a")], &[]);
@@ -604,12 +609,13 @@ mod tests {
         GitSystem::new().clone(&remote.url(), &local).unwrap();
 
         let git = GitSystem::new().open(&local).unwrap();
-        assert!(!git.needs_update().unwrap());
-        assert!(!git.update().unwrap());
+        assert!(!git.needs_update(&scope).unwrap());
+        assert!(!git.update(&scope).unwrap());
     }
 
     #[test]
     fn fast_forward() {
+        let scope = Recorder::new();
         let dir = tempfile::tempdir().unwrap();
         let remote = Remote::new(&dir.path().join("remote"));
         remote.commit(
@@ -626,8 +632,8 @@ mod tests {
         let second = remote.commit(&[("a.txt", "a2"), ("new/b.txt", "b")], &["gone"]);
 
         let git = GitSystem::new().open(&local).unwrap();
-        assert!(git.needs_update().unwrap());
-        assert!(git.update().unwrap());
+        assert!(git.needs_update(&scope).unwrap());
+        assert!(git.update(&scope).unwrap());
 
         assert_eq!(head(&local), second);
         assert_eq!(read(&local.join("a.txt")), "a2");
@@ -638,11 +644,12 @@ mod tests {
         std::fs::write(local.join("same.txt"), "s").unwrap();
         let git = GitSystem::new().open(&local).unwrap();
         assert!(git.is_fresh().unwrap());
-        assert!(!git.needs_update().unwrap());
+        assert!(!git.needs_update(&scope).unwrap());
     }
 
     #[test]
     fn update_refuses_to_overwrite_local_changes() {
+        let scope = Recorder::new();
         let dir = tempfile::tempdir().unwrap();
         let remote = Remote::new(&dir.path().join("remote"));
         let first = remote.commit(&[("a.txt", "a")], &[]);
@@ -655,8 +662,8 @@ mod tests {
 
         let git = GitSystem::new().open(&local).unwrap();
         assert!(!git.is_fresh().unwrap());
-        assert!(git.needs_update().unwrap());
-        assert!(git.update().is_err());
+        assert!(git.needs_update(&scope).unwrap());
+        assert!(git.update(&scope).is_err());
         assert_eq!(head(&local), first);
         assert_eq!(read(&local.join("a.txt")), "local");
 
@@ -668,6 +675,7 @@ mod tests {
 
     #[test]
     fn local_commits_are_not_updated() {
+        let scope = Recorder::new();
         let dir = tempfile::tempdir().unwrap();
         let remote = Remote::new(&dir.path().join("remote"));
         remote.commit(&[("a.txt", "a")], &[]);
@@ -678,23 +686,38 @@ mod tests {
         // Ahead of the remote.
         let ahead = commit(&gix::open(&local).unwrap(), &[], &[]);
         let git = GitSystem::new().open(&local).unwrap();
-        assert!(!git.needs_update().unwrap());
+        assert!(!git.needs_update(&scope).unwrap());
 
         // Diverged from the remote.
         remote.commit(&[("b.txt", "b")], &[]);
         let git = GitSystem::new().open(&local).unwrap();
-        assert!(git.needs_update().unwrap());
-        assert!(!git.update().unwrap());
+        assert!(git.needs_update(&scope).unwrap());
+        assert!(!git.update(&scope).unwrap());
         assert_eq!(head(&local), ahead);
+
+        let described = scope.end();
+        let warnings = described.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message().contains("diverged"));
+        assert_eq!(
+            warnings[0].hints(),
+            ["use --force to reset it to the remote"]
+        );
     }
 
     #[test]
     fn no_origin() {
+        let scope = Recorder::new();
         let dir = tempfile::tempdir().unwrap();
         let repo = gix::init(dir.path()).unwrap();
         commit(&repo, &[("a.txt", "a")], &[]);
 
         let git = GitSystem::new().open(dir.path()).unwrap();
-        assert!(!git.needs_update().unwrap());
+        assert!(!git.needs_update(&scope).unwrap());
+
+        let described = scope.end();
+        let warnings = described.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message().contains("no `origin` remote"));
     }
 }

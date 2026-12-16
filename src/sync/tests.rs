@@ -1,4 +1,5 @@
 use super::*;
+use fanfare::testing::Recorder;
 use std::cell::Cell;
 use std::fs;
 use std::path::PathBuf;
@@ -91,6 +92,7 @@ impl Repos {
         let pushed = Cell::new(false);
 
         let outcome = run(
+            &Recorder::new(),
             &*git,
             || {
                 pulled.set(true);

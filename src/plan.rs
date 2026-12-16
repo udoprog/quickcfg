@@ -16,6 +16,7 @@ use crate::{
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
 use because::Context as _;
+use fanfare::Scope;
 use relative_path::RelativePathBuf;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -53,6 +54,8 @@ where
     pub now: Timestamp,
     pub opts: &'a Opts,
     pub git_system: &'a dyn git::GitSystem,
+    /// Where warnings are reported.
+    pub scope: &'a Scope,
 }
 
 /// A system as planned.
@@ -115,6 +118,7 @@ impl Plan {
                     now: input.now,
                     opts: input.opts,
                     git_system: input.git_system,
+                    scope: input.scope,
                     unchanged: &unchanged,
                 })?;
 
@@ -363,10 +367,10 @@ where
     E: e::Environment,
 {
     let (Some(uri), Some(text)) = (uri(path, input.dirs), path.to_str()) else {
-        log::warn!(
-            "Not recording a path which is not UTF-8: {}",
+        input.scope.warning(format_args!(
+            "not recording a path which is not UTF-8: {}",
             path.display()
-        );
+        ));
         return None;
     };
 

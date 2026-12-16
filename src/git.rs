@@ -3,6 +3,7 @@
 use crate::error::{Message, Result};
 use crate::{Command, os};
 use because::Context as _;
+use fanfare::Scope;
 use std::fmt;
 use std::path::Path;
 
@@ -49,9 +50,9 @@ pub trait Git: Send + fmt::Debug {
     /// Fetch the current branch from `origin` and check if the repo needs to
     /// be updated.
     ///
-    /// A repository without an `origin` remote is reported with a warning and
-    /// never needs an update.
-    fn needs_update(&self) -> Result<bool>;
+    /// A repository without an `origin` remote is reported with a warning to
+    /// `scope` and never needs an update.
+    fn needs_update(&self, scope: &Scope) -> Result<bool>;
 
     /// Check if the local repository has not been modified without comitting.
     fn is_fresh(&self) -> Result<bool>;
@@ -62,9 +63,9 @@ pub trait Git: Send + fmt::Debug {
     /// Fast-forward the repo to what was fetched by [`Git::needs_update`].
     ///
     /// If the local branch has diverged from the remote no merge is attempted,
-    /// a warning is logged instead and `false` is returned. Returns `true` if
-    /// HEAD was moved.
-    fn update(&self) -> Result<bool>;
+    /// a warning is reported to `scope` instead and `false` is returned.
+    /// Returns `true` if HEAD was moved.
+    fn update(&self, scope: &Scope) -> Result<bool>;
 
     /// Paths with uncommitted changes, including untracked files which are not
     /// ignored.

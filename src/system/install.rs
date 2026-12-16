@@ -37,6 +37,7 @@ impl Install {
             allocator,
             state,
             opts,
+            scope,
             ..
         } = input;
 
@@ -72,10 +73,10 @@ impl Install {
             Some(id) => id,
             None => {
                 if !all_packages.is_empty() {
-                    log::warn!(
-                        "Cannot install {} package(s) from `{key}`: no primary package manager found",
+                    scope.warning(format_args!(
+                        "cannot install {} package(s) from `{key}`: no primary package manager found",
                         all_packages.len()
-                    );
+                    ));
                 }
 
                 return Ok(units);
@@ -95,15 +96,15 @@ impl Install {
                 // no package manager.
                 if !all_packages.is_empty() {
                     match provider {
-                        Some(provider) => log::warn!(
-                            "Cannot install {} package(s) from `{key}`: no package manager for provider `{provider}` found",
+                        Some(provider) => scope.warning(format_args!(
+                            "cannot install {} package(s) from `{key}`: no package manager for provider `{provider}` found",
                             all_packages.len()
-                        ),
-                        None => log::warn!(
-                            "Cannot install {} package(s) from `{key}`: no primary package manager found",
+                        )),
+                        None => scope.warning(format_args!(
+                            "cannot install {} package(s) from `{key}`: no primary package manager found",
                             all_packages.len()
-                        ),
-                    }
+                        )),
+                    };
                 }
 
                 return Ok(units);

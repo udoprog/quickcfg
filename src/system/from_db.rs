@@ -6,6 +6,7 @@ use crate::{
     unit,
 };
 use because::Context as _;
+use fanfare::{Diagnostic, Scope};
 use serde::Deserialize as _;
 use std::fmt;
 
@@ -27,7 +28,7 @@ impl FromDb {
     /// For compatibility with configurations written against the old lookup,
     /// which read the key named by `system`, fall back to that key if `key` is
     /// not present in the hierarchy.
-    fn load(&self, data: &Data) -> Result<Vec<Table>> {
+    fn load(&self, scope: &Scope, data: &Data) -> Result<Vec<Table>> {
         let systems = data.load_array::<Table>(&self.key)?;
 
         if !systems.is_empty() || self.key == self.system {
@@ -37,13 +38,14 @@ impl FromDb {
         let fallback = data.load_array::<Table>(&self.system)?;
 
         if !fallback.is_empty() {
-            log::warn!(
-                "from-db: hierarchy key `{}` not found, falling back to `{}` (the `system` name); \
-                 this fallback is deprecated, put the list under `{}`",
-                self.key,
-                self.system,
-                self.key
-            );
+            let diagnostic = Diagnostic::warning(format_args!(
+                "from-db: hierarchy key `{}` not found, falling back to `{}` (the `system` name)",
+                self.key, self.system
+            ))
+            .note("this fallback is deprecated")
+            .hint(format_args!("put the list under `{}`", self.key));
+
+            scope.emit(diagnostic);
         }
 
         Ok(fallback)
@@ -55,7 +57,10 @@ impl FromDb {
         E: Copy + e::Environment,
     {
         let SystemInput {
-            allocator, data, ..
+            allocator,
+            data,
+            scope,
+            ..
         } = input;
 
         let mut unit = allocator.unit(unit::FromDb {
@@ -63,7 +68,7 @@ impl FromDb {
             key: self.key.clone(),
         });
 
-        let systems = self.load(data)?;
+        let systems = self.load(scope, data)?;
         let mut out = Vec::new();
 
         for mut system in systems {
@@ -115,6 +120,7 @@ impl fmt::Display for FromDb {
 mod tests {
     use super::FromDb;
     use crate::hierarchy::Data;
+    use fanfare::testing::Recorder;
 
     fn data(toml: &str) -> Data {
         Data::new(None, vec![toml::from_str(toml).unwrap()])
@@ -134,15 +140,27 @@ mod tests {
         let d = data(
             "[[my-repos]]\npath = \"a\"\nremote = \"b\"\n\n[[git-sync]]\npath = \"c\"\nremote = \"d\"\n",
         );
-        let l = from_db().load(&d).unwrap();
+        let recorder = Recorder::new();
+        let l = from_db().load(&recorder, &d).unwrap();
         assert_eq!(1, l.len());
         assert_eq!("a", l[0].get("path").unwrap().as_str().unwrap());
+        assert!(recorder.end().diagnostics().is_empty());
     }
 
     #[test]
     fn falls_back_to_system() {
         let d = data("[[git-sync]]\npath = \"c\"\nremote = \"d\"\n");
-        let l = from_db().load(&d).unwrap();
+        let recorder = Recorder::new();
+        let l = from_db().load(&recorder, &d).unwrap();
         assert_eq!("c", l[0].get("path").unwrap().as_str().unwrap());
+
+        let described = recorder.end();
+        let diagnostics = described.diagnostics();
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .message()
+                .contains("falling back to `git-sync`")
+        );
     }
 }

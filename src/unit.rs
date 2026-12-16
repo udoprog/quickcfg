@@ -10,6 +10,7 @@ use crate::{
     state::{FileKind, FileRecord, State},
 };
 use because::Context as _;
+use fanfare::Scope;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -64,6 +65,8 @@ pub struct UnitInput<'a, 's> {
     pub now: Timestamp,
     /// Current git system.
     pub git_system: &'a dyn GitSystem,
+    /// Where warnings are reported.
+    pub scope: &'a Scope,
 }
 
 /// What a unit's apply returns: `bool` for one which might leave its file as
@@ -108,14 +111,12 @@ macro_rules! unit {
             pub fn apply(&self, input: UnitInput) -> Result<bool, Error> {
                 use self::Unit::*;
 
-                let res = match *self {
+                match *self {
                     // do nothing.
                     System => Ok(true),
                     // do something.
                     $($name(ref unit) => unit.apply(input).map(Outcome::written),)*
-                };
-
-                res.with_context(|| Message::RunningUnit(self.to_string()))
+                }
             }
         }
 
@@ -209,6 +210,7 @@ impl SystemUnit {
             state,
             now,
             git_system,
+            scope,
         } = input;
 
         let written = self.unit.apply(UnitInput {
@@ -218,6 +220,7 @@ impl SystemUnit {
             state: &mut *state,
             now,
             git_system,
+            scope,
         })?;
 
         if let Some((uri, file)) = self.record.as_deref().filter(|_| written) {
@@ -335,7 +338,7 @@ impl CreateDir {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
         use std::fs;
         let CreateDir(dir) = self;
-        log::info!("creating dir: {}", dir.display());
+        log::debug!("creating dir: {}", dir.display());
         fs::create_dir(dir).with_context(|| Message::CreatingDirectory(dir.clone()))?;
         Ok(())
     }
@@ -366,7 +369,7 @@ impl Remove {
         use std::{fs, io};
 
         let path = self.path();
-        log::info!("removing {}", path.display());
+        log::debug!("removing {}", path.display());
 
         let result = match self.file.kind {
             FileKind::Directory => fs::remove_dir(path),
@@ -381,7 +384,10 @@ impl Remove {
         match result {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) if e.kind() == io::ErrorKind::DirectoryNotEmpty => {
-                log::warn!("not removing {}: no longer empty", path.display());
+                input.scope.warning(format_args!(
+                    "not removing {}: no longer empty",
+                    path.display()
+                ));
             }
             result => result.with_context(|| Message::Removing(path.to_owned()))?,
         }
@@ -440,7 +446,7 @@ impl CopyFile {
             ..
         } = *self;
 
-        log::info!("{} -> {}", from.display(), to.display());
+        log::debug!("{} -> {}", from.display(), to.display());
         // NB: copies the permission bits along with the contents.
         fs::copy(from, to).with_context(|| Message::Copying {
             from: from.clone(),
@@ -579,7 +585,7 @@ impl CopyTemplate {
 
         if to_exists && read_state.is_hash_fresh(&id, hash)? {
             // Nothing about the template would change, only update the modified time of the file.
-            log::info!("touching {}", to.display());
+            log::debug!("touching {}", to.display());
             // permissions might still have drifted, so re-sync them.
             os::copy_permissions(from, to)?;
             FileSystem::touch(to, from_modified)?;
@@ -588,7 +594,7 @@ impl CopyTemplate {
 
         let out = Self::render(from, &content, &data)?;
 
-        log::info!("{} -> {} (template)", from.display(), to.display());
+        log::debug!("{} -> {} (template)", from.display(), to.display());
         File::create(to)
             .and_then(|mut file| file.write_all(&out))
             .with_context(|| Message::Writing(to.clone()))?;
@@ -629,7 +635,7 @@ impl fmt::Display for WriteTemplate {
 
 impl WriteTemplate {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        log::info!(
+        log::debug!(
             "{} -> {} (template)",
             self.from.display(),
             self.to.display()
@@ -663,7 +669,7 @@ impl fmt::Display for WriteFile {
 
 impl WriteFile {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        log::info!("write {}", self.to.display());
+        log::debug!("write {}", self.to.display());
         std::fs::write(&self.to, &self.content).with_context(|| Message::Writing(self.to.clone()))
     }
 }
@@ -701,7 +707,7 @@ impl CopyPermissions {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
         let CopyPermissions { ref from, ref to } = *self;
 
-        log::info!("{} -> {} (permissions)", from.display(), to.display());
+        log::debug!("{} -> {} (permissions)", from.display(), to.display());
         os::copy_permissions(from, to)
     }
 }
@@ -793,7 +799,7 @@ impl Install {
 
         if !to_install.is_empty() {
             let names = to_install.join(", ");
-            log::info!("Installing packages for `{}`: {}", id, names);
+            log::debug!("Installing packages for `{}`: {}", id, names);
             package_manager.install_packages(to_install)?;
         }
 
@@ -1002,9 +1008,9 @@ impl RunOnce {
         } = *self;
 
         if self.args.is_empty() {
-            log::info!("running: {}", path.display());
+            log::debug!("running: {}", path.display());
         } else {
-            log::info!("running: {} {}", path.display(), self.args.join(" "));
+            log::debug!("running: {} {}", path.display(), self.args.join(" "));
         }
 
         let status = run_command(path, root, shell, args)
@@ -1120,7 +1126,7 @@ impl GitClone {
             ref path,
         } = *self;
 
-        log::info!("Cloning `{}` into `{}`", remote, path.display());
+        log::debug!("Cloning `{}` into `{}`", remote, path.display());
         GitSystem::clone(git_system, remote, path)?;
         state.touch(id);
         Ok(())
@@ -1154,7 +1160,10 @@ impl GitUpdate {
     /// Apply the unit.
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let UnitInput {
-            state, git_system, ..
+            state,
+            git_system,
+            scope,
+            ..
         } = input;
 
         let GitUpdate {
@@ -1165,13 +1174,13 @@ impl GitUpdate {
 
         let git = git_system.open(path)?;
 
-        if git.needs_update()? {
+        if git.needs_update(scope)? {
             if force {
-                log::info!("Force updating `{}`", git.path().display());
+                log::debug!("Force updating `{}`", git.path().display());
                 git.force_update()?;
             } else {
-                log::info!("Updating `{}`", git.path().display());
-                git.update()?;
+                log::debug!("Updating `{}`", git.path().display());
+                git.update(scope)?;
             }
         }
 

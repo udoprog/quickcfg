@@ -19,38 +19,6 @@ const SLOWEST: usize = 3;
 /// Units faster than this are not worth listing as slow.
 const SLOW: Duration = Duration::from_millis(10);
 
-/// The live view the logger has to step around, if any.
-static ACTIVE: Mutex<Option<MultiProgress>> = Mutex::new(None);
-
-/// A logger which hides the live view while it writes.
-struct Logger {
-    inner: Box<dyn log::Log>,
-}
-
-impl log::Log for Logger {
-    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        self.inner.enabled(metadata)
-    }
-
-    fn log(&self, record: &log::Record<'_>) {
-        let active = ACTIVE.lock().ok().and_then(|a| a.clone());
-
-        match active {
-            Some(multi) => multi.suspend(|| self.inner.log(record)),
-            None => self.inner.log(record),
-        }
-    }
-
-    fn flush(&self) {
-        self.inner.flush();
-    }
-}
-
-/// Install the given logger so that it cooperates with the live view.
-pub fn init_logger(inner: Box<dyn log::Log>) -> Result<(), log::SetLoggerError> {
-    log::set_boxed_logger(Box::new(Logger { inner }))
-}
-
 /// How a unit ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
@@ -118,10 +86,6 @@ impl Progress {
 
             let total = multi.add(total);
             total.enable_steady_tick(Duration::from_millis(100));
-
-            if let Ok(mut active) = ACTIVE.lock() {
-                *active = Some(multi.clone());
-            }
 
             Live {
                 multi,
@@ -285,10 +249,6 @@ impl Progress {
         if let Some(live) = &self.live {
             live.total.finish_and_clear();
             let _ = live.multi.clear();
-
-            if let Ok(mut active) = ACTIVE.lock() {
-                *active = None;
-            }
         }
 
         let elapsed = self.started.elapsed();

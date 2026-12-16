@@ -68,10 +68,6 @@ pub enum Message {
     CheckingRelease,
     #[message("installing qc {0}")]
     InstallingRelease(String),
-    #[message("planning system: {0}")]
-    PlanningSystem(String),
-    #[message("running unit: {0}")]
-    RunningUnit(String),
     #[message("lock poisoned")]
     LockPoisoned,
     #[message("multiple systems modify path `{0}` in different ways")]
@@ -312,8 +308,6 @@ pub enum Message {
     TimestampOutOfRange(i64),
     #[message("converting a timestamp to milliseconds")]
     ConvertingTimestamp,
-    #[message("setting up logging")]
-    SettingUpLogging,
     #[message("`qc edit` cannot be combined with --init, --paths, --self-update or --plan")]
     EditOptions,
     #[message(
@@ -365,7 +359,6 @@ enum Source {
     Var(VarError),
     Jinja(Jinja),
     TryFromInt(TryFromIntError),
-    Logger(log::SetLoggerError),
     ThreadPool(rayon::ThreadPoolBuildError),
     Json(serde_json::Error),
     Sqll(sqll::Error),

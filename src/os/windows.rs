@@ -80,10 +80,10 @@ pub fn create_symlink(symlink: &Symlink) -> Result<(), Error> {
     } = *symlink;
 
     if remove {
-        log::info!("re-linking {} to {}", path.display(), link.display());
+        log::debug!("re-linking {} to {}", path.display(), link.display());
         fs::remove_file(path).with_context(|| Message::Removing(path.clone()))?;
     } else {
-        log::info!("linking {} to {}", path.display(), link.display());
+        log::debug!("linking {} to {}", path.display(), link.display());
     }
 
     if path.is_file() {

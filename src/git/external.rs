@@ -1,6 +1,7 @@
 use crate::error::{Message, Result};
 use crate::{command, os};
 use because::Context as _;
+use fanfare::Scope;
 use std::path::{Path, PathBuf};
 
 pub struct GitSystem {
@@ -107,12 +108,12 @@ impl External {
         Ok(command.run_stdout()?.trim().to_string())
     }
 
-    fn try_needs_update(&self) -> Result<bool> {
+    fn try_needs_update(&self, scope: &Scope) -> Result<bool> {
         if !self.has_origin()? {
-            log::warn!(
+            scope.warning(format_args!(
                 "{}: no `origin` remote, not checking for updates",
                 self.path.display()
-            );
+            ));
             return Ok(false);
         }
 
@@ -148,7 +149,7 @@ impl External {
         command.run_checked()
     }
 
-    fn try_update(&self) -> Result<bool> {
+    fn try_update(&self, scope: &Scope) -> Result<bool> {
         let head = self.rev_parse("HEAD")?;
         let fetch_head = self.rev_parse("FETCH_HEAD")?;
 
@@ -163,10 +164,12 @@ impl External {
         }
 
         if base != head {
-            log::warn!(
-                "{}: local branch has diverged from `origin`, not updating (use --force to reset to the remote)",
-                self.path.display()
-            );
+            scope
+                .warning(format_args!(
+                    "{}: local branch has diverged from `origin`, not updating",
+                    self.path.display()
+                ))
+                .hint("use --force to reset it to the remote");
             return Ok(false);
         }
 
@@ -260,8 +263,8 @@ impl super::Git for External {
         &self.path
     }
 
-    fn needs_update(&self) -> Result<bool> {
-        self.try_needs_update()
+    fn needs_update(&self, scope: &Scope) -> Result<bool> {
+        self.try_needs_update(scope)
             .with_context(|| Message::CheckingRepository(self.path.clone()))
     }
 
@@ -275,8 +278,8 @@ impl super::Git for External {
             .with_context(|| Message::UpdatingRepository(self.path.clone()))
     }
 
-    fn update(&self) -> Result<bool> {
-        self.try_update()
+    fn update(&self, scope: &Scope) -> Result<bool> {
+        self.try_update(scope)
             .with_context(|| Message::UpdatingRepository(self.path.clone()))
     }
 

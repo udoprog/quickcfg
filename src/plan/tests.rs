@@ -3,6 +3,7 @@ use crate::state::FileKind;
 use crate::unit::UnitInput;
 use crate::{Config, Db, Dirs};
 use clap::Parser;
+use fanfare::testing::Recorder;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -71,6 +72,7 @@ fn build_in(
             now: state.now,
             opts: &opts,
             git_system: &*git_system,
+            scope: &Recorder::new(),
         },
     )
     .unwrap();
@@ -156,6 +158,7 @@ fn try_run_in(
                 state: &mut s,
                 now: state.now,
                 git_system: &*git_system,
+                scope: &Recorder::new(),
             })
             .unwrap();
 

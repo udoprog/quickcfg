@@ -7,6 +7,7 @@ use crate::{
     git, packages,
     state::{FileKind, State},
 };
+use fanfare::Scope;
 use serde::Deserialize;
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
@@ -83,14 +84,11 @@ macro_rules! system_impl {
             where
                 E: Copy + $crate::environment::Environment,
             {
-                use because::Context as _;
                 use self::System::*;
 
-                let res = match self {
+                match self {
                     $($name(system) => system.apply(input),)*
-                };
-
-                res.with_context(|| $crate::error::Message::PlanningSystem(self.to_string()))
+                }
             }
         }
 
@@ -215,6 +213,8 @@ where
     pub opts: &'a Opts,
     /// The current git system.
     pub git_system: &'a dyn git::GitSystem,
+    /// Where warnings are reported.
+    pub scope: &'a Scope,
     /// Paths the system manages which are already up to date.
     pub unchanged: &'a Mutex<Vec<Unchanged>>,
 }

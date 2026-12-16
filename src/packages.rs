@@ -13,7 +13,7 @@ mod winget;
 
 use crate::error::{Error, Message};
 use crate::facts::{self, Facts};
-use log::warn;
+use fanfare::Scope;
 use std::fmt;
 use std::sync::Arc;
 
@@ -59,18 +59,18 @@ impl Provider {
 }
 
 /// Detect which package provider to use.
-pub fn detect(facts: &Facts) -> Result<Provider, Error> {
-    let default = if let Some(default) = by_distro(facts)? {
+pub fn detect(scope: &Scope, facts: &Facts) -> Result<Provider, Error> {
+    let default = if let Some(default) = by_distro(scope, facts)? {
         Some(default)
     } else {
-        by_os(facts)?
+        by_os(scope, facts)?
     };
 
     Ok(Provider { default })
 }
 
 /// Detect package manager by distro.
-fn by_distro(facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
+fn by_distro(scope: &Scope, facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
     let distro = match facts.get(facts::DISTRO) {
         // NB: unsupported distro, good luck!
         None => return Ok(None),
@@ -81,14 +81,14 @@ fn by_distro(facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
         "debian" => test(debian::PackageManager::new()),
         "fedora" => test(fedora::PackageManager::new()),
         distro => {
-            warn!("no package integration for distro: {distro}");
+            scope.warning(format_args!("no package integration for distro: {distro}"));
             Ok(None)
         }
     }
 }
 
 /// Detect package manager by OS.
-fn by_os(facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
+fn by_os(scope: &Scope, facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
     let os = match facts.get(facts::OS) {
         // NB: unsupported os, good luck!
         None => return Ok(None),
@@ -98,7 +98,7 @@ fn by_os(facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>, Error> {
     match os {
         "windows" => test(winget::PackageManager::new()),
         os => {
-            warn!("no package integration for os: {os}");
+            scope.warning(format_args!("no package integration for os: {os}"));
             Ok(None)
         }
     }

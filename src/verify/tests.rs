@@ -3,6 +3,7 @@ use crate::state::{FileKind, FileRecord};
 use crate::unit::sha256;
 use crate::{Db, Dirs, DiskState, Opts, Timestamp};
 use clap::Parser;
+use fanfare::testing::Recorder;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -84,6 +85,7 @@ impl Fixture {
                 dirs: Some(&dirs),
                 db: &self.db,
                 opts: &opts,
+                scope: &Recorder::new(),
             },
             &mut out,
         );
