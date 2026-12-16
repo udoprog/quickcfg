@@ -15,7 +15,7 @@ categories = ["command-line-utilities"]
 exclude = ["/site"]
 
 [features]
-default = ["git2"]
+default = ["gix"]
 
 [[bin]]
 name = "qc"
@@ -40,7 +40,6 @@ directories = "6.0.0"
 fxhash = "0.2.1"
 humantime = "2.1.0"
 reqwest = { version = "0.13.3", features = ["blocking"] }
-git2 = { version = "0.21.0", optional = true, features = ["https", "ssh"] }
 serde_json = "1.0.154"
 similar = "3.2.1"
 anstream = "1.0.0"
@@ -49,6 +48,7 @@ indicatif = "0.18.6"
 minijinja = { version = "3.1.0", features = ["serde"] }
 reinstallme = { version = "0.1.1", features = ["reinstall"] }
 sqll = { version = "0.16.0", features = ["bundled"] }
+gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "status", "revision", "sha1", "parallel"], optional = true }
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"

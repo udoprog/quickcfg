@@ -4,11 +4,11 @@ use anyhow::Error;
 use std::fmt;
 use std::path::Path;
 
-#[cfg(not(feature = "git2"))]
+#[cfg(not(feature = "gix"))]
 #[path = "git/external.rs"]
 mod system;
-#[cfg(feature = "git2")]
-#[path = "git/git2.rs"]
+#[cfg(feature = "gix")]
+#[path = "git/gix.rs"]
 mod system;
 
 pub trait Git: Send + fmt::Debug {

@@ -1,0 +1,578 @@
+//! Git integration using gitoxide.
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use gix::ObjectId;
+use gix::bstr::{BStr, BString, ByteSlice};
+use gix::index::entry::{Flags, Mode};
+use gix::progress::Discard;
+use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
+use gix::remote::Direction;
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+pub struct GitSystem(());
+
+impl GitSystem {
+    pub fn new() -> Self {
+        GitSystem(())
+    }
+}
+
+impl super::GitSystem for GitSystem {
+    fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn super::Git>> {
+        let interrupt = AtomicBool::new(false);
+        let mut prepare = gix::prepare_clone(url, path)?;
+        let (mut checkout, _) = prepare.fetch_then_checkout(Discard, &interrupt)?;
+        let (repo, outcome) = checkout.main_worktree(Discard, &interrupt)?;
+        checkout_errors(&outcome)?;
+        Ok(Box::new(Gix::new(path, repo)?))
+    }
+
+    fn open(&self, path: &Path) -> Result<Box<dyn super::Git>> {
+        Ok(Box::new(Gix::new(path, gix::open(path)?)?))
+    }
+}
+
+/// Helper to interact with a git repository.
+pub struct Gix {
+    path: PathBuf,
+    repo: gix::Repository,
+    /// The commit fetched by the last call to `needs_update`.
+    fetched: Cell<Option<ObjectId>>,
+}
+
+impl fmt::Debug for Gix {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt.debug_struct("Gix").field("path", &self.path).finish()
+    }
+}
+
+/// How local modifications are treated when moving to another commit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Checkout {
+    /// Refuse to overwrite local modifications.
+    Safe,
+    /// Discard local modifications, like `git reset --hard`.
+    Force,
+}
+
+impl Gix {
+    fn new(path: &Path, mut repo: gix::Repository) -> Result<Self> {
+        // Reflogs need an identity, which git makes up when none is configured.
+        repo.committer_or_set_fallback("quickcfg", "quickcfg@localhost")?;
+
+        Ok(Gix {
+            path: path.to_owned(),
+            repo,
+            fetched: Cell::new(None),
+        })
+    }
+
+    fn fetched(&self) -> Result<ObjectId> {
+        self.fetched
+            .get()
+            .context("nothing has been fetched from `origin`")
+    }
+
+    fn merge_base(&self, a: ObjectId, b: ObjectId) -> Result<Option<ObjectId>> {
+        Ok(self.repo.merge_base(a, b)?.map(|id| id.detach()))
+    }
+
+    /// Paths of tracked files which differ from `HEAD`, either in the index or
+    /// in the working tree.
+    fn modified_paths(&self) -> Result<HashSet<BString>> {
+        let mut paths = HashSet::new();
+
+        let status = self
+            .repo
+            .status(Discard)?
+            .untracked_files(gix::status::UntrackedFiles::None)
+            .into_iter(None)?;
+
+        for item in status {
+            paths.insert(item?.location().to_owned());
+        }
+
+        Ok(paths)
+    }
+
+    /// Move `HEAD` and the working tree to the commit `target`.
+    fn checkout(&self, target: ObjectId, mode: Checkout) -> Result<()> {
+        let workdir = self
+            .repo
+            .workdir()
+            .context("repository has no working tree")?
+            .to_owned();
+
+        let target_tree = self.repo.find_commit(target)?.tree_id()?.detach();
+        let head_tree = self.repo.head_tree_id_or_empty()?.detach();
+
+        let mut index = self.repo.index_from_tree(&target_tree)?;
+        let head_index = self.repo.index_from_tree(&head_tree)?;
+        let current = self.repo.index_or_empty()?;
+
+        let wanted = entries(&index);
+        let at_head = entries(&head_index);
+        let modified = self.modified_paths()?;
+
+        let mut changed = HashSet::new();
+
+        for (path, entry) in &wanted {
+            if at_head.get(path) != Some(entry) {
+                changed.insert(path.clone());
+            }
+        }
+
+        let mut remove = at_head
+            .keys()
+            .filter(|path| !wanted.contains_key(*path))
+            .cloned()
+            .collect::<HashSet<_>>();
+
+        match mode {
+            Checkout::Safe => {
+                let mut conflicts = Vec::new();
+
+                for path in changed.iter().chain(remove.iter()) {
+                    // A path new to the working tree must not replace an
+                    // untracked file.
+                    let untracked =
+                        !at_head.contains_key(path) && exists(&workdir, path.as_bstr())?;
+
+                    if modified.contains(path) || untracked {
+                        conflicts.push(path.to_string());
+                    }
+                }
+
+                if !conflicts.is_empty() {
+                    conflicts.sort();
+                    bail!(
+                        "local changes would be overwritten: {}",
+                        conflicts.join(", ")
+                    );
+                }
+            }
+            Checkout::Force => {
+                for path in modified {
+                    if wanted.contains_key(&path) {
+                        changed.insert(path);
+                    } else if current.entry_by_path(path.as_bstr()).is_some() {
+                        remove.insert(path);
+                    }
+                }
+            }
+        }
+
+        for (entry, path) in index.entries_mut_with_paths() {
+            if !changed.contains(path) {
+                entry.flags.insert(Flags::SKIP_WORKTREE);
+            }
+        }
+
+        let mut options = self
+            .repo
+            .checkout_options(gix::worktree::stack::state::attributes::Source::IdMapping)?;
+        options.overwrite_existing = true;
+
+        let objects = self.repo.objects.clone().into_arc()?;
+
+        let outcome = gix::worktree::state::checkout(
+            &mut index,
+            &workdir,
+            objects,
+            &Discard,
+            &Discard,
+            &AtomicBool::new(false),
+            options,
+        )?;
+
+        checkout_errors(&outcome)?;
+
+        for path in &remove {
+            remove_file(&workdir, path.as_bstr())?;
+        }
+
+        // Entries left alone keep the file metadata already recorded for them,
+        // so later status checks don't have to re-read their contents.
+        for (entry, path) in index.entries_mut_with_paths() {
+            if !entry.flags.contains(Flags::SKIP_WORKTREE) {
+                continue;
+            }
+
+            entry.flags.remove(Flags::SKIP_WORKTREE);
+
+            if let Some(old) = current.entry_by_path(path)
+                && old.id == entry.id
+                && old.mode == entry.mode
+            {
+                entry.stat = old.stat;
+            }
+        }
+
+        index.write(Default::default(), Default::default())?;
+        drop(current);
+
+        self.repo.edit_reference(RefEdit {
+            change: Change::Update {
+                log: LogChange {
+                    message: "quickcfg: update".into(),
+                    ..LogChange::default()
+                },
+                expected: PreviousValue::Any,
+                new: gix::refs::Target::Object(target),
+            },
+            name: "HEAD".try_into()?,
+            deref: true,
+        })?;
+
+        Ok(())
+    }
+}
+
+impl super::Git for Gix {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn needs_update(&self) -> Result<bool> {
+        let remote = match self.repo.try_find_remote("origin") {
+            Some(remote) => remote?,
+            None => {
+                log::warn!(
+                    "{}: no `origin` remote, not checking for updates",
+                    self.path.display()
+                );
+                return Ok(false);
+            }
+        };
+
+        let head_branch = match self.repo.head_name()? {
+            Some(name) => name.as_bstr().to_owned(),
+            None => BString::from("HEAD"),
+        };
+
+        let mut remote = remote.with_fetch_tags(gix::remote::fetch::Tags::None);
+        remote.replace_refspecs(Some(head_branch.as_bstr()), Direction::Fetch)?;
+
+        let interrupt = AtomicBool::new(false);
+
+        let outcome = remote
+            .connect(Direction::Fetch)?
+            .prepare_fetch(Discard, Default::default())?
+            .receive(Discard, &interrupt)?;
+
+        let fetched = outcome
+            .ref_map
+            .mappings
+            .iter()
+            .find_map(|m| m.remote.as_id())
+            .map(|id| id.to_owned())
+            .ok_or_else(|| anyhow!("`origin` has no `{head_branch}`"))?;
+
+        self.fetched.set(Some(fetched));
+
+        let head = self.repo.head_id()?.detach();
+
+        if fetched != head {
+            // check if remote is a base
+            return Ok(self.merge_base(fetched, head)? != Some(fetched));
+        }
+
+        Ok(false)
+    }
+
+    fn is_fresh(&self) -> Result<bool> {
+        Ok(!self.repo.is_dirty()?)
+    }
+
+    fn force_update(&self) -> Result<()> {
+        self.checkout(self.fetched()?, Checkout::Force)
+    }
+
+    fn update(&self) -> Result<bool> {
+        let fetched = self.fetched()?;
+        let head = self.repo.head_id()?.detach();
+
+        if head == fetched {
+            return Ok(false);
+        }
+
+        let base = self.merge_base(head, fetched)?;
+
+        if base == Some(fetched) {
+            return Ok(false);
+        }
+
+        if base != Some(head) {
+            log::warn!(
+                "{}: local branch has diverged from `origin`, not updating (use --force to reset to the remote)",
+                self.path.display()
+            );
+            return Ok(false);
+        }
+
+        self.checkout(fetched, Checkout::Safe)?;
+        Ok(true)
+    }
+}
+
+/// The object and mode of every path in an index.
+fn entries(index: &gix::index::State) -> HashMap<BString, (ObjectId, Mode)> {
+    index
+        .entries()
+        .iter()
+        .map(|e| (e.path(index).to_owned(), (e.id, e.mode)))
+        .collect()
+}
+
+fn checkout_errors(outcome: &gix::worktree::state::checkout::Outcome) -> Result<()> {
+    if let Some(error) = outcome.errors.first() {
+        bail!("failed to check out `{}`: {}", error.path, error.error);
+    }
+
+    if let Some(collision) = outcome.collisions.first() {
+        bail!(
+            "failed to check out `{}`: {}",
+            collision.path,
+            collision.error_kind
+        );
+    }
+
+    Ok(())
+}
+
+fn worktree_path(workdir: &Path, path: &BStr) -> Result<PathBuf> {
+    let path = path
+        .to_path()
+        .map_err(|_| anyhow!("illegal path in repository: {path}"))?;
+    Ok(workdir.join(path))
+}
+
+fn exists(workdir: &Path, path: &BStr) -> Result<bool> {
+    match worktree_path(workdir, path)?.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Remove a file and any directories left empty by it.
+fn remove_file(workdir: &Path, path: &BStr) -> Result<()> {
+    let path = worktree_path(workdir, path)?;
+
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(e).with_context(|| format!("removing {}", path.display()));
+        }
+    }
+
+    let mut parent = path.parent();
+
+    while let Some(dir) = parent {
+        if dir == workdir || std::fs::remove_dir(dir).is_err() {
+            break;
+        }
+
+        parent = dir.parent();
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::GitSystem as _;
+    use super::*;
+    use gix::object::tree::EntryKind;
+
+    /// A bare repository standing in for `origin`.
+    struct Remote {
+        repo: gix::Repository,
+    }
+
+    impl Remote {
+        fn new(dir: &Path) -> Self {
+            Self {
+                repo: gix::init_bare(dir).unwrap(),
+            }
+        }
+
+        fn url(&self) -> String {
+            self.repo.git_dir().to_str().unwrap().to_owned()
+        }
+
+        /// Commit on top of the current branch, writing `files` and removing
+        /// `removed`.
+        fn commit(&self, files: &[(&str, &str)], removed: &[&str]) -> ObjectId {
+            commit(&self.repo, files, removed)
+        }
+    }
+
+    fn commit(repo: &gix::Repository, files: &[(&str, &str)], removed: &[&str]) -> ObjectId {
+        let parent = repo.head_id().ok().map(|id| id.detach());
+
+        let tree = match parent {
+            Some(id) => repo.find_commit(id).unwrap().tree_id().unwrap().detach(),
+            None => ObjectId::empty_tree(repo.object_hash()),
+        };
+
+        let mut editor = repo.edit_tree(tree).unwrap();
+
+        for (path, content) in files {
+            let blob = repo.write_blob(content.as_bytes()).unwrap();
+            editor.upsert(*path, EntryKind::Blob, blob).unwrap();
+        }
+
+        for path in removed {
+            editor.remove(*path).unwrap();
+        }
+
+        let tree = editor.write().unwrap();
+
+        let signature = gix::actor::Signature {
+            name: "test".into(),
+            email: "test@example.com".into(),
+            time: gix::date::Time::new(1_700_000_000, 0),
+        };
+
+        let mut time = gix::date::parse::TimeBuf::default();
+        let signature = signature.to_ref(&mut time);
+
+        repo.commit_as(signature, signature, "HEAD", "commit", tree, parent)
+            .unwrap()
+            .detach()
+    }
+
+    fn head(path: &Path) -> ObjectId {
+        gix::open(path).unwrap().head_id().unwrap().detach()
+    }
+
+    fn read(path: &Path) -> String {
+        std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn clone_checks_out_head() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        let first = remote.commit(&[("a.txt", "a"), ("dir/b.txt", "b")], &[]);
+
+        let local = dir.path().join("local");
+        let git = GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        assert_eq!(head(&local), first);
+        assert_eq!(read(&local.join("a.txt")), "a");
+        assert_eq!(read(&local.join("dir/b.txt")), "b");
+        assert!(git.is_fresh().unwrap());
+    }
+
+    #[test]
+    fn up_to_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(&[("a.txt", "a")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(!git.needs_update().unwrap());
+        assert!(!git.update().unwrap());
+    }
+
+    #[test]
+    fn fast_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(
+            &[("a.txt", "a"), ("gone/c.txt", "c"), ("same.txt", "s")],
+            &[],
+        );
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        // An unrelated local modification survives the update.
+        std::fs::write(local.join("same.txt"), "local").unwrap();
+
+        let second = remote.commit(&[("a.txt", "a2"), ("new/b.txt", "b")], &["gone"]);
+
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update().unwrap());
+        assert!(git.update().unwrap());
+
+        assert_eq!(head(&local), second);
+        assert_eq!(read(&local.join("a.txt")), "a2");
+        assert_eq!(read(&local.join("new/b.txt")), "b");
+        assert_eq!(read(&local.join("same.txt")), "local");
+        assert!(!local.join("gone").exists());
+
+        std::fs::write(local.join("same.txt"), "s").unwrap();
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.is_fresh().unwrap());
+        assert!(!git.needs_update().unwrap());
+    }
+
+    #[test]
+    fn update_refuses_to_overwrite_local_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        let first = remote.commit(&[("a.txt", "a")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+        std::fs::write(local.join("a.txt"), "local").unwrap();
+
+        let second = remote.commit(&[("a.txt", "a2")], &[]);
+
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(!git.is_fresh().unwrap());
+        assert!(git.needs_update().unwrap());
+        assert!(git.update().is_err());
+        assert_eq!(head(&local), first);
+        assert_eq!(read(&local.join("a.txt")), "local");
+
+        git.force_update().unwrap();
+        assert_eq!(head(&local), second);
+        assert_eq!(read(&local.join("a.txt")), "a2");
+        assert!(git.is_fresh().unwrap());
+    }
+
+    #[test]
+    fn local_commits_are_not_updated() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(&[("a.txt", "a")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        // Ahead of the remote.
+        let ahead = commit(&gix::open(&local).unwrap(), &[], &[]);
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(!git.needs_update().unwrap());
+
+        // Diverged from the remote.
+        remote.commit(&[("b.txt", "b")], &[]);
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update().unwrap());
+        assert!(!git.update().unwrap());
+        assert_eq!(head(&local), ahead);
+    }
+
+    #[test]
+    fn no_origin() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = gix::init(dir.path()).unwrap();
+        commit(&repo, &[("a.txt", "a")], &[]);
+
+        let git = GitSystem::new().open(dir.path()).unwrap();
+        assert!(!git.needs_update().unwrap());
+    }
+}

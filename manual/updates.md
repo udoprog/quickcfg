@@ -40,9 +40,11 @@ The update check expects the configuration root to be a git repository with an
 configuration. If no working git backend is available, the check is skipped
 with a warning.
 
-By default, quickcfg talks to git through a built-in libgit2 library. When
-compiled with `--no-default-features`, it runs the `git` command on your
-`PATH` instead.
+By default, quickcfg talks to git through [gitoxide](https://github.com/GitoxideLabs/gitoxide),
+a git implementation built into `qc`. Only cloning or fetching from a local
+path runs `git upload-pack`, and SSH remotes run `ssh`, from your `PATH`. When
+compiled with `--no-default-features`, it runs the `git` command on your `PATH`
+instead.
 
 ## Updating qc itself
 
