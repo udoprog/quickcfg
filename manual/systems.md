@@ -223,7 +223,7 @@ args: ["-y", "--no-modify-path"]
   Windows). Implies `interactive`.
 
 The downloaded file is saved in `.state/` and marked executable. When it exits
-successfully, its id is recorded in `.state.yml` so it won't run again (see
+successfully, its id is recorded in the state database so it won't run again (see
 [Doing something again](state.md#doing-something-again)). If it fails, `qc`
 will try again on the next run.
 

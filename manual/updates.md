@@ -30,7 +30,7 @@ as `12h`, `1d` or `1week`. When a check is due, `qc`:
      (`git reset --hard`), discarding local commits and edits.
 
 After the check, `qc` applies the configuration as usual. The timestamp is
-saved in `.state.yml` (see [State and change detection](state.md)), even when
+saved in the state database (see [State and change detection](state.md)), even when
 nothing was new. Declining the prompt skips the check without recording a
 timestamp, so you are asked again on the next run. `qc --plan` never checks
 for updates.

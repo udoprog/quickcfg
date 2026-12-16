@@ -7,12 +7,12 @@ root.
 
 ## What `qc` remembers
 
-quickcfg keeps its state in two places inside the configuration root: a
-`.state.yml` file and a `.state/` directory. Run `qc --paths` to see their
-exact locations, and keep both out of git (see [Getting
-started](getting-started.md#your-configuration-repository)).
+quickcfg keeps its state in the `.state/` directory inside the configuration
+root. Run `qc --paths` to see its exact location, and keep it out of git (see
+[Getting started](getting-started.md#your-configuration-repository)).
 
-`.state.yml` records:
+`.state/qc.db` is an [SQLite](https://sqlite.org) database with a table for
+each kind of thing `qc` remembers:
 
 * `last_update`: when each repository was last checked for updates—`git` for
   the configuration repository ([Keeping up to date](updates.md)) and
@@ -24,15 +24,20 @@ started](getting-started.md#your-configuration-repository)).
   [`install`](systems.md#install) system (by id) covering the package list it
   installed.
 
-Timestamps are stored in milliseconds since the Unix epoch. `.state.yml` is
-only written when something in it changes, and never during `qc --plan`.
+Timestamps are stored in milliseconds since the Unix epoch. The database is
+created on the first run and only written when something in it changes, never
+during `qc --plan`.
 
-`.state/` stores the executables downloaded by
+`.state/` also stores the executables downloaded by
 [`download-and-run`](systems.md#download-and-run).
 
-If `.state.yml` cannot be parsed, `qc` reports the error, asks whether to
-remove it (`--non-interactive` answers yes), and starts over with an empty
-state.
+### Upgrading from `.state.yml`
+
+Earlier versions of quickcfg kept the same state in a `.state.yml` file in the
+configuration root. When `qc` finds one, it imports it into the database and
+deletes it (`qc --plan` reads it without changing anything). If it cannot be
+parsed, `qc` reports the error and asks whether to remove it
+(`--non-interactive` answers yes).
 
 ## How each kind of change is detected
 
@@ -75,12 +80,15 @@ reports an error rather than deleting it.
 
 ## Doing something again
 
-* To run a `download-and-run` program again, remove its id from `once` in
-  `.state.yml`.
+Entries are removed with the `sqlite3` command line tool, run from the
+configuration root:
+
+* To run a `download-and-run` program again, remove its id from `once`:
+  `sqlite3 .state/qc.db "DELETE FROM once WHERE id = '<id>'"`.
 * To download a `download` file again, delete the target file.
 * To make `install` query the package manager immediately, remove its entry
   from `hashes` (or wait for `package_refresh`).
 * To check a repository for updates immediately, remove its entry from
   `last_update`.
 
-Deleting `.state.yml` resets all of these at once.
+Deleting `.state/qc.db` resets all of these at once.

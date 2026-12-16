@@ -1,4 +1,4 @@
-//! Model for state file.
+//! Model for the persisted state.
 
 use crate::Timestamp;
 use crate::config::Config;
@@ -17,7 +17,7 @@ pub struct Hashed {
     pub updated: Timestamp,
 }
 
-/// The way the state is serialized.
+/// The persisted state, as stored in the database and in `.state.yml`.
 #[derive(Deserialize, Serialize, Default, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DiskState {

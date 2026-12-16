@@ -1,3 +1,4 @@
+use anyhow::Error;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -15,6 +16,19 @@ impl Timestamp {
     pub fn duration_since(self, other: Self) -> Result<Duration, std::time::SystemTimeError> {
         self.0.duration_since(other.0)
     }
+
+    /// The timestamp `millis` milliseconds after the Unix epoch.
+    pub(crate) fn from_millis(millis: u64) -> Option<Self> {
+        UNIX_EPOCH
+            .checked_add(Duration::from_millis(millis))
+            .map(Self)
+    }
+
+    /// Milliseconds since the Unix epoch.
+    pub(crate) fn as_millis(self) -> Result<u64, Error> {
+        let duration = self.0.duration_since(UNIX_EPOCH)?;
+        Ok(u64::try_from(duration.as_millis())?)
+    }
 }
 
 impl Serialize for Timestamp {
@@ -22,12 +36,9 @@ impl Serialize for Timestamp {
     where
         S: serde::Serializer,
     {
-        let duration = self
-            .0
-            .duration_since(UNIX_EPOCH)
-            .map_err(serde::ser::Error::custom)?;
-
-        duration.as_millis().serialize(serializer)
+        self.as_millis()
+            .map_err(serde::ser::Error::custom)?
+            .serialize(serializer)
     }
 }
 
@@ -37,6 +48,6 @@ impl<'de> Deserialize<'de> for Timestamp {
         D: serde::Deserializer<'de>,
     {
         let millis = u64::deserialize(deserializer)?;
-        Ok(Self(UNIX_EPOCH + Duration::from_millis(millis)))
+        Self::from_millis(millis).ok_or_else(|| serde::de::Error::custom("timestamp out of range"))
     }
 }

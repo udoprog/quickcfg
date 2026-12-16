@@ -84,7 +84,6 @@ values should stay out of git, so add a `.gitignore`:
 
 ```gitignore
 /secrets.yml
-/.state.yml
 /.state
 ```
 

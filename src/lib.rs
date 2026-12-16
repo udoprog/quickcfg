@@ -115,6 +115,7 @@
 
 mod command;
 mod config;
+mod db;
 pub mod edit;
 pub mod environment;
 pub mod facts;
@@ -139,6 +140,7 @@ pub mod unit;
 
 pub use self::command::Command;
 pub use self::config::Config;
+pub use self::db::{Db, Legacy};
 pub use self::file_operations::{Load, Save};
 pub use self::file_system::FileSystem;
 pub use self::state::{DiskState, State};

@@ -16,7 +16,7 @@ due and applies the configuration. It exits with status 1 if anything fails.
   and apply it right away. Cannot be combined with `--plan` (to preview before
   the first apply, clone the repository yourself or pass `--root <dir> --plan`).
 * `--paths`: print the operating system, configuration root, configuration
-  file path and state paths, then exit.
+  file path, state database and state directory, then exit.
 
 ## Editing the configuration
 

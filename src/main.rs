@@ -2,7 +2,7 @@ use anyhow::{Context as _, Error, anyhow, bail};
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, Dirs, DiskState, FileSystem, Load, Save, State, Timestamp, edit, environment as e,
+    Config, Db, Dirs, FileSystem, Legacy, Load, State, Timestamp, edit, environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
@@ -102,12 +102,13 @@ fn try_main() -> Result<(), Error> {
     let config_path = root.join("quickcfg.yml");
     let state_path = root.join(".state.yml");
     let state_dir = root.join(".state");
+    let db_path = state_dir.join("qc.db");
 
     if opts.paths {
         println!("OS: {}", std::env::consts::OS);
         println!("Root: {}", root.display());
         println!("Configuration File: {}", config_path.display());
-        println!("State File: {}", state_path.display());
+        println!("State Database: {}", db_path.display());
         println!("State Dir: {}", state_dir.display());
         return Ok(());
     }
@@ -157,20 +158,32 @@ fn try_main() -> Result<(), Error> {
         .unwrap_or_default();
     let now = Timestamp::now();
 
-    let state = match DiskState::load(&state_path) {
-        Ok(state) => state.unwrap_or_default(),
-        Err(err) => {
-            log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
-
-            if !opts.dry_run() && !opts.prompt("Remove it?", true)? {
-                return Ok(());
-            }
-
-            DiskState::default()
-        }
+    let db = if opts.dry_run() {
+        Db::snapshot(&db_path)?
+    } else {
+        Db::open(&db_path)?
     };
 
-    let mut state = state.into_state(&config, now);
+    match db.import(&state_path, opts.dry_run())? {
+        Legacy::Missing => {}
+        Legacy::Imported => {
+            log::trace!("Imported state: {}", state_path.display());
+        }
+        Legacy::Invalid(err) => {
+            log::error!("Invalid disk state `{}`: {}", state_path.display(), err);
+
+            if !opts.dry_run() {
+                if !opts.prompt("Remove it?", true)? {
+                    return Ok(());
+                }
+
+                fs::remove_file(&state_path)
+                    .with_context(|| anyhow!("Failed to remove {}", state_path.display()))?;
+            }
+        }
+    }
+
+    let mut state = db.load()?.into_state(&config, now);
 
     let result = try_apply_config(
         &*git_system,
@@ -188,8 +201,8 @@ fn try_main() -> Result<(), Error> {
     }
 
     if let Some(serialized) = state.serialize() {
-        log::trace!("Writing state: {}", state_path.display());
-        serialized.save(&state_path)?;
+        log::trace!("Writing state: {}", db_path.display());
+        db.save(&serialized)?;
     }
 
     result

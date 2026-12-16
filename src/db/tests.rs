@@ -1,0 +1,215 @@
+use std::collections::BTreeMap;
+use std::fs;
+
+use sqll::{Connection, Migrations};
+
+use super::{Db, Legacy, MIGRATIONS, SCHEMA};
+use crate::Timestamp;
+use crate::state::{DiskState, Hashed};
+
+fn at(millis: u64) -> Timestamp {
+    Timestamp::from_millis(millis).unwrap()
+}
+
+fn state() -> DiskState {
+    DiskState {
+        last_update: BTreeMap::from([("git".to_owned(), at(1_700_000_000_000))]),
+        once: BTreeMap::from([("rustup".to_owned(), at(1_700_000_000_001))]),
+        hashes: BTreeMap::from([
+            (
+                "install/dnf".to_owned(),
+                Hashed {
+                    hash: 42,
+                    updated: at(1_700_000_000_002),
+                },
+            ),
+            (
+                "template/.vimrc".to_owned(),
+                Hashed {
+                    hash: u64::MAX,
+                    updated: at(1_700_000_000_003),
+                },
+            ),
+        ]),
+    }
+}
+
+const STATE_YML: &str = "\
+last_update:
+  git: 1700000000000
+once:
+  rustup: 1700000000001
+hashes:
+  install/dnf:
+    hash: 42
+    updated: 1700000000002
+  template/.vimrc:
+    hash: 18446744073709551615
+    updated: 1700000000003
+";
+
+fn rows(c: &Connection, sql: &str) -> Vec<String> {
+    let mut stmt = c.prepare(sql).unwrap();
+    let mut out = Vec::new();
+
+    while let Some(row) = stmt.next::<String>().unwrap() {
+        out.push(row);
+    }
+
+    out
+}
+
+/// Every table, column, index and constraint, other than how it is written.
+fn schema(c: &Connection) -> Vec<String> {
+    let mut out = rows(
+        c,
+        "SELECT json_array(t.name, t.wr, t.strict, c.cid, c.name, c.type, c.\"notnull\", c.dflt_value, c.pk)
+         FROM pragma_table_list AS t, pragma_table_xinfo(t.name) AS c
+         WHERE t.schema = 'main' AND t.name NOT LIKE 'sqlite_%'
+         UNION ALL
+         SELECT json_array(t.name, i.name, i.\"unique\", i.origin, i.partial)
+         FROM pragma_table_list AS t, pragma_index_list(t.name) AS i
+         WHERE t.schema = 'main' AND t.name NOT LIKE 'sqlite_%'
+         UNION ALL
+         SELECT json_array(type, name, tbl_name) FROM sqlite_schema
+         ORDER BY 1",
+    );
+
+    // Comments and whitespace aside, for what the pragmas leave out (checks).
+    let sql = "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name";
+
+    for text in rows(c, sql) {
+        let text = text
+            .lines()
+            .map(|line| line.split("--").next().unwrap())
+            .collect::<String>();
+        out.push(text.split_whitespace().collect());
+    }
+
+    out
+}
+
+#[test]
+fn schema_is_what_migrations_lead_to() {
+    let fresh = Connection::open_in_memory().unwrap();
+    super::migrate(&fresh).unwrap();
+
+    let migrated = Connection::open_in_memory().unwrap();
+    Migrations::new()
+        .run(&migrated, MIGRATIONS.iter().copied())
+        .unwrap();
+
+    assert_eq!(schema(&fresh), schema(&migrated));
+
+    let ids = MIGRATIONS.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let sql = "SELECT id FROM migrations ORDER BY id";
+    assert_eq!(rows(&fresh, sql), ids);
+    assert_eq!(rows(&migrated, sql), ids);
+
+    // Running them again is a no-op.
+    super::migrate(&fresh).unwrap();
+    assert_eq!(schema(&fresh), schema(&migrated));
+}
+
+#[test]
+fn every_migration_is_listed_in_order() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
+    let mut files = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect::<Vec<_>>();
+    files.sort();
+
+    let schema = files.remove(0);
+    assert_eq!(
+        fs::read_to_string(format!("{dir}/{schema}")).unwrap(),
+        SCHEMA
+    );
+
+    let ids = MIGRATIONS.iter().map(|(id, _)| format!("{id}.sql"));
+    assert_eq!(files, ids.collect::<Vec<_>>());
+}
+
+#[test]
+fn every_kind_round_trips() {
+    let db = Db::snapshot("/nonexistent/qc.db".as_ref()).unwrap();
+    assert_eq!(db.load().unwrap(), DiskState::default());
+
+    let state = state();
+    db.save(&state).unwrap();
+    assert_eq!(db.load().unwrap(), state);
+
+    // Saving again replaces what is stored under the same name.
+    let mut newer = DiskState::default();
+    newer
+        .last_update
+        .insert("git".to_owned(), at(1_800_000_000_000));
+    db.save(&newer).unwrap();
+
+    let mut expected = state;
+    expected.last_update.extend(newer.last_update);
+    assert_eq!(db.load().unwrap(), expected);
+}
+
+#[test]
+fn state_yml_is_imported_then_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let yml = dir.path().join(".state.yml");
+    fs::write(&yml, STATE_YML).unwrap();
+
+    let path = dir.path().join("qc.db");
+    let db = Db::open(&path).unwrap();
+    assert!(matches!(db.import(&yml, false).unwrap(), Legacy::Imported));
+    assert!(!yml.exists());
+    drop(db);
+
+    let db = Db::open(&path).unwrap();
+    assert_eq!(db.load().unwrap(), state());
+    assert!(matches!(db.import(&yml, false).unwrap(), Legacy::Missing));
+}
+
+#[test]
+fn invalid_state_yml_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let yml = dir.path().join(".state.yml");
+    fs::write(&yml, "last_update: [").unwrap();
+
+    let db = Db::open(&dir.path().join("qc.db")).unwrap();
+    assert!(matches!(
+        db.import(&yml, false).unwrap(),
+        Legacy::Invalid(..)
+    ));
+    assert!(yml.exists());
+    assert_eq!(db.load().unwrap(), DiskState::default());
+}
+
+#[test]
+fn snapshot_writes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let yml = dir.path().join(".state.yml");
+    let path = dir.path().join("qc.db");
+
+    // Without a database, none is created.
+    fs::write(&yml, STATE_YML).unwrap();
+    let db = Db::snapshot(&path).unwrap();
+    assert!(matches!(db.import(&yml, true).unwrap(), Legacy::Imported));
+    assert_eq!(db.load().unwrap(), state());
+    drop(db);
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&yml).unwrap(), STATE_YML);
+
+    // With one, it is read but not changed.
+    let mut stored = DiskState::default();
+    stored.once.insert("stored".to_owned(), at(1));
+    Db::open(&path).unwrap().save(&stored).unwrap();
+    let before = fs::read(&path).unwrap();
+
+    let db = Db::snapshot(&path).unwrap();
+    assert_eq!(db.load().unwrap(), stored);
+    assert!(matches!(db.import(&yml, true).unwrap(), Legacy::Imported));
+    db.save(&state()).unwrap();
+    drop(db);
+
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert_eq!(fs::read_to_string(&yml).unwrap(), STATE_YML);
+}
