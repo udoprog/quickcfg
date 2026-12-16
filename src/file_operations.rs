@@ -1,11 +1,13 @@
 //! Utilities for reading and writing serde types to and from the filesystem.
 
-use anyhow::{Context as _, Error, anyhow, bail};
+use because::Context as _;
 use serde::de::DeserializeOwned;
 use serde::ser::Serialize;
 use std::fs::File;
 use std::io;
 use std::path::Path;
+
+use crate::error::{Error, Message};
 
 pub trait Load: Sized {
     /// Load the file from the given path.
@@ -26,12 +28,12 @@ where
             Ok(f) => f,
             Err(e) => match e.kind() {
                 io::ErrorKind::NotFound => return Ok(None),
-                _ => bail!("Could not open file: {}", e),
+                _ => return Err(e).with_context(|| Message::Opening(path.to_owned())),
             },
         };
 
         let out: T =
-            serde_yaml::from_reader(f).with_context(|| anyhow!("Failed to parse as YAML"))?;
+            serde_yaml::from_reader(f).with_context(|| Message::ParsingYaml(path.to_owned()))?;
         Ok(Some(out))
     }
 }
@@ -41,8 +43,8 @@ where
     T: Serialize,
 {
     fn save(&self, path: &Path) -> Result<(), Error> {
-        let f = File::create(path).map_err(|e| anyhow!("could not open file: {}", e))?;
-        serde_yaml::to_writer(f, self).map_err(|e| anyhow!("failed to write: {}", e))?;
+        let f = File::create(path).with_context(|| Message::Creating(path.to_owned()))?;
+        serde_yaml::to_writer(f, self).with_context(|| Message::Writing(path.to_owned()))?;
         Ok(())
     }
 }

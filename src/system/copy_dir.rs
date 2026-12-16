@@ -1,10 +1,11 @@
 use crate::{
     FileSystem, environment as e,
+    error::{Error, Message},
     system::SystemInput,
     template::{Template, jinja},
     unit::{CopyTemplate, SystemUnit},
 };
-use anyhow::{Context as _, Error, anyhow, bail};
+use because::Context as _;
 use serde::{Deserialize, Deserializer, de};
 use std::fmt;
 use std::fs;
@@ -80,29 +81,48 @@ impl CopyDir {
 
         let mut units = Vec::new();
 
-        let from = match self.from.as_path(root, dirs, facts, environment)? {
+        let from = match self
+            .from
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.from.to_string()))?
+        {
             Some(from) => from,
             None => return Ok(units),
         };
 
         // resolve destination, if unspecified defaults to relative current directory.
-        let to = match self.to.as_path(root, dirs, facts, environment)? {
+        let to = match self
+            .to
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.to.to_string()))?
+        {
             Some(to) => to,
             None => return Ok(units),
         };
 
         for e in ignore::WalkBuilder::new(&from).hidden(false).build() {
-            let e = e?;
+            let e = e.with_context(|| Message::Walking(from.clone()))?;
             let from_path = e.path();
-            let to_path = to.join(from_path.strip_prefix(&from)?);
+            let to_path =
+                to.join(
+                    from_path
+                        .strip_prefix(&from)
+                        .with_context(|| Message::Relativizing {
+                            path: from_path.to_owned(),
+                            base: from.clone(),
+                        })?,
+                );
 
-            let from = from_path.symlink_metadata()?;
+            let from = from_path
+                .symlink_metadata()
+                .with_context(|| Message::ReadingMetadata(from_path.to_owned()))?;
             let to = FileSystem::try_open_meta(&to_path)?;
 
             let source_type = from.file_type();
 
             if source_type.is_symlink() {
-                let link = fs::read_link(from_path)?;
+                let link = fs::read_link(from_path)
+                    .with_context(|| Message::ReadingLink(from_path.to_owned()))?;
 
                 match file_system.symlink(from_path, &to_path, link, to.as_ref())? {
                     Some(unit) => units.push(unit),
@@ -133,12 +153,10 @@ impl CopyDir {
                     }
                     Templates::Jinja => {
                         let source = fs::read_to_string(from_path)
-                            .with_context(|| anyhow!("failed to read: {}", from_path.display()))?;
+                            .with_context(|| Message::Reading(from_path.to_owned()))?;
                         let name = from_path.display().to_string();
                         let content = jinja::render(&name, &source, data, environment)
-                            .with_context(|| {
-                                anyhow!("failed to render template: {}", from_path.display())
-                            })?;
+                            .with_context(|| Message::RenderingTemplate(from_path.to_owned()))?;
                         file_system.write_template(
                             from_path,
                             &from,
@@ -157,11 +175,7 @@ impl CopyDir {
                 continue;
             }
 
-            bail!(
-                "Cannot handle file with metadata `{:?}`: {}",
-                from,
-                from_path.display()
-            );
+            return Err(Message::UnsupportedFileType(from_path.to_owned()).into());
         }
 
         Ok(units)

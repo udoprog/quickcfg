@@ -66,7 +66,7 @@ fn build(
     .unwrap();
 
     if let Some(e) = errors.first() {
-        return Err(format!("{}: {:?}", e.system, e.error));
+        return Err(format!("{}: {:#}", e.system, e.error));
     }
 
     file_system.validate().unwrap();

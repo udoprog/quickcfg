@@ -1,7 +1,11 @@
 use crate::{
-    FileSystem, environment as e, system::SystemInput, template::Template, unit::SystemUnit,
+    FileSystem, environment as e,
+    error::{Error, Message},
+    system::SystemInput,
+    template::Template,
+    unit::SystemUnit,
 };
-use anyhow::Error;
+use because::Context as _;
 use std::fmt;
 
 system_struct! {
@@ -32,23 +36,41 @@ impl LinkDir {
 
         let mut units = Vec::new();
 
-        let from = match self.from.as_path(root, dirs, facts, environment)? {
+        let from = match self
+            .from
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.from.to_string()))?
+        {
             Some(from) => from,
             None => return Ok(units),
         };
 
         // resolve destination, if unspecified defaults to relative current directory.
-        let to = match self.to.as_path(root, dirs, facts, environment)? {
+        let to = match self
+            .to
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.to.to_string()))?
+        {
             Some(to) => to,
             None => return Ok(units),
         };
 
         for e in ignore::WalkBuilder::new(&from).hidden(false).build() {
-            let e = e?;
+            let e = e.with_context(|| Message::Walking(from.clone()))?;
             let from_path = e.path();
-            let to_path = to.join(from_path.strip_prefix(&from)?);
+            let to_path =
+                to.join(
+                    from_path
+                        .strip_prefix(&from)
+                        .with_context(|| Message::Relativizing {
+                            path: from_path.to_owned(),
+                            base: from.clone(),
+                        })?,
+                );
 
-            let from = from_path.symlink_metadata()?;
+            let from = from_path
+                .symlink_metadata()
+                .with_context(|| Message::ReadingMetadata(from_path.to_owned()))?;
             let to = FileSystem::try_open_meta(&to_path)?;
 
             let source_type = from.file_type();

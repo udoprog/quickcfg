@@ -408,7 +408,7 @@ fn try_apply_config(
     if !errors.is_empty() {
         for e in errors {
             log::error!("System failed: {}", e.system);
-            report_error(e.error);
+            report_error(e.error.into());
         }
 
         bail!("Failed to run all systems");
@@ -601,7 +601,7 @@ fn execute(
     if !errors.is_empty() {
         for (i, (unit, e)) in errors.into_iter().enumerate() {
             log::error!("{:2}: {}", i, unit);
-            report_error(e);
+            report_error(e.into());
         }
 
         bail!("Failed to run all units");

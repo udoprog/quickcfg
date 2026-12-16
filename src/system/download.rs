@@ -1,10 +1,11 @@
 use crate::{
     environment as e,
+    error::{Error, Message, parse_url},
     system::SystemInput,
     template::Template,
     unit::{self, Dependency},
 };
-use anyhow::{Context as _, Error, anyhow, bail};
+use because::Context as _;
 use std::fmt;
 
 system_struct! {
@@ -36,7 +37,7 @@ impl Download {
             ..
         } = input;
 
-        let url = reqwest::Url::parse(&self.url).with_context(|| anyhow!("illegal `url`"))?;
+        let url = parse_url(&self.url)?;
         let base = url_base_name(&url);
 
         let generated_id;
@@ -55,10 +56,11 @@ impl Download {
             return Ok(vec![]);
         }
 
-        let path = match self.path.as_path(root, dirs, facts, environment)? {
-            Some(path) => path,
-            None => bail!("target path is not supported"),
-        };
+        let path = self
+            .path
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.path.to_string()))?
+            .with_context(|| Message::UnsupportedPath(self.path.to_string()))?;
 
         let mut units = Vec::new();
         let mut create_dirs = Vec::new();

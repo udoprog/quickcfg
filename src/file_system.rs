@@ -1,5 +1,6 @@
 //! Thread-safe utilities for creating files and directories.
 
+use crate::error::{Error, Message};
 use crate::hierarchy::Data;
 use crate::opts::Opts;
 use crate::os;
@@ -7,7 +8,7 @@ use crate::unit::{
     CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
     UnitAllocator, WriteFile, WriteTemplate,
 };
-use anyhow::{Context as _, Error, anyhow, bail};
+use because::Context as _;
 use fxhash::FxHashMap;
 use std::fs;
 use std::io;
@@ -34,17 +35,14 @@ pub struct FileSystem<'a> {
 
 macro_rules! dependency {
     ($name:ident, $slf:ident, $path:ident) => {{
-        let mut inner = $slf.inner.lock().map_err(|_| anyhow!("Lock poisoned"))?;
+        let mut inner = $slf.inner.lock().map_err(|_| Message::LockPoisoned)?;
 
         if let Some(dependency) = inner.paths.get_mut($path) {
             if let Dependency::$name(_) = *dependency {
                 return Ok(*dependency);
             }
 
-            bail!(
-                "Multiple systems modifying path `{}` in different ways",
-                $path.display()
-            );
+            return Err(Message::ConflictingPath($path.to_owned()).into());
         }
 
         let dependency = Dependency::$name($slf.allocator.allocate());
@@ -72,13 +70,13 @@ impl<'a> FileSystem<'a> {
     /// Validate that we haven't created any conflicting files.
     /// Logs details and errors in case duplicates are registered.
     pub fn validate(self) -> Result<(), Error> {
-        let inner = self.inner.lock().map_err(|_| anyhow!("Lock poisoned"))?;
+        let inner = self.inner.lock().map_err(|_| Message::LockPoisoned)?;
 
         if !inner.invalid {
             return Ok(());
         }
 
-        bail!("Multiple systems with conflicting path modifications");
+        Err(Message::ConflictingPaths.into())
     }
 
     /// Access or allocate a file dependency of the given path.
@@ -104,22 +102,23 @@ impl<'a> FileSystem<'a> {
                 let ty = meta.file_type();
 
                 if !ty.is_symlink() {
-                    bail!("File exists but is not a symlink: {}", path.display());
+                    return Err(Message::NotASymlink(path.to_owned()).into());
                 }
 
-                let actual_link = fs::read_link(path)?;
+                let actual_link =
+                    fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?;
 
                 if actual_link == link {
                     return Ok(None);
                 }
 
                 if !self.opts.force {
-                    bail!(
-                        "Symlink exists `{}`, but contains the wrong link `{}`, expected: {} (use `--force` to override)",
-                        path.display(),
-                        actual_link.display(),
-                        link.display(),
-                    );
+                    return Err(Message::WrongLink {
+                        path: path.to_owned(),
+                        actual: actual_link,
+                        expected: link,
+                    }
+                    .into());
                 }
 
                 true
@@ -202,11 +201,10 @@ impl<'a> FileSystem<'a> {
     ) -> Result<Option<SystemUnit>, Error> {
         if let Some(to_meta) = to_meta {
             if !to_meta.is_file() {
-                bail!("Exists but is not a file: {}", to.display());
+                return Err(Message::NotAFile(to.to_owned()).into());
             }
 
-            let existing =
-                fs::read(to).with_context(|| anyhow!("failed to read: {}", to.display()))?;
+            let existing = fs::read(to).with_context(|| Message::Reading(to.to_owned()))?;
 
             if existing == content {
                 return self.copy_permissions(from, from_meta, to, Some(to_meta));
@@ -234,11 +232,10 @@ impl<'a> FileSystem<'a> {
     pub fn write_file(&self, to: &Path, content: Vec<u8>) -> Result<Vec<SystemUnit>, Error> {
         if let Some(to_meta) = Self::try_open_meta(to)? {
             if !to_meta.is_file() {
-                bail!("Exists but is not a file: {}", to.display());
+                return Err(Message::NotAFile(to.to_owned()).into());
             }
 
-            let existing =
-                fs::read(to).with_context(|| anyhow!("failed to read: {}", to.display()))?;
+            let existing = fs::read(to).with_context(|| Message::Reading(to.to_owned()))?;
 
             if existing == content {
                 return Ok(Vec::new());
@@ -293,7 +290,7 @@ impl<'a> FileSystem<'a> {
 
     /// Recursively set up units with dependencies to create the given directories.
     pub fn create_dir_all(&self, dir: &Path) -> Result<Vec<SystemUnit>, Error> {
-        let mut inner = self.inner.lock().map_err(|_| anyhow!("Lock poisoned"))?;
+        let mut inner = self.inner.lock().map_err(|_| Message::LockPoisoned)?;
 
         let dirs = {
             // Directory is already being created.
@@ -344,10 +341,7 @@ impl<'a> FileSystem<'a> {
                     continue;
                 }
 
-                bail!(
-                    "Other system is modifying path, but not as a directory: {}",
-                    dir.display()
-                );
+                return Err(Message::NotCreatedAsDirectory(dir.to_owned()).into());
             }
 
             unit.provides.push(dependency);
@@ -375,7 +369,7 @@ impl<'a> FileSystem<'a> {
             Ok(m) => Ok(Some(m)),
             Err(e) => match e.kind() {
                 io::ErrorKind::NotFound => Ok(None),
-                _ => bail!("to get metadata: {}: {}", p.display(), e),
+                _ => Err(e).with_context(|| Message::ReadingMetadata(p.to_owned())),
             },
         }
     }
@@ -390,7 +384,7 @@ impl<'a> FileSystem<'a> {
         let ty = meta.file_type();
 
         if !ty.is_dir() {
-            bail!("Exists but is not a dir: {}", path.display());
+            return Err(Message::NotADirectory(path.to_owned()).into());
         }
 
         Ok(false)
@@ -462,8 +456,7 @@ impl<'a> FileSystem<'a> {
             .set_accessed(*timestamp)
             .set_modified(*timestamp);
 
-        fs::set_times(path, times)
-            .with_context(|| anyhow!("Failed to update timestamps for: {}", path.display()))?;
+        fs::set_times(path, times).with_context(|| Message::UpdatingTimestamps(path.to_owned()))?;
         Ok(())
     }
 
@@ -480,7 +473,9 @@ impl<'a> FileSystem<'a> {
         to_meta: Option<&fs::Metadata>,
         template: bool,
     ) -> Result<Option<SystemTime>, Error> {
-        let from_modified = from.modified()?;
+        let from_modified = from
+            .modified()
+            .with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let to_meta = match to_meta {
             Some(to_meta) => to_meta,
@@ -488,10 +483,12 @@ impl<'a> FileSystem<'a> {
         };
 
         if !to_meta.is_file() {
-            bail!("Exists but is not a file: {}", to.display());
+            return Err(Message::NotAFile(to.to_owned()).into());
         }
 
-        let to_modified = to_meta.modified()?;
+        let to_modified = to_meta
+            .modified()
+            .with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let modified = if template {
             // use the modification time of the hierarchy if modified more recently.

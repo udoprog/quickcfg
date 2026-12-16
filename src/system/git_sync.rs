@@ -1,10 +1,11 @@
 use crate::{
     config, environment as e,
+    error::{Error, Message},
     system::SystemInput,
     template::Template,
     unit::{GitClone, GitUpdate, SystemUnit},
 };
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use std::fmt;
 use std::time::Duration;
 
@@ -52,26 +53,32 @@ impl GitSync {
             ..
         } = input;
 
-        let id = self.id.as_ref().ok_or_else(|| anyhow!("missing `id`"))?;
+        let id = self.id.as_ref().context(Message::MissingId)?;
 
         let id = format!("git-sync/{id}");
 
         let mut units = Vec::new();
 
-        let path = match self.path.as_path(root, dirs, facts, environment)? {
+        let path = match self
+            .path
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.path.to_string()))?
+        {
             Some(path) => path,
             None => return Ok(units),
         };
 
         if let Some(last_update) = state.last_update(&id) {
-            let duration = now.duration_since(*last_update)?;
+            let duration = now
+                .duration_since(*last_update)
+                .context(Message::ComparingTimestamps)?;
 
             if duration < self.refresh {
                 return Ok(units);
             }
         };
 
-        if !git_system.test()? {
+        if !git_system.test().context(Message::CheckingGit)? {
             log::warn!("no working git command found");
             return Ok(units);
         }

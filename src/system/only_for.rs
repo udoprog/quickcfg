@@ -1,8 +1,8 @@
 use crate::{
     environment as e,
+    error::{Error, Message},
     system::{System, SystemInput, SystemUnit, Translation},
 };
-use anyhow::{Error, bail};
 use std::fmt;
 
 system_struct! {
@@ -33,7 +33,7 @@ impl OnlyFor {
     where
         E: Copy + e::Environment,
     {
-        bail!("Cannot apply only-for systems");
+        Err(Message::ApplyingOnlyFor.into())
     }
 }
 

@@ -1,10 +1,12 @@
 use crate::{
-    environment as e, os,
+    environment as e,
+    error::{Error, Message, parse_url},
+    os,
     system::SystemInput,
     template::Template,
     unit::{AddMode, Dependency, Download, Mode, RunOnce, SystemUnit},
 };
-use anyhow::{Context as _, Error, anyhow};
+use because::Context as _;
 use std::fmt;
 
 system_struct! {
@@ -47,7 +49,7 @@ impl DownloadAndRun {
             ..
         } = input;
 
-        let url = reqwest::Url::parse(&self.url).with_context(|| anyhow!("illegal `url`"))?;
+        let url = parse_url(&self.url)?;
         let base = url_base_name(&url);
 
         let generated_id;
@@ -105,8 +107,9 @@ impl DownloadAndRun {
 
         for (i, arg) in self.args.iter().enumerate() {
             let arg = arg
-                .as_string(facts, environment)?
-                .ok_or_else(|| anyhow!("Cannot render argument #{}", i))?;
+                .as_string(facts, environment)
+                .with_context(|| Message::RenderingArgument(i))?
+                .with_context(|| Message::UnrenderableArgument(i))?;
 
             run_once.args.push(arg);
         }

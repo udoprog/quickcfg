@@ -1,7 +1,11 @@
 use crate::{
-    Dirs, Facts, environment as e, system::SystemInput, template::Template, unit::SystemUnit,
+    Dirs, Facts, environment as e,
+    error::{Error, Message},
+    system::SystemInput,
+    template::Template,
+    unit::SystemUnit,
 };
-use anyhow::{Error, anyhow, bail};
+use because::Context as _;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -39,7 +43,7 @@ impl Paths {
             ..
         } = input;
 
-        let dirs = dirs.ok_or_else(|| anyhow!("Base directories are required"))?;
+        let dirs = dirs.context(Message::MissingBaseDirs)?;
 
         let mut entries = Vec::new();
 
@@ -92,14 +96,17 @@ fn resolve<E>(
 where
     E: Copy + e::Environment,
 {
+    let resolving = || Message::Resolving(path.to_string());
+
     if !path.has_protocol()
-        && let Some(path) = path.as_string(facts, environment)?
+        && let Some(path) = path.as_string(facts, environment).with_context(resolving)?
         && path.starts_with('/')
     {
         return Ok(Some(PathBuf::from(path)));
     }
 
     path.as_path(root, Some(dirs), facts, environment)
+        .with_context(resolving)
 }
 
 /// Format a directory as a `PATH` entry, writing one under the home directory
@@ -118,14 +125,18 @@ fn entry(path: &Path, home: &Path) -> Result<String, Error> {
 /// quoted value or split the entry when written into `PATH`.
 fn text(path: &Path) -> Result<&str, Error> {
     let Some(text) = path.to_str() else {
-        bail!("Path is not valid UTF-8: {}", path.display());
+        return Err(Message::NotUtf8(path.to_owned()).into());
     };
 
     if let Some(c) = text
         .chars()
         .find(|c| matches!(c, '"' | '$' | '`' | '\\' | ':' | '\n'))
     {
-        bail!("Path contains unsupported character {c:?}: {text}");
+        return Err(Message::UnsupportedCharacter {
+            c,
+            path: text.to_owned(),
+        }
+        .into());
     }
 
     Ok(text)

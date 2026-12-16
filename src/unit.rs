@@ -2,20 +2,20 @@
 
 use crate::{
     FileSystem, Timestamp,
+    error::{Error, Message},
     git::GitSystem,
     hierarchy::{Data, HashTable, Table},
     os, packages,
     packages::PackageManager,
     state::{FileKind, FileRecord, State},
 };
-use anyhow::{Context as _, Error, anyhow};
+use because::Context as _;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
-use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dependency {
@@ -27,15 +27,6 @@ pub enum Dependency {
     Dir(UnitId),
     /// Direct dependency on other unit.
     Unit(UnitId),
-}
-
-#[derive(Error, Debug)]
-pub struct RenderError(PathBuf);
-
-impl fmt::Display for RenderError {
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        write!(fmt, "failed to render: {}", self.0.display())
-    }
 }
 
 pub type UnitId = usize;
@@ -124,7 +115,7 @@ macro_rules! unit {
                     $($name(ref unit) => unit.apply(input).map(Outcome::written),)*
                 };
 
-                res.with_context(|| anyhow!("Failed to run unit: {:?}", self))
+                res.with_context(|| Message::RunningUnit(self.to_string()))
             }
         }
 
@@ -232,7 +223,7 @@ impl SystemUnit {
             let path = Path::new(&file.path);
 
             let checksum = checksum(file.kind, path)
-                .with_context(|| anyhow!("Failed to checksum: {}", path.display()))?;
+                .with_context(|| Message::Checksumming(path.to_owned()))?;
 
             let file = FileRecord {
                 checksum,
@@ -248,7 +239,7 @@ impl SystemUnit {
 }
 
 /// The SHA-256 in hex of the contents of a file or the target of a symlink.
-fn checksum(kind: FileKind, path: &Path) -> Result<Option<String>, Error> {
+fn checksum(kind: FileKind, path: &Path) -> std::io::Result<Option<String>> {
     use sha2::{Digest, Sha256};
     use std::fmt::Write;
 
@@ -263,7 +254,7 @@ fn checksum(kind: FileKind, path: &Path) -> Result<Option<String>, Error> {
     let mut out = String::with_capacity(64);
 
     for b in digest {
-        write!(out, "{b:02x}")?;
+        write!(out, "{b:02x}").map_err(std::io::Error::other)?;
     }
 
     Ok(Some(out))
@@ -328,7 +319,7 @@ impl CreateDir {
         use std::fs;
         let CreateDir(dir) = self;
         log::info!("creating dir: {}", dir.display());
-        fs::create_dir(dir)?;
+        fs::create_dir(dir).with_context(|| Message::CreatingDirectory(dir.clone()))?;
         Ok(())
     }
 }
@@ -376,7 +367,10 @@ impl CopyFile {
 
         log::info!("{} -> {}", from.display(), to.display());
         // NB: copies the permission bits along with the contents.
-        fs::copy(from, to)?;
+        fs::copy(from, to).with_context(|| Message::Copying {
+            from: from.clone(),
+            to: to.clone(),
+        })?;
         // make sure timestamp is in sync.
         FileSystem::touch(to, from_modified)
     }
@@ -425,16 +419,12 @@ impl CopyTemplate {
 
     /// Read the template source and the hierarchy data it asks for.
     pub(crate) fn load(from: &Path, data: &Data) -> Result<(String, Table), Error> {
-        let content = std::fs::read_to_string(from)
-            .map_err(|e| anyhow!("failed to read path: {}: {}", from.display(), e))?;
+        let content =
+            std::fs::read_to_string(from).with_context(|| Message::Reading(from.to_owned()))?;
 
-        let data = data.load_from_spec(&content).map_err(|e| {
-            anyhow!(
-                "failed to load hierarchy for path: {}: {}",
-                from.display(),
-                e
-            )
-        })?;
+        let data = data
+            .load_from_spec(&content)
+            .with_context(|| Message::LoadingHierarchy(from.to_owned()))?;
 
         Ok((content, data))
     }
@@ -448,17 +438,22 @@ impl CopyTemplate {
 
         let mut out = Vec::<u8>::new();
 
-        let mut tpl = Template::compile(content)?;
+        let rendering = || Message::RenderingTemplate(from.to_owned());
+
+        let mut tpl = Template::compile(content).with_context(rendering)?;
         tpl.name = Some(from.display().to_string());
+
+        let context = Context::wraps(data).with_context(rendering)?;
 
         tpl.render(
             &reg,
-            &Context::wraps(data)?,
+            &context,
             &mut RenderContext::new(None),
             &mut WriteOutput {
                 write: Cursor::new(&mut out),
             },
-        )?;
+        )
+        .with_context(rendering)?;
 
         return Ok(out);
 
@@ -476,8 +471,7 @@ impl CopyTemplate {
     /// Load and render the template at `from`, failing if it cannot be.
     pub(crate) fn check(from: &Path, data: &Data) -> Result<(), Error> {
         let (content, values) = Self::load(from, data)?;
-        Self::render(from, &content, &values)
-            .with_context(|| anyhow!("failed to render template: {}", from.display()))?;
+        Self::render(from, &content, &values)?;
         Ok(())
     }
 
@@ -520,7 +514,9 @@ impl CopyTemplate {
         let out = Self::render(from, &content, &data)?;
 
         log::info!("{} -> {} (template)", from.display(), to.display());
-        File::create(to)?.write_all(&out)?;
+        File::create(to)
+            .and_then(|mut file| file.write_all(&out))
+            .with_context(|| Message::Writing(to.clone()))?;
         os::copy_permissions(from, to)?;
         state.touch_hash(&id, hash)?;
         FileSystem::touch(to, from_modified)?;
@@ -564,8 +560,8 @@ impl WriteTemplate {
             self.to.display()
         );
         std::fs::write(&self.to, &self.content)
-            .with_context(|| anyhow!("failed to write: {}", self.to.display()))?;
-        Ok(os::copy_permissions(&self.from, &self.to)?)
+            .with_context(|| Message::Writing(self.to.clone()))?;
+        os::copy_permissions(&self.from, &self.to)
     }
 }
 
@@ -593,8 +589,7 @@ impl fmt::Display for WriteFile {
 impl WriteFile {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
         log::info!("write {}", self.to.display());
-        std::fs::write(&self.to, &self.content)
-            .with_context(|| anyhow!("failed to write: {}", self.to.display()))
+        std::fs::write(&self.to, &self.content).with_context(|| Message::Writing(self.to.clone()))
     }
 }
 
@@ -632,7 +627,7 @@ impl CopyPermissions {
         let CopyPermissions { ref from, ref to } = *self;
 
         log::info!("{} -> {} (permissions)", from.display(), to.display());
-        Ok(os::copy_permissions(from, to)?)
+        os::copy_permissions(from, to)
     }
 }
 
@@ -668,7 +663,7 @@ impl fmt::Display for Symlink {
 
 impl Symlink {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        Ok(os::create_symlink(self)?)
+        os::create_symlink(self)
     }
 }
 
@@ -759,13 +754,13 @@ impl Download {
         let Download { url, path, id } = self;
 
         if !path.is_file() {
-            let mut out =
-                File::create(path).with_context(|| anyhow!("open file: {}", path.display()))?;
+            let mut out = File::create(path).with_context(|| Message::Creating(path.clone()))?;
 
-            let mut response = reqwest::blocking::get(url.clone())
-                .with_context(|| anyhow!("download url: {}", url))?;
+            let downloading = || Message::Downloading(url.to_string());
 
-            response.copy_to(&mut out)?;
+            let mut response = reqwest::blocking::get(url.clone()).with_context(downloading)?;
+
+            response.copy_to(&mut out).with_context(downloading)?;
         }
 
         if let Some(id) = id {
@@ -873,7 +868,7 @@ impl fmt::Display for AddMode {
 
 impl AddMode {
     fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        Ok(os::add_mode(self)?)
+        os::add_mode(self)
     }
 }
 
@@ -938,14 +933,14 @@ impl RunOnce {
         }
 
         let status = run_command(path, root, shell, args)
-            .with_context(|| anyhow!("failed to run: {}", path.display()))?;
+            .with_context(|| Message::Running(path.display().to_string()))?;
 
         if status != 0 {
-            return Err(anyhow!(
-                "failed to run `{}`: status={}",
-                path.display(),
-                status
-            ));
+            return Err(Message::ExitedWith {
+                command: path.clone(),
+                status,
+            }
+            .into());
         }
 
         state.touch_once(id);
@@ -1051,7 +1046,10 @@ impl GitClone {
         } = *self;
 
         log::info!("Cloning `{}` into `{}`", remote, path.display());
-        GitSystem::clone(git_system, remote, path)?;
+        GitSystem::clone(git_system, remote, path).with_context(|| Message::Cloning {
+            remote: remote.clone(),
+            path: path.clone(),
+        })?;
         state.touch(id);
         Ok(())
     }
@@ -1093,15 +1091,22 @@ impl GitUpdate {
             force,
         } = *self;
 
-        let git = git_system.open(path)?;
+        let git = git_system
+            .open(path)
+            .with_context(|| Message::OpeningRepository(path.clone()))?;
 
-        if git.needs_update()? {
+        if git
+            .needs_update()
+            .with_context(|| Message::CheckingRepository(path.clone()))?
+        {
+            let updating = || Message::UpdatingRepository(path.clone());
+
             if force {
                 log::info!("Force updating `{}`", git.path().display());
-                git.force_update()?;
+                git.force_update().with_context(updating)?;
             } else {
                 log::info!("Updating `{}`", git.path().display());
-                git.update()?;
+                git.update().with_context(updating)?;
             }
         }
 

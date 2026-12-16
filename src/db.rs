@@ -92,7 +92,7 @@ impl Db {
         let state = match DiskState::load(path) {
             Ok(Some(state)) => state,
             Ok(None) => return Ok(Legacy::Missing),
-            Err(error) => return Ok(Legacy::Invalid(error)),
+            Err(error) => return Ok(Legacy::Invalid(error.into())),
         };
 
         self.save(&state)?;

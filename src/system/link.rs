@@ -1,7 +1,11 @@
 use crate::{
-    FileSystem, environment as e, system::SystemInput, template::Template, unit::SystemUnit,
+    FileSystem, environment as e,
+    error::{Error, Message},
+    system::SystemInput,
+    template::Template,
+    unit::SystemUnit,
 };
-use anyhow::Error;
+use because::Context as _;
 use std::fmt;
 
 system_struct! {
@@ -33,12 +37,20 @@ impl Link {
 
         let mut units = Vec::new();
 
-        let path = match self.path.as_path(root, dirs, facts, environment)? {
+        let path = match self
+            .path
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.path.to_string()))?
+        {
             Some(path) => path,
             None => return Ok(units),
         };
 
-        let link = match self.link.as_path(root, dirs, facts, environment)? {
+        let link = match self
+            .link
+            .as_path(root, dirs, facts, environment)
+            .with_context(|| Message::Resolving(self.link.to_string()))?
+        {
             Some(link) => link,
             None => return Ok(units),
         };

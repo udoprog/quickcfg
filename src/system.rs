@@ -2,9 +2,11 @@
 
 use crate::{
     Data, Dirs, Facts, FileSystem, Opts, SystemUnit, Timestamp, UnitAllocator, UnitId,
-    environment as e, git, packages, state::State,
+    environment as e,
+    error::{Error, Message},
+    git, packages,
+    state::State,
 };
-use anyhow::Error;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::fmt;
@@ -81,14 +83,14 @@ macro_rules! system_impl {
             where
                 E: Copy + $crate::environment::Environment,
             {
-                use anyhow::{Context as _, anyhow};
+                use because::Context as _;
                 use self::System::*;
 
                 let res = match self {
                     $($name(system) => system.apply(input),)*
                 };
 
-                res.with_context(|| anyhow!("Failed to run system: {:?}", self))
+                res.with_context(|| $crate::error::Message::PlanningSystem(self.to_string()))
             }
         }
 
@@ -208,7 +210,7 @@ where
     pub fn record_unchanged(&self, path: &Path) -> Result<(), Error> {
         self.unchanged
             .lock()
-            .map_err(|_| anyhow::anyhow!("Lock poisoned"))?
+            .map_err(|_| Message::LockPoisoned)?
             .push(path.to_owned());
         Ok(())
     }

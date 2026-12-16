@@ -1,10 +1,11 @@
 use crate::{
     environment as e,
+    error::{Message, Result},
     hierarchy::{Data, Table, Value},
     system::{System, SystemInput, SystemUnit, Translation},
     unit,
 };
-use anyhow::Result;
+use because::Context as _;
 use serde::Deserialize as _;
 use std::fmt;
 
@@ -27,13 +28,18 @@ impl FromDb {
     /// which read the key named by `system`, fall back to that key if `key` is
     /// not present in the hierarchy.
     fn load(&self, data: &Data) -> Result<Vec<Table>> {
-        let systems = data.load_array::<Table>(&self.key)?;
+        let load = |key: &str| {
+            data.load_array::<Table>(key)
+                .with_context(|| Message::LoadingKey(key.to_owned()))
+        };
+
+        let systems = load(&self.key)?;
 
         if !systems.is_empty() || self.key == self.system {
             return Ok(systems);
         }
 
-        let fallback = data.load_array::<Table>(&self.system)?;
+        let fallback = load(&self.system)?;
 
         if !fallback.is_empty() {
             log::warn!(
@@ -67,7 +73,12 @@ impl FromDb {
 
         for mut system in systems {
             system.insert("type".into(), self.system.clone().into());
-            let system = System::deserialize(Value::Table(system))?;
+            let system = System::deserialize(Value::Table(system)).with_context(|| {
+                Message::ParsingSystem {
+                    system: self.system.clone(),
+                    key: self.key.clone(),
+                }
+            })?;
 
             match system.translate() {
                 Translation::Discard => continue,

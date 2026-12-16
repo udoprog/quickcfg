@@ -2,7 +2,8 @@
 
 use crate::Timestamp;
 use crate::config::Config;
-use anyhow::Error;
+use crate::error::{Error, Message};
+use because::Context as _;
 use fxhash::FxHasher64;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -164,7 +165,10 @@ impl<'a> State<'a> {
             return Ok(false);
         }
 
-        let age = self.now.duration_since(hashed.updated)?;
+        let age = self
+            .now
+            .duration_since(hashed.updated)
+            .context(Message::ComparingTimestamps)?;
         Ok(age < self.config.package_refresh)
     }
 

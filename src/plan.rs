@@ -5,7 +5,9 @@
 //! [Report] for `--plan`.
 
 use crate::{
-    Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git,
+    Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e,
+    error::{Error, Message},
+    git,
     hierarchy::HashTable,
     os, packages,
     stage::{self, Schedule},
@@ -13,7 +15,7 @@ use crate::{
     system::{self, System, SystemInput},
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
-use anyhow::{Error, anyhow};
+use because::Context as _;
 use relative_path::RelativePathBuf;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -106,9 +108,7 @@ impl Plan {
                     unchanged: &unchanged,
                 })?;
 
-                let unchanged = unchanged
-                    .into_inner()
-                    .map_err(|_| anyhow!("Lock poisoned"))?;
+                let unchanged = unchanged.into_inner().map_err(|_| Message::LockPoisoned)?;
 
                 Ok::<_, Error>((units, unchanged))
             })
@@ -694,15 +694,15 @@ fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
 
     match kind {
         Kind::Symlink => {
-            meta.link = Some(fs::read_link(path)?);
+            meta.link =
+                Some(fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?);
             meta.mode = None;
         }
         Kind::File => {
             meta.size = Some(m.len());
 
             if m.len() <= MAX_CONTENT {
-                let content = fs::read(path)
-                    .map_err(|e| anyhow!("failed to read: {}: {}", path.display(), e))?;
+                let content = fs::read(path).with_context(|| Message::Reading(path.to_owned()))?;
                 meta.checksum = Some(checksum(&content));
                 bytes = Some(content);
             }
@@ -716,7 +716,7 @@ fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
 fn inspect_source(path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
     match inspect(path)? {
         (Some(meta), bytes) => Ok((meta, bytes)),
-        (None, _) => Err(anyhow!("missing source: {}", path.display())),
+        (None, _) => Err(Message::MissingSource(path.to_owned()).into()),
     }
 }
 
