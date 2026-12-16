@@ -125,6 +125,7 @@ mod file_operations;
 mod file_system;
 pub mod git;
 pub mod hierarchy;
+pub mod migrate;
 pub mod opts;
 mod os;
 pub mod packages;

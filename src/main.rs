@@ -6,6 +6,7 @@ use quickcfg::{
     facts::Facts,
     git,
     hierarchy::{self, Data},
+    migrate,
     opts::{self, Action, Opts, PlanFormat},
     packages,
     plan::{Plan, PlanInput, TextOptions},
@@ -119,6 +120,10 @@ fn try_main() -> Result<(), Error> {
         log::set_max_level(log::LevelFilter::Trace);
     } else {
         log::set_max_level(log::LevelFilter::Info);
+    }
+
+    if let Some(Action::Migrate(m)) = &opts.action {
+        return migrate::run(&root, m.dry_run || opts.dry_run());
     }
 
     if opts.dry_run() && opts.init.is_some() {

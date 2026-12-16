@@ -50,6 +50,13 @@ pub struct Opts {
     pub full_diff: bool,
 }
 
+#[derive(clap::Args)]
+pub struct Migrate {
+    /// Print the files that would be written without changing anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
 /// Something to do instead of applying the configuration.
 #[derive(Subcommand)]
 pub enum Action {
@@ -58,6 +65,8 @@ pub enum Action {
         #[arg(hide = true)]
         path: Option<PathBuf>,
     },
+    /// Convert quickcfg.yml and the hierarchy files it names to TOML.
+    Migrate(Migrate),
 }
 
 /// Output format for `--plan`.
@@ -144,5 +153,24 @@ impl Opts {
         stdin.read_line(&mut input)?;
 
         Ok(Some(input.trim().to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Action, Opts};
+    use clap::{CommandFactory, Parser};
+
+    #[test]
+    fn parse_migrate() {
+        Opts::command().debug_assert();
+
+        let opts =
+            Opts::try_parse_from(["qc", "--root", "cfg", "migrate", "--dry-run"]).expect("parses");
+        assert!(matches!(&opts.action, Some(Action::Migrate(m)) if m.dry_run));
+        assert!(!opts.dry_run());
+
+        let opts = Opts::try_parse_from(["qc", "--plan"]).expect("parses");
+        assert!(opts.action.is_none());
     }
 }

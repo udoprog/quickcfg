@@ -3,6 +3,7 @@
 ```text
 qc [OPTIONS]
 qc edit [--root <dir>]
+qc [OPTIONS] migrate [--dry-run]
 ```
 
 With no options, `qc` checks your configuration repository for updates when
@@ -64,6 +65,37 @@ named with its extension (`code.cmd -w`).
   already up to date or which versions it updated between. Add `--plan` to
   check without installing, or `--force` to reinstall even when up to date.
   See [Keeping up to date](updates.md#updating-qc-itself).
+
+## Converting to TOML
+
+`qc migrate` converts a YAML configuration to TOML in the configuration root
+(`--root` picks another one). It converts `quickcfg.yml` to `quickcfg.toml`,
+and every file the `hierarchy` names to a `.toml` file beside it. A `{name}`
+or `$NAME` in a hierarchy entry matches every file that exists in its place,
+so `db/distro/{distro}.yml` converts the files for every distribution, not
+just the one on this machine. The entries in `quickcfg.toml`'s `hierarchy`
+are renamed from `.yml` to `.toml`.
+
+Comments and key order are kept where TOML allows: TOML puts a table's plain
+keys before its sub-tables, so those move ahead of nested mappings and lists
+of mappings. Lists of mappings, such as `systems`, become arrays of tables
+(`[[systems]]`), and the `systems` of an `only-for` become
+`[[systems.systems]]`.
+
+Some YAML has no TOML equivalent: null values (such as `key:` with nothing
+after it, or `~`), lists mixing kinds of values (such as a string and a
+number), keys that are not strings, tagged values, and a file whose top level
+is not a mapping. `qc migrate` lists every such value with its file and key
+path, and changes nothing until they are all fixed.
+
+The conversion is all or nothing: every file is converted in memory first,
+and only when all of them succeed are the `.toml` files written and the
+`.yml` files removed. It does not convert `.state.yml`, templates or their
+`# quickcfg:` headers, and does not commit anything: review the result with
+`git diff` and commit it yourself.
+
+* `--dry-run`: print the files that would be written without changing
+  anything.
 
 ## Environment
 

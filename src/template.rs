@@ -241,6 +241,19 @@ impl Template {
         self.render(vars, environment, |_| Ok(()))
     }
 
+    /// The template's static text, with `None` where a variable or environment
+    /// variable is substituted. `None` for a template with a protocol.
+    pub(crate) fn pattern(&self) -> Option<Vec<Option<&str>>> {
+        self.parts
+            .iter()
+            .map(|part| match part {
+                Part::Protocol(..) => None,
+                Part::Static(s) => Some(Some(s.as_str())),
+                Part::Variable(..) | Part::Environ(..) => Some(None),
+            })
+            .collect()
+    }
+
     /// Render the template variable.
     fn render(
         &self,
