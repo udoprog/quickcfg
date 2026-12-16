@@ -2,7 +2,7 @@ use anyhow::{Context as _, Error, anyhow, bail};
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, Db, Dirs, DiskState, FileSystem, Legacy, Load, State, Timestamp, edit,
+    Config, Db, Dirs, DiskState, FileSystem, Legacy, State, Timestamp, config, edit,
     environment as e,
     facts::Facts,
     git,
@@ -84,7 +84,7 @@ fn try_main() -> Result<(), Error> {
             bail!("Missing configuration directory: {}", root.display());
         }
 
-        let config_path = root.join("quickcfg.yml");
+        let config_path = Config::edit_path(&root)?;
 
         let files = match path {
             Some(path) => edit_sources(path, &root, &config_path, base_dirs.as_ref())?,
@@ -119,7 +119,7 @@ fn try_main() -> Result<(), Error> {
 
     let root = opts.root(base_dirs.as_ref())?;
 
-    let config_path = root.join("quickcfg.yml");
+    let config_path = root.join(config::CONFIG);
     let state_path = root.join(".state.yml");
     let state_dir = root.join(".state");
     let db_path = state_dir.join("qc.db");
@@ -169,9 +169,7 @@ fn try_main() -> Result<(), Error> {
         bail!("Missing configuration directory: {}", root.display());
     }
 
-    let config = Config::load(&config_path)
-        .with_context(|| anyhow!("Failed to load configuration: {}", config_path.display()))?
-        .unwrap_or_default();
+    let config = Config::load(&root)?.unwrap_or_default();
     let now = Timestamp::now();
 
     let Some(db) = open_db(&opts, &state_path, &state_dir, &db_path)? else {

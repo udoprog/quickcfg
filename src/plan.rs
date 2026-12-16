@@ -5,8 +5,9 @@
 //! [Report] for `--plan`.
 
 use crate::{
-    Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git, os,
-    packages,
+    Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e, git,
+    hierarchy::HashTable,
+    os, packages,
     stage::{self, Schedule},
     state::{FileRecord, State},
     system::{self, System, SystemInput},
@@ -507,7 +508,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             let (old, old_bytes) = inspect(&u.to)?;
             let (template, values) = unit::CopyTemplate::load(&u.from, data)?;
 
-            if u.to_exists && state.is_hash_fresh(&u.id(), (&values, &template))? {
+            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {
                 let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
                 new.mode = source.mode;
                 return Ok(Some(file_change(&u.to, Action::Touch, old, new, None)));

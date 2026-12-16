@@ -2,9 +2,9 @@
 
 use anyhow::{Result, anyhow, bail};
 use serde::Deserialize;
-use serde_yaml::{Mapping, Value};
 use std::env;
-use std::fs::File;
+use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
@@ -12,19 +12,81 @@ use std::time::SystemTime;
 
 use crate::{Template, environment as e, facts::Facts};
 
+/// A table of hierarchy data.
+pub type Table = toml::Table;
+/// A value in the hierarchy.
+pub type Value = toml::Value;
+
 const HEADER: &str = "quickcfg:";
+
+/// Hashes a table of hierarchy data, which `toml` does not implement `Hash`
+/// for.
+#[derive(Clone, Copy)]
+pub(crate) struct HashTable<'a>(pub(crate) &'a Table);
+
+impl Hash for HashTable<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        hash_table(self.0, state);
+    }
+}
+
+fn hash_table<H: Hasher>(table: &Table, state: &mut H) {
+    state.write_usize(table.len());
+
+    for (key, value) in table {
+        key.hash(state);
+        hash_value(value, state);
+    }
+}
+
+fn hash_value<H: Hasher>(value: &Value, state: &mut H) {
+    match value {
+        Value::String(s) => {
+            state.write_u8(0);
+            s.hash(state);
+        }
+        Value::Integer(n) => {
+            state.write_u8(1);
+            n.hash(state);
+        }
+        Value::Float(f) => {
+            state.write_u8(2);
+            f.to_bits().hash(state);
+        }
+        Value::Boolean(b) => {
+            state.write_u8(3);
+            b.hash(state);
+        }
+        Value::Datetime(d) => {
+            state.write_u8(4);
+            d.to_string().hash(state);
+        }
+        Value::Array(values) => {
+            state.write_u8(5);
+            state.write_usize(values.len());
+
+            for value in values {
+                hash_value(value, state);
+            }
+        }
+        Value::Table(table) => {
+            state.write_u8(6);
+            hash_table(table, state);
+        }
+    }
+}
 
 /// Wrapper for hierarchy data.
 pub struct Data {
     /// The last modification timestamp for a file in the hierarchy.
     pub last_modified: Option<SystemTime>,
     /// The hierarchy with data.
-    hierarchy: Arc<[Mapping]>,
+    hierarchy: Arc<[Table]>,
 }
 
 impl Data {
     /// Construct a new set of hierarchical data.
-    pub fn new(last_modified: Option<SystemTime>, data: impl IntoIterator<Item = Mapping>) -> Self {
+    pub fn new(last_modified: Option<SystemTime>, data: impl IntoIterator<Item = Table>) -> Self {
         Data {
             last_modified,
             hierarchy: data.into_iter().collect(),
@@ -32,7 +94,7 @@ impl Data {
     }
 
     /// The layers of the hierarchy, first to last.
-    pub(crate) fn layers(&self) -> &Arc<[Mapping]> {
+    pub(crate) fn layers(&self) -> &Arc<[Table]> {
         &self.hierarchy
     }
 
@@ -46,14 +108,13 @@ impl Data {
 
         self.load(key, |v| {
             match v {
-                Value::Sequence(values) => {
+                Value::Array(values) => {
                     for value in values {
-                        let value = T::deserialize(value)?;
-                        all.push(value);
+                        all.push(T::deserialize(value.clone())?);
                     }
                 }
                 _ => {
-                    all.push(T::deserialize(v)?);
+                    all.push(T::deserialize(v.clone())?);
                 }
             }
 
@@ -94,7 +155,7 @@ impl Data {
         for m in self.hierarchy.iter() {
             let mut it = key.split('.');
             let last = it.next_back();
-            let mut value = Some::<&Mapping>(m);
+            let mut value = Some::<&Table>(m);
 
             for step in it {
                 let Some(m) = value.take() else {
@@ -105,7 +166,7 @@ impl Data {
                     break;
                 };
 
-                let Some(next) = next.as_mapping() else {
+                let Some(next) = next.as_table() else {
                     break;
                 };
 
@@ -124,8 +185,8 @@ impl Data {
 
     /// Load data based on a file spec.
     /// This is typically in the first couple of lines in a file.
-    pub fn load_from_spec(&self, content: &str) -> Result<Mapping> {
-        let mut m = Mapping::default();
+    pub fn load_from_spec(&self, content: &str) -> Result<Table> {
+        let mut m = Table::new();
 
         // look at the first 5 lines.
         for line in content.split('\n').take(5) {
@@ -151,7 +212,7 @@ impl Data {
                 };
 
                 let value = match it.next() {
-                    Some("array") => Value::Sequence(self.load_array::<Value>(key)?),
+                    Some("array") => Value::Array(self.load_array::<Value>(key)?),
                     Some("env") => {
                         let value = match env::var(key) {
                             Ok(value) => value,
@@ -175,11 +236,11 @@ impl Data {
 
                 for step in it {
                     let value = current
-                        .entry(Value::String(step.to_string()))
-                        .or_insert_with(|| Value::Mapping(Mapping::new()));
+                        .entry(step)
+                        .or_insert_with(|| Value::Table(Table::new()));
 
                     match value {
-                        Value::Mapping(map) => {
+                        Value::Table(map) => {
                             current = map;
                         }
                         value => bail!(
@@ -190,7 +251,7 @@ impl Data {
                 }
 
                 if let Some(last) = last {
-                    current.insert(Value::String(last.to_string()), value);
+                    current.insert(last.to_string(), value);
                 }
             }
 
@@ -245,29 +306,24 @@ pub fn load<'a>(
 
     return Ok(Data::new(last_modified, stages));
 
-    /// Extend the existing mapping from the given hierarchy.
-    fn load_mapping(path: &Path) -> Result<serde_yaml::Mapping> {
-        let file = match File::open(path) {
-            Ok(file) => file,
+    fn load_mapping(path: &Path) -> Result<Table> {
+        let source = match fs::read_to_string(path) {
+            Ok(source) => source,
             Err(e) => bail!("failed to open file: {e}"),
         };
 
-        match serde_yaml::from_reader(file)? {
-            Value::Mapping(m) => Ok(m),
-            _ => bail!("exists, but is not a mapping"),
-        }
+        Ok(toml::from_str(&source)?)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Data;
-    use serde_yaml::{Mapping, Value};
+    use super::{Data, Table, Value};
 
     #[test]
     fn test_hiera_lookup() {
-        let mut layer1 = Mapping::new();
-        let mut layer2 = Mapping::new();
+        let mut layer1 = Table::new();
+        let mut layer2 = Table::new();
 
         layer1.insert("foo".into(), "foo value".into());
         layer1.insert("seq".into(), vec![Value::from("item1")].into());

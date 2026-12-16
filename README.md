@@ -10,7 +10,7 @@
 Configure your machines from one git repository.
 
 Setting up a new machine or keeping dotfiles in sync across several gets
-repetitive. quickcfg (`qc`) reads a YAML configuration from your [dotfiles]
+repetitive. quickcfg (`qc`) reads a TOML configuration from your [dotfiles]
 repository and brings the machine in line with it: copying and linking
 files, filling in templates, installing packages and cloning repositories.
 Run it on every machine you use to keep them consistent, with per-machine
@@ -28,7 +28,7 @@ overrides where they differ.
   templates enabled, can manage an entire home directory instead of listing
   files one by one.
 * **One repository for every machine.** Share one setup across Linux, macOS
-  and Windows. Per-machine values live in layered YAML files, and secrets
+  and Windows. Per-machine values live in layered TOML files, and secrets
   can stay in a git-ignored file.
 * **Pulls configuration updates.** Before applying, `qc` checks your
   configuration repository for new commits and pulls them, so changes pushed
@@ -52,24 +52,27 @@ curl -fsSL https://udoprog.github.io/quickcfg/install.sh | sh
 
 Later, `qc --self-update` replaces it with the newest release.
 
-A `quickcfg.yml` file at the root of your repository lists two things:
-`hierarchy` (the YAML data files to read, most specific first) and `systems`
+A `quickcfg.toml` file at the root of your repository lists two things:
+`hierarchy` (the TOML data files to read, most specific first) and `systems`
 (the steps to apply). This example copies `home/` into your home directory
 (`qc://home`), fills in templates from those data files, and installs the
 packages they list:
 
-```yaml
-hierarchy:
-  - secrets.yml
-  - db/{distro}.yml
-  - db/common.yml
+```toml
+hierarchy = [
+    "secrets.toml",
+    "db/{distro}.toml",
+    "db/common.toml",
+]
 
-systems:
-  - type: copy-dir
-    from: home
-    to: qc://home
-    templates: true
-  - type: install
+[[systems]]
+type = "copy-dir"
+from = "home"
+to = "qc://home"
+templates = true
+
+[[systems]]
+type = "install"
 ```
 
 Clone and apply your repository on a new machine:

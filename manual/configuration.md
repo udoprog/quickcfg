@@ -1,37 +1,51 @@
 # Configuration
 
-`quickcfg.yml` sits at the root of your configuration repository. It has two
-main sections—`hierarchy` for your YAML data files and `systems` for the steps
-to apply—along with optional refresh intervals:
+`quickcfg.toml` sits at the root of your configuration repository. It is
+written in [TOML](https://toml.io) and has two main sections—`hierarchy` for
+your data files and `systems` for the steps to apply—along with optional
+refresh intervals:
 
-```yaml
-git_refresh: 1d
-package_refresh: 1h
+```toml
+git_refresh = "1d"
+package_refresh = "1h"
 
-hierarchy:
-  - secrets.yml
-  - db/{distro}.yml
-  - db/common.yml
+hierarchy = [
+    "secrets.toml",
+    "db/{distro}.toml",
+    "db/common.toml",
+]
 
-systems:
-  - type: copy-dir
-    id: dotfiles
-    from: home
-    to: qc://home
-    templates: true
-  - type: link
-    requires: [dotfiles]
-    path: qc://home/.vimrc
-    link: qc://home/.config/nvim/init.vim
-  - type: install
+[[systems]]
+type = "copy-dir"
+id = "dotfiles"
+from = "home"
+to = "qc://home"
+templates = true
+
+[[systems]]
+type = "link"
+requires = ["dotfiles"]
+path = "qc://home/.vimrc"
+link = "qc://home/.config/nvim/init.vim"
+
+[[systems]]
+type = "install"
 ```
+
+Each `[[systems]]` header starts the next system in the list. Plain keys such
+as `hierarchy` go before the first of them, since everything after a header
+belongs to that system.
 
 Unknown fields are rejected at load time, both at the top level and inside
 every system, so a typo is caught instead of silently ignored.
 
+Earlier versions read `quickcfg.yml` and hierarchy files written in YAML. They
+are no longer read: `qc` stops with an error pointing at
+[`qc migrate`](cli.md#converting-to-toml), which converts them to TOML.
+
 ## Fields
 
-* `hierarchy` (required): the YAML data files to read, most specific first
+* `hierarchy` (required): the TOML data files to read, most specific first
   (earlier files override later ones). Each entry is a [path](#paths) relative
   to the configuration root and may use facts like `{distro}`. Missing files
   are skipped. See [The hierarchy and facts](hierarchy.md).
@@ -60,16 +74,18 @@ Use `requires` when one step depends on another that doesn't share the same
 paths—for example, copying custom plugins into `~/.oh-my-zsh/custom` only
 after `git-sync` has cloned `~/.oh-my-zsh`:
 
-```yaml
-systems:
-  - type: git-sync
-    id: oh-my-zsh
-    path: qc://home/.oh-my-zsh
-    remote: https://github.com/ohmyzsh/ohmyzsh.git
-  - type: copy-dir
-    requires: [oh-my-zsh]
-    from: zsh-custom
-    to: qc://home/.oh-my-zsh/custom
+```toml
+[[systems]]
+type = "git-sync"
+id = "oh-my-zsh"
+path = "qc://home/.oh-my-zsh"
+remote = "https://github.com/ohmyzsh/ohmyzsh.git"
+
+[[systems]]
+type = "copy-dir"
+requires = ["oh-my-zsh"]
+from = "zsh-custom"
+to = "qc://home/.oh-my-zsh/custom"
 ```
 
 Ids in `requires` that don't match any system are ignored.
@@ -83,16 +99,16 @@ graph](plan.md) for how ordering works.
 
 ## Paths
 
-Paths in `quickcfg.yml` (`from`, `to`, `path`, `link` and entries in
+Paths in `quickcfg.toml` (`from`, `to`, `path`, `link` and entries in
 `hierarchy`) are relative to the configuration root, and can use three forms
 of expansion:
 
 * `qc://<what>/` at the start makes the path relative to one of your
   [directories](#directories) instead, such as `qc://config/nvim`.
 * `{name}` expands to the [fact](hierarchy.md#facts) named `name`, such as
-  `db/{distro}.yml`.
+  `db/{distro}.toml`.
 * `$NAME` expands to the environment variable `NAME` (uppercase letters and
-  `_`), such as `db/users/$USER.yml`.
+  `_`), such as `db/users/$USER.toml`.
 
 An empty `{}`, an unclosed `{`, or a `$` not followed by an uppercase variable
 name makes the configuration fail to load.
@@ -103,7 +119,7 @@ leading `/`.
 
 If a fact or environment variable used in a path is unset, that path is
 skipped: a hierarchy entry is ignored, and a system using it does nothing.
-That is why `db/{distro}.yml` drops out cleanly on machines where no Linux
+That is why `db/{distro}.toml` drops out cleanly on machines where no Linux
 distribution is detected. The one exception is
 [`download`](systems.md#download), which fails if its target path cannot be
 resolved.

@@ -3,22 +3,28 @@ use crate::state::FileKind;
 use crate::unit::UnitInput;
 use crate::{Config, Db, Dirs};
 use clap::Parser;
+use serde::Deserialize;
 use std::collections::HashMap;
+
+#[derive(Deserialize)]
+struct Systems {
+    systems: Vec<System>,
+}
 
 struct Planned {
     plan: Plan,
     report: Report,
 }
 
-fn plan(root: &Path, args: &[&str], yaml: &str) -> Planned {
-    try_plan(root, args, yaml, Data::new(None, [])).unwrap()
+fn plan(root: &Path, args: &[&str], systems: &str) -> Planned {
+    try_plan(root, args, systems, Data::new(None, [])).unwrap()
 }
 
 /// Plan, returning the first system error.
-fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planned, String> {
+fn try_plan(root: &Path, args: &[&str], systems: &str, data: Data) -> Result<Planned, String> {
     let config = Config::default();
     let state = State::new(&config, Timestamp::now());
-    let plan = build(root, args, yaml, &data, &state)?;
+    let plan = build(root, args, systems, &data, &state)?;
     let report = plan.report(&data, &state).unwrap();
     Ok(Planned { plan, report })
 }
@@ -26,7 +32,7 @@ fn try_plan(root: &Path, args: &[&str], yaml: &str, data: Data) -> Result<Planne
 fn build(
     root: &Path,
     args: &[&str],
-    yaml: &str,
+    systems: &str,
     data: &Data,
     state: &State<'_>,
 ) -> Result<Plan, String> {
@@ -36,7 +42,7 @@ fn build(
     let allocator = UnitAllocator::default();
     let file_system = FileSystem::new(&opts, &root.join(".state"), &allocator, data);
     let git_system = git::setup().unwrap();
-    let systems = serde_yaml::from_str::<Vec<System>>(yaml).unwrap();
+    let systems = toml::from_str::<Systems>(systems).unwrap().systems;
     let systems = systems.iter().collect::<Vec<_>>();
     let dirs = dirs(root);
 
@@ -68,13 +74,13 @@ fn build(
 }
 
 /// Plan and run every unit stage by stage, with the state stored in `db`.
-fn run(root: &Path, yaml: &str, data: Data, db: &Db) {
+fn run(root: &Path, systems: &str, data: Data, db: &Db) {
     let config = Config {
         package_refresh: std::time::Duration::from_secs(3600),
         ..Config::default()
     };
     let mut state = db.load().unwrap().into_state(&config, Timestamp::now());
-    let plan = build(root, &[], yaml, &data, &state).unwrap();
+    let plan = build(root, &[], systems, &data, &state).unwrap();
     assert!(plan.schedule.unscheduled.is_empty());
 
     let packages = <packages::Provider as Default>::default();
@@ -198,7 +204,7 @@ fn copy_dir_actions() {
     let p = plan(
         root,
         &["--plan"],
-        "- type: copy-dir\n  from: src\n  to: dst\n",
+        "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n",
     );
 
     assert_eq!(p.change(&dst.join("new.txt")).action, Action::Create);
@@ -248,7 +254,7 @@ fn template_diff() {
     let p = plan(
         root,
         &["--plan"],
-        "- type: copy-dir\n  from: src\n  to: dst\n  templates: true\n",
+        "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = true\n",
     );
 
     let change = p.change(&root.join("dst/t.txt"));
@@ -275,22 +281,23 @@ fn templates_checked_when_fresh() {
     write(&root.join("dst/t.txt"), "broken\n");
     sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
 
-    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n  templates: true\n";
-    let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+    let systems =
+        "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = true\n";
+    let error = try_plan(root, &["--plan"], systems, Data::new(None, []))
         .err()
         .unwrap();
     assert!(error.contains("t.txt"), "{error}");
 
     write(&root.join("src/t.txt"), "# quickcfg: name\n");
     sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
-    let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+    let error = try_plan(root, &["--plan"], systems, Data::new(None, []))
         .err()
         .unwrap();
     assert!(error.contains("missing key `name`"), "{error}");
 }
 
-fn hierarchy(yaml: &str) -> Data {
-    Data::new(None, [serde_yaml::from_str(yaml).unwrap()])
+fn hierarchy(toml: &str) -> Data {
+    Data::new(None, [toml::from_str(toml).unwrap()])
 }
 
 #[test]
@@ -307,9 +314,10 @@ fn jinja_templates() {
     write(&root.join("src/changed.txt"), "<{{ git.email }}>\n");
     write(&root.join("dst/changed.txt"), "old\n");
 
-    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n  templates: jinja\n";
-    let data = || hierarchy("git:\n  email: me@example.com\nhobbies: [a, b]\n");
-    let p = try_plan(root, &["--plan"], yaml, data()).unwrap();
+    let systems =
+        "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = \"jinja\"\n";
+    let data = || hierarchy("hobbies = [\"a\", \"b\"]\n\n[git]\nemail = \"me@example.com\"\n");
+    let p = try_plan(root, &["--plan"], systems, data()).unwrap();
 
     let new = p.change(&root.join("dst/new.txt"));
     assert_eq!(new.action, Action::Create);
@@ -334,7 +342,7 @@ fn jinja_templates() {
     assert_eq!(p.report.systems[0].unchanged, [root.join("dst/same.txt")]);
 
     write(&root.join("src/same.txt"), "{{ git.emial }}\n");
-    let error = try_plan(root, &["--plan"], yaml, data()).err().unwrap();
+    let error = try_plan(root, &["--plan"], systems, data()).err().unwrap();
     assert!(error.contains("same.txt"), "{error}");
 }
 
@@ -349,7 +357,7 @@ fn text_truncates_diffs() {
     let p = plan(
         root,
         &["--plan"],
-        "- type: copy-dir\n  from: src\n  to: dst\n",
+        "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n",
     );
 
     let short = p.text(TextOptions::default());
@@ -387,17 +395,20 @@ fn dot_graph() {
     write(&root.join("one/sub/x"), "x");
     write(&root.join("two/y"), "y");
 
-    let yaml = "\
-- type: copy-dir
-  id: first
-  from: one
-  to: out1
-- type: copy-dir
-  requires: [first]
-  from: two
-  to: out2
-";
-    let p = plan(root, &["--plan"], yaml);
+    let systems = r#"
+[[systems]]
+type = "copy-dir"
+id = "first"
+from = "one"
+to = "out1"
+
+[[systems]]
+type = "copy-dir"
+requires = ["first"]
+from = "two"
+to = "out2"
+"#;
+    let p = plan(root, &["--plan"], systems);
 
     let mut dot = Vec::new();
     p.report.write_dot(&mut dot).unwrap();
@@ -429,8 +440,18 @@ fn link_actions() {
     std::os::unix::fs::symlink("../dots/a", root.join("home/a")).unwrap();
     std::os::unix::fs::symlink("wrong", root.join("home/b")).unwrap();
 
-    let yaml = "- type: link-dir\n  from: dots\n  to: home\n- type: link\n  path: home/c\n  link: dots/a\n";
-    let p = plan(root, &["--plan", "--force"], yaml);
+    let systems = r#"
+[[systems]]
+type = "link-dir"
+from = "dots"
+to = "home"
+
+[[systems]]
+type = "link"
+path = "home/c"
+link = "dots/a"
+"#;
+    let p = plan(root, &["--plan", "--force"], systems);
 
     assert_eq!(p.report.systems[0].unchanged, [root.join("home/a")]);
 
@@ -458,17 +479,20 @@ fn requires_orders_systems() {
     write(&root.join("one/x"), "x");
     write(&root.join("two/y"), "y");
 
-    let yaml = "\
-- type: copy-dir
-  id: first
-  from: one
-  to: out1
-- type: copy-dir
-  requires: [first]
-  from: two
-  to: out2
-";
-    let p = plan(root, &["--plan"], yaml);
+    let systems = r#"
+[[systems]]
+type = "copy-dir"
+id = "first"
+from = "one"
+to = "out1"
+
+[[systems]]
+type = "copy-dir"
+requires = ["first"]
+from = "two"
+to = "out2"
+"#;
+    let p = plan(root, &["--plan"], systems);
 
     let x = p.unit_for(&root.join("out1/x"));
     let y = p.unit_for(&root.join("out2/y"));
@@ -492,8 +516,9 @@ fn records_copy_dir() {
     write(&root.join("src/sub/b.txt"), "b\n");
     fs::create_dir_all(root.join("home")).unwrap();
 
-    let yaml = "- type: copy-dir\n  id: dots\n  from: src\n  to: qc://home/dst\n";
-    run(root, yaml, Data::new(None, []), &db);
+    let systems =
+        "[[systems]]\ntype = \"copy-dir\"\nid = \"dots\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
+    run(root, systems, Data::new(None, []), &db);
 
     let files = files(&db);
     let uris = files.keys().map(String::as_str).collect::<Vec<_>>();
@@ -532,8 +557,8 @@ fn records_rewrites() {
     write(&root.join("src/a.txt"), "one\n");
     write(&root.join("src/b.txt"), "b\n");
 
-    let yaml = "- type: copy-dir\n  from: src\n  to: dst\n";
-    run(root, yaml, Data::new(None, []), &db);
+    let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n";
+    run(root, systems, Data::new(None, []), &db);
 
     let before = files(&db);
     let a = root.join("dst/a.txt");
@@ -541,12 +566,12 @@ fn records_rewrites() {
     assert_eq!(before[uri].checksum, sha256("one\n"));
 
     // Nothing is written, so nothing is recorded.
-    run(root, yaml, Data::new(None, []), &db);
+    run(root, systems, Data::new(None, []), &db);
     assert_eq!(files(&db), before);
 
     write(&root.join("src/a.txt"), "two\n");
     age(&a);
-    run(root, yaml, Data::new(None, []), &db);
+    run(root, systems, Data::new(None, []), &db);
 
     let after = files(&db);
     assert_eq!(after.len(), before.len());
@@ -568,17 +593,20 @@ fn records_templates() {
     write(&root.join("jinja/t.txt"), "hi {{ name }}\n");
     fs::create_dir_all(root.join("home/.config")).unwrap();
 
-    let yaml = "\
-- type: copy-dir
-  from: hbs
-  to: qc://config/hbs
-  templates: handlebars
-- type: copy-dir
-  from: jinja
-  to: out
-  templates: jinja
-";
-    run(root, yaml, hierarchy("name: you\n"), &db);
+    let systems = r#"
+[[systems]]
+type = "copy-dir"
+from = "hbs"
+to = "qc://config/hbs"
+templates = "handlebars"
+
+[[systems]]
+type = "copy-dir"
+from = "jinja"
+to = "out"
+templates = "jinja"
+"#;
+    run(root, systems, hierarchy("name = \"you\"\n"), &db);
     let recorded = files(&db);
 
     let hbs = &recorded["qc://config/hbs/t.txt"];
@@ -603,13 +631,13 @@ fn records_templates() {
     // renders the same, so what was written stays recorded.
     let path = Path::new(&hbs.path);
     age(path);
-    run(root, yaml, hierarchy("name: you\n"), &db);
+    run(root, systems, hierarchy("name = \"you\"\n"), &db);
     let hbs = files(&db)["qc://config/hbs/t.txt"].clone();
     assert_eq!(hbs.checksum, sha256("# quickcfg: name\nhi you\n"));
 
     fs::write(&hbs.path, "edited\n").unwrap();
     age(Path::new(&hbs.path));
-    run(root, yaml, hierarchy("name: you\n"), &db);
+    run(root, systems, hierarchy("name = \"you\"\n"), &db);
     assert_eq!(fs::read_to_string(&hbs.path).unwrap(), "edited\n");
     assert_eq!(files(&db)["qc://config/hbs/t.txt"], hbs);
 }
@@ -626,19 +654,24 @@ fn records_links() {
     std::os::unix::fs::symlink("f", root.join("copied/l")).unwrap();
     fs::create_dir_all(root.join("home")).unwrap();
 
-    let yaml = "\
-- type: link-dir
-  from: dots
-  to: qc://home
-- type: link
-  id: c
-  path: qc://home/c
-  link: dots/a
-- type: copy-dir
-  from: copied
-  to: qc://home/copied
-";
-    run(root, yaml, Data::new(None, []), &db);
+    let systems = r#"
+[[systems]]
+type = "link-dir"
+from = "dots"
+to = "qc://home"
+
+[[systems]]
+type = "link"
+id = "c"
+path = "qc://home/c"
+link = "dots/a"
+
+[[systems]]
+type = "copy-dir"
+from = "copied"
+to = "qc://home/copied"
+"#;
+    run(root, systems, Data::new(None, []), &db);
     let files = files(&db);
 
     let a = &files["qc://home/a"];
@@ -666,17 +699,19 @@ fn records_links() {
 mod path {
     use super::*;
 
-    const YAML: &str = "\
-- type: path
-  paths:
-    - qc://bin
-    - qc://home/missing
-    - qc://home/.cargo/bin
-    - '{root}/opt/bin'
-";
+    const SYSTEMS: &str = r#"
+[[systems]]
+type = "path"
+paths = [
+    "qc://bin",
+    "qc://home/missing",
+    "qc://home/.cargo/bin",
+    '{root}/opt/bin',
+]
+"#;
 
-    fn yaml(root: &Path) -> String {
-        YAML.replace("{root}", root.to_str().unwrap())
+    fn systems(root: &Path) -> String {
+        SYSTEMS.replace("{root}", root.to_str().unwrap())
     }
 
     fn files(root: &Path) -> (PathBuf, PathBuf) {
@@ -703,7 +738,7 @@ mod path {
             fs::create_dir_all(root.join(d)).unwrap();
         }
 
-        let p = plan(root, &["--plan"], &yaml(root));
+        let p = plan(root, &["--plan"], &systems(root));
         let (conf, sh) = files(root);
         let opt = root.join("opt/bin");
         let opt = opt.display();
@@ -741,7 +776,7 @@ mod path {
 
         fs::create_dir_all(root.join("home/.cargo/bin")).unwrap();
 
-        let p = plan(root, &["--plan"], &yaml(root));
+        let p = plan(root, &["--plan"], &systems(root));
         let (conf, _) = files(root);
         assert_eq!(new_text(&p, &conf), "PATH=$HOME/.cargo/bin:$PATH\n");
     }
@@ -752,7 +787,7 @@ mod path {
         let root = dir.path();
         fs::create_dir_all(root.join("home")).unwrap();
 
-        let p = plan(root, &["--plan"], &yaml(root));
+        let p = plan(root, &["--plan"], &systems(root));
         assert_eq!(p.report.units().count(), 0);
     }
 
@@ -766,7 +801,7 @@ mod path {
         write(&conf, "PATH=$HOME/.local/bin:$PATH\n");
         write(&sh, "export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
 
-        let p = plan(root, &["--plan"], &yaml(root));
+        let p = plan(root, &["--plan"], &systems(root));
         assert_eq!(p.report.systems[0].unchanged, [conf]);
 
         let sh = p.change(&sh);
@@ -788,7 +823,7 @@ mod path {
         let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
 
         fs::create_dir_all(root.join("home/.local/bin")).unwrap();
-        run(root, &yaml(root), Data::new(None, []), &db);
+        run(root, &systems(root), Data::new(None, []), &db);
 
         let recorded = super::files(&db);
         let conf = &recorded["qc://config/environment.d/00-paths.conf"];
@@ -810,8 +845,8 @@ mod path {
         let root = dir.path();
 
         fs::create_dir_all(root.join("a:b")).unwrap();
-        let yaml = "- type: path\n  paths: ['a:b']\n";
-        let error = try_plan(root, &["--plan"], yaml, Data::new(None, []))
+        let systems = "[[systems]]\ntype = \"path\"\npaths = ['a:b']\n";
+        let error = try_plan(root, &["--plan"], systems, Data::new(None, []))
             .err()
             .unwrap();
         assert!(error.contains("unsupported character ':'"), "{error}");

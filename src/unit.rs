@@ -3,13 +3,12 @@
 use crate::{
     FileSystem, Timestamp,
     git::GitSystem,
-    hierarchy::Data,
+    hierarchy::{Data, HashTable, Table},
     os, packages,
     packages::PackageManager,
     state::{FileKind, FileRecord, State},
 };
 use anyhow::{Context as _, Error, anyhow};
-use serde_yaml::Mapping;
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -425,7 +424,7 @@ impl CopyTemplate {
     }
 
     /// Read the template source and the hierarchy data it asks for.
-    pub(crate) fn load(from: &Path, data: &Data) -> Result<(String, Mapping), Error> {
+    pub(crate) fn load(from: &Path, data: &Data) -> Result<(String, Table), Error> {
         let content = std::fs::read_to_string(from)
             .map_err(|e| anyhow!("failed to read path: {}: {}", from.display(), e))?;
 
@@ -441,7 +440,7 @@ impl CopyTemplate {
     }
 
     /// Render the template source with the given data.
-    pub(crate) fn render(from: &Path, content: &str, data: &Mapping) -> Result<Vec<u8>, Error> {
+    pub(crate) fn render(from: &Path, content: &str, data: &Table) -> Result<Vec<u8>, Error> {
         use handlebars::{Context, Handlebars, Output, RenderContext, Renderable, Template};
         use std::io::{self, Cursor, Write};
 
@@ -507,7 +506,7 @@ impl CopyTemplate {
         let (content, data) = Self::load(from, data)?;
 
         let id = self.id();
-        let hash = (&data, &content);
+        let hash = (HashTable(&data), &content);
 
         if to_exists && read_state.is_hash_fresh(&id, hash)? {
             // Nothing about the template would change, only update the modified time of the file.

@@ -27,7 +27,7 @@ const STRENGTHS: &[(&str, &str)] = &[
     ),
     (
         "One repository for every machine",
-        "Share one setup across Linux, macOS and Windows. Per-machine values live in layered YAML files, and secrets can stay in a git-ignored file.",
+        "Share one setup across Linux, macOS and Windows. Per-machine values live in layered TOML files, and secrets can stay in a git-ignored file.",
     ),
     (
         "Pulls configuration updates",
@@ -39,17 +39,20 @@ const STRENGTHS: &[(&str, &str)] = &[
     ),
 ];
 
-const EXAMPLE: &str = "hierarchy:
-  - secrets.yml
-  - db/{distro}.yml
-  - db/common.yml
+const EXAMPLE: &str = r#"hierarchy = [
+    "secrets.toml",
+    "db/{distro}.toml",
+    "db/common.toml",
+]
 
-systems:
-  - type: copy-dir
-    from: home
-    to: qc://home
-    templates: true
-  - type: install";
+[[systems]]
+type = "copy-dir"
+from = "home"
+to = "qc://home"
+templates = true
+
+[[systems]]
+type = "install""#;
 
 /// `qc --plan` against the example, as the crate docs show it.
 const PLAN: &str = "$ qc --plan
@@ -124,7 +127,7 @@ pub fn Home() -> Html {
                     <h1 class={class::HERO_TITLE}>{ "Configure your machines from one git repository" }</h1>
                     <p class={class::LEAD}>
                         { "Setting up a new machine or keeping dotfiles in sync across several \
-                           gets repetitive. quickcfg (qc) reads a YAML configuration from your \
+                           gets repetitive. quickcfg (qc) reads a TOML configuration from your \
                            git repository and brings the machine in line with it: copying and \
                            linking files, filling in templates, installing packages and cloning \
                            repositories. Run it on every machine you use to keep them consistent, \
@@ -181,10 +184,10 @@ pub fn Home() -> Html {
                 <Stack gap={Gap::Loose} flush=true>
                     <SectionHead title={html! { "How a configuration looks" }} />
                     <p>
-                        { "A " }<code>{ "quickcfg.yml" }</code>
+                        { "A " }<code>{ "quickcfg.toml" }</code>
                         { " file at the root of your repository lists two things: " }
                         <code>{ "hierarchy" }</code>
-                        { " (the YAML data files to read, most specific first) and " }
+                        { " (the TOML data files to read, most specific first) and " }
                         <code>{ "systems" }</code>
                         { " (the steps to apply). This example copies " }<code>{ "home/" }</code>
                         { " into your home directory (" }<code>{ "qc://home" }</code>

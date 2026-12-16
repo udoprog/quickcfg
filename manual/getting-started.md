@@ -38,37 +38,40 @@ which is a git repository you own. A small repository looks like this:
 ```text
 dotfiles/
 ├── .gitignore
-├── quickcfg.yml        what to apply
-├── secrets.yml         private values, never committed
+├── quickcfg.toml       what to apply
+├── secrets.toml        private values, never committed
 ├── db/
-│   ├── common.yml      values shared by every machine
-│   └── fedora.yml      values for Fedora machines only
+│   ├── common.toml     values shared by every machine
+│   └── fedora.toml     values for Fedora machines only
 └── home/               files to put in your home directory
     ├── .gitconfig
     └── .config/
         └── nvim/init.vim
 ```
 
-At the root of the repository, `quickcfg.yml` lists two sections: `hierarchy`
-(YAML data files layered from most specific to most general) and `systems`
-(the steps `qc` runs):
+At the root of the repository, `quickcfg.toml` lists two sections:
+`hierarchy` (TOML data files layered from most specific to most general) and
+`systems` (the steps `qc` runs):
 
-```yaml
-hierarchy:
-  - secrets.yml
-  - db/{distro}.yml
-  - db/common.yml
+```toml
+hierarchy = [
+    "secrets.toml",
+    "db/{distro}.toml",
+    "db/common.toml",
+]
 
-systems:
-  - type: copy-dir
-    from: home
-    to: qc://home
-    templates: true
-  - type: install
+[[systems]]
+type = "copy-dir"
+from = "home"
+to = "qc://home"
+templates = true
+
+[[systems]]
+type = "install"
 ```
 
-Earlier files in `hierarchy` override later ones, so values in `secrets.yml`
-override `db/{distro}.yml`, which in turn overrides `db/common.yml`.
+Earlier files in `hierarchy` override later ones, so values in `secrets.toml`
+override `db/{distro}.toml`, which in turn overrides `db/common.toml`.
 `{distro}` is a detected machine fact (such as `fedora` or `debian`); files
 that don't exist on the current machine are skipped.
 
@@ -83,7 +86,7 @@ quickcfg stores its own state inside the configuration root, and private
 values should stay out of git, so add a `.gitignore`:
 
 ```gitignore
-/secrets.yml
+/secrets.toml
 /.state
 ```
 

@@ -4,7 +4,7 @@ quickcfg (`qc`) sets up and updates a machine from a single git repository.
 That repository holds your config files, package lists, templates, and any
 extra repositories you want cloned.
 
-You describe what to apply in a `quickcfg.yml` file. Running `qc --plan`
+You describe what to apply in a `quickcfg.toml` file. Running `qc --plan`
 previews every file change and diff without modifying the machine, and `qc`
 applies only what needs updating, in parallel.
 
@@ -19,9 +19,9 @@ applies only what needs updating, in parallel.
 
 ## Concepts
 
-* [Configuration](configuration.md): `quickcfg.yml`, the steps (`systems`) it
+* [Configuration](configuration.md): `quickcfg.toml`, the steps (`systems`) it
   runs, the fields they share and how paths are written.
-* [The hierarchy and facts](hierarchy.md): YAML data files layered per
+* [The hierarchy and facts](hierarchy.md): TOML data files layered per
   machine, and the facts `qc` detects about the machine it runs on.
 * [Templates](templating.md): sharing config files across machines while
   filling in per-machine values from the hierarchy.

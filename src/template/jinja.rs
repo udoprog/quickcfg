@@ -8,12 +8,11 @@
 //! `{% for %}` on a line of its own doesn't leave blank lines behind.
 
 use crate::environment::Environment;
-use crate::hierarchy::Data;
+use crate::hierarchy::{self, Data, Table};
 use anyhow::{Error, anyhow};
 use minijinja::syntax::SyntaxConfig;
 use minijinja::value::{Enumerator, Object, ObjectRepr, Serde, Value};
 use minijinja::{AutoEscape, UndefinedBehavior};
-use serde_yaml::Mapping;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -69,15 +68,15 @@ fn jinja(error: minijinja::Error) -> Error {
 
 /// Every value at `path`, one per layer that has it.
 fn values<'a>(
-    layers: &'a [Mapping],
+    layers: &'a [Table],
     path: &'a [String],
-) -> impl Iterator<Item = &'a serde_yaml::Value> + 'a {
+) -> impl Iterator<Item = &'a hierarchy::Value> + 'a {
     layers.iter().filter_map(move |m| {
         let (last, steps) = path.split_last()?;
         let mut m = m;
 
         for step in steps {
-            m = m.get(step.as_str())?.as_mapping()?;
+            m = m.get(step.as_str())?.as_table()?;
         }
 
         m.get(last.as_str())
@@ -92,7 +91,7 @@ fn child(path: &[String], key: &str) -> Vec<String> {
 
 #[derive(Debug)]
 struct Root {
-    layers: Arc<[Mapping]>,
+    layers: Arc<[Table]>,
     env: Value,
 }
 
@@ -116,15 +115,15 @@ impl Object for Root {
 /// The first value of every key below `path`.
 #[derive(Debug)]
 struct First {
-    layers: Arc<[Mapping]>,
+    layers: Arc<[Table]>,
     path: Vec<String>,
 }
 
 impl First {
-    fn lookup(layers: &Arc<[Mapping]>, path: Vec<String>) -> Option<Value> {
+    fn lookup(layers: &Arc<[Table]>, path: Vec<String>) -> Option<Value> {
         let value = values(layers, &path).next()?;
 
-        if value.is_mapping() {
+        if value.is_table() {
             // Nested keys are looked up across every layer, not only the first
             // one which has this mapping.
             return Some(Value::from_object(First {
@@ -145,8 +144,8 @@ impl Object for First {
     fn enumerate(self: &Arc<Self>) -> Enumerator {
         let mut keys = Vec::<Value>::new();
 
-        for m in values(&self.layers, &self.path).filter_map(|v| v.as_mapping()) {
-            for key in m.keys().filter_map(|k| k.as_str()) {
+        for m in values(&self.layers, &self.path).filter_map(|v| v.as_table()) {
+            for key in m.keys() {
                 let key = Value::from(key);
 
                 if !keys.contains(&key) {
@@ -162,7 +161,7 @@ impl Object for First {
 /// Every value of keys below `path`, as one list.
 #[derive(Debug)]
 struct All {
-    layers: Arc<[Mapping]>,
+    layers: Arc<[Table]>,
     path: Vec<String>,
 }
 
@@ -173,7 +172,7 @@ impl Object for All {
 
     fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
         let path = child(&self.path, key.as_str()?);
-        if values(&self.layers, &path).next()?.is_mapping() {
+        if values(&self.layers, &path).next()?.is_table() {
             return Some(Value::from_object(All {
                 layers: self.layers.clone(),
                 path,
@@ -184,7 +183,7 @@ impl Object for All {
 
         for value in values(&self.layers, &path) {
             match value {
-                serde_yaml::Value::Sequence(seq) => {
+                hierarchy::Value::Array(seq) => {
                     all.extend(seq.iter().map(|v| Value::from(Serde(v))));
                 }
                 value => all.push(Value::from(Serde(value))),
@@ -198,16 +197,13 @@ impl Object for All {
 #[cfg(test)]
 mod tests {
     use super::render;
-    use crate::hierarchy::Data;
-    use serde_yaml::Mapping;
+    use crate::hierarchy::{Data, Table};
     use std::collections::HashMap;
 
     fn data(layers: &[&str]) -> Data {
         Data::new(
             None,
-            layers
-                .iter()
-                .map(|l| serde_yaml::from_str::<Mapping>(l).unwrap()),
+            layers.iter().map(|l| toml::from_str::<Table>(l).unwrap()),
         )
     }
 
@@ -218,8 +214,8 @@ mod tests {
     #[test]
     fn renders_hierarchy() {
         let data = data(&[
-            "git:\n  name: Me\nhobbies: [a]\nsite: a & b\n",
-            "git:\n  name: Other\n  email: me@example.com\nhobbies: [b, c]\n",
+            "hobbies = [\"a\"]\nsite = \"a & b\"\n\n[git]\nname = \"Me\"\n",
+            "hobbies = [\"b\", \"c\"]\n\n[git]\nname = \"Other\"\nemail = \"me@example.com\"\n",
         ]);
 
         let out = render(
@@ -236,7 +232,7 @@ mod tests {
 
     #[test]
     fn missing_values_are_errors() {
-        let data = data(&["name: Me\n"]);
+        let data = data(&["name = \"Me\"\n"]);
 
         for source in ["{{ nmae }}", "{{ env.NOPE }}", "{{ all.nope }}", "{% if %}"] {
             assert!(render("t", source, &data, &env()).is_err(), "{source}");

@@ -1,7 +1,7 @@
 //! Convert a YAML configuration (`quickcfg.yml` and its hierarchy) to TOML.
 //!
-//! Values are read with the same YAML reader as the rest of quickcfg, so the
-//! converted files mean exactly what the YAML meant. Comments are recovered
+//! Values are read with the YAML reader quickcfg used before it read TOML, so
+//! the converted files mean exactly what the YAML meant. Comments are recovered
 //! from the YAML text and written beside the keys they belong to. The TOML
 //! that is produced is parsed back and compared with the YAML values before
 //! anything is written.

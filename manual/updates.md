@@ -8,10 +8,10 @@ next time you run `qc`.
 
 The check runs on the first run and then whenever `git_refresh` has elapsed
 since the last check (three days by default, configured in
-[`quickcfg.yml`](configuration.md)):
+[`quickcfg.toml`](configuration.md)):
 
-```yaml
-git_refresh: 1d
+```toml
+git_refresh = "1d"
 ```
 
 `git_refresh` accepts a [humantime](https://docs.rs/humantime) duration such

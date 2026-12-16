@@ -296,7 +296,7 @@ mod tests {
         let lookup = Lookup {
             cwd: Path::new("/h"),
             root: Path::new("/cfg"),
-            config: Path::new("/cfg/quickcfg.yml"),
+            config: Path::new("/cfg/quickcfg.toml"),
             dirs: Some(&dirs),
         };
 
@@ -319,7 +319,7 @@ mod tests {
             record("/h/.bashrc", "copy-dir", Some("home/.bashrc")),
         )];
 
-        let expected = opened(&["/cfg/home/.bashrc", "/cfg/quickcfg.yml"]);
+        let expected = opened(&["/cfg/home/.bashrc", "/cfg/quickcfg.toml"]);
 
         for path in ["/h/.bashrc", ".bashrc", "./.bashrc", "x/../.bashrc"] {
             assert_eq!(lookup(&files, path).unwrap(), expected, "{path}");
@@ -338,7 +338,7 @@ mod tests {
             ("qc://home/a", record("/h/a", "copy-dir", Some("old"))),
         ];
 
-        let expected = opened(&["/cfg/new", "/cfg/quickcfg.yml"]);
+        let expected = opened(&["/cfg/new", "/cfg/quickcfg.toml"]);
         assert_eq!(lookup(&files, "a").unwrap(), expected);
     }
 
@@ -349,7 +349,7 @@ mod tests {
             record("/old/git/config", "link", Some("gitconfig")),
         )];
 
-        let expected = opened(&["/cfg/gitconfig", "/cfg/quickcfg.yml"]);
+        let expected = opened(&["/cfg/gitconfig", "/cfg/quickcfg.toml"]);
         assert_eq!(lookup(&files, ".config/git/config").unwrap(), expected);
     }
 
@@ -357,7 +357,7 @@ mod tests {
     fn only_the_configuration_is_opened_without_a_source() {
         let files = [("qc://home/a", record("/h/a", "path", None))];
         let sources = lookup(&files, "a").unwrap();
-        assert_eq!(sources.files, [Path::new("/cfg/quickcfg.yml")]);
+        assert_eq!(sources.files, [Path::new("/cfg/quickcfg.toml")]);
         assert_eq!(
             sources.note.unwrap(),
             "/h/a is written by system #2 (path) without a source file"
@@ -373,7 +373,7 @@ mod tests {
             };
 
             let sources = lookup(&[("qc://home/a", file)], "a").unwrap();
-            assert_eq!(sources.files, [Path::new("/cfg/quickcfg.yml")], "{source}");
+            assert_eq!(sources.files, [Path::new("/cfg/quickcfg.toml")], "{source}");
 
             let note = sources.note.unwrap();
             assert!(note.contains("system #2 `dots` (link) from "), "{note}");
@@ -390,9 +390,9 @@ mod tests {
     #[test]
     fn files_are_opened_in_order() {
         let var = |name: &str| (name == "EDITOR").then(|| OsString::from("vi"));
-        let paths = [PathBuf::from("source"), PathBuf::from("quickcfg.yml")];
+        let paths = [PathBuf::from("source"), PathBuf::from("quickcfg.toml")];
         let command = command(var, true, &paths).unwrap();
-        assert_eq!(command.args, ["source", "quickcfg.yml"]);
+        assert_eq!(command.args, ["source", "quickcfg.toml"]);
     }
 
     fn select(vars: &[(&str, &str)]) -> anyhow::Result<Vec<OsString>> {

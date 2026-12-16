@@ -22,17 +22,17 @@ due and applies the configuration. It exits with status 1 if anything fails.
 
 ## Editing the configuration
 
-`qc edit` opens `quickcfg.yml` from the configuration root in your editor, and
+`qc edit` opens `quickcfg.toml` from the configuration root in your editor, and
 exits with the editor's exit status. It does not check for updates, apply
 anything or write state. Of the options below, use it with `--root`;
 `--init`, `--paths`, `--self-update` and the planning options are rejected.
 
 `qc edit <path>` edits what a file written by `qc` comes from, such as
 `qc edit ~/.bashrc`. The file or template it was written from is opened
-together with `quickcfg.yml`, both in one editor. Hierarchy files which a
+together with `quickcfg.toml`, both in one editor. Hierarchy files which a
 template takes its values from are not opened.
 
-Only `quickcfg.yml` is opened if there is no source to edit, as for the files
+Only `quickcfg.toml` is opened if there is no source to edit, as for the files
 of a [`path`](systems.md#path) system and for directories, or if the source is
 not a file in the configuration root. `qc` then prints which system wrote the
 path.
@@ -95,6 +95,12 @@ planning options are rejected.
   See [Keeping up to date](updates.md#updating-qc-itself).
 
 ## Converting to TOML
+
+`qc` reads its configuration as TOML. A configuration root with
+`quickcfg.yml` and no `quickcfg.toml`, or a `hierarchy` entry naming a `.yml`
+or `.yaml` file, stops `qc` with an error pointing here. If the repository
+was converted on another machine, run `qc sync` to pull the conversion
+instead; it does not read the configuration, so it works before converting.
 
 `qc migrate` converts a YAML configuration to TOML in the configuration root
 (`--root` picks another one). It converts `quickcfg.yml` to `quickcfg.toml`,

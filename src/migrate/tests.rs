@@ -168,6 +168,9 @@ type = "install"
 provider = "pip3"
 "#
     );
+
+    let config = crate::Config::parse(&text).expect("loads");
+    assert_eq!(config.systems.len(), 2);
 }
 
 #[test]
@@ -372,6 +375,11 @@ fn hierarchy_files() {
         "hierarchy = [\n    \"secrets.toml\",\n    \"db/distro/{distro}.toml\",\n    \"db/{os}/common.toml\",\n    \"db/common.toml\",\n    \"db/missing.toml\",\n]\nsystems = []\n"
     );
     assert_eq!(files.get("db/distro/fedora.toml"), "packages = [\"dnf\"]\n");
+
+    // The converted files load with the TOML reader.
+    let config = crate::Config::parse(files.get("quickcfg.toml")).expect("loads");
+    assert_eq!(config.hierarchy.len(), 5);
+    toml::from_str::<crate::hierarchy::Table>(files.get("db/distro/fedora.toml")).expect("loads");
 }
 
 #[test]

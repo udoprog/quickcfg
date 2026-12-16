@@ -1,10 +1,11 @@
 use crate::{
     environment as e,
-    hierarchy::Data,
+    hierarchy::{Data, Table, Value},
     system::{System, SystemInput, SystemUnit, Translation},
     unit,
 };
 use anyhow::Result;
+use serde::Deserialize as _;
 use std::fmt;
 
 system_struct! {
@@ -25,14 +26,14 @@ impl FromDb {
     /// For compatibility with configurations written against the old lookup,
     /// which read the key named by `system`, fall back to that key if `key` is
     /// not present in the hierarchy.
-    fn load(&self, data: &Data) -> Result<Vec<serde_yaml::Mapping>> {
-        let systems = data.load_array::<serde_yaml::Mapping>(&self.key)?;
+    fn load(&self, data: &Data) -> Result<Vec<Table>> {
+        let systems = data.load_array::<Table>(&self.key)?;
 
         if !systems.is_empty() || self.key == self.system {
             return Ok(systems);
         }
 
-        let fallback = data.load_array::<serde_yaml::Mapping>(&self.system)?;
+        let fallback = data.load_array::<Table>(&self.system)?;
 
         if !fallback.is_empty() {
             log::warn!(
@@ -52,8 +53,6 @@ impl FromDb {
     where
         E: Copy + e::Environment,
     {
-        use serde_yaml::Value;
-
         let SystemInput {
             allocator, data, ..
         } = input;
@@ -68,7 +67,7 @@ impl FromDb {
 
         for mut system in systems {
             system.insert("type".into(), self.system.clone().into());
-            let system = serde_yaml::from_value::<System>(Value::Mapping(system))?;
+            let system = System::deserialize(Value::Table(system))?;
 
             match system.translate() {
                 Translation::Discard => continue,
@@ -110,11 +109,9 @@ impl fmt::Display for FromDb {
 mod tests {
     use super::FromDb;
     use crate::hierarchy::Data;
-    use serde_yaml::Mapping;
 
-    fn data(yaml: &str) -> Data {
-        let m: Mapping = serde_yaml::from_str(yaml).unwrap();
-        Data::new(None, vec![m])
+    fn data(toml: &str) -> Data {
+        Data::new(None, vec![toml::from_str(toml).unwrap()])
     }
 
     fn from_db() -> FromDb {
@@ -128,8 +125,9 @@ mod tests {
 
     #[test]
     fn reads_key() {
-        let d =
-            data("my-repos:\n  - path: a\n    remote: b\ngit-sync:\n  - path: c\n    remote: d\n");
+        let d = data(
+            "[[my-repos]]\npath = \"a\"\nremote = \"b\"\n\n[[git-sync]]\npath = \"c\"\nremote = \"d\"\n",
+        );
         let l = from_db().load(&d).unwrap();
         assert_eq!(1, l.len());
         assert_eq!("a", l[0].get("path").unwrap().as_str().unwrap());
@@ -137,7 +135,7 @@ mod tests {
 
     #[test]
     fn falls_back_to_system() {
-        let d = data("git-sync:\n  - path: c\n    remote: d\n");
+        let d = data("[[git-sync]]\npath = \"c\"\nremote = \"d\"\n");
         let l = from_db().load(&d).unwrap();
         assert_eq!("c", l[0].get("path").unwrap().as_str().unwrap());
     }

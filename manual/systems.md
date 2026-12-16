@@ -1,8 +1,8 @@
 # Systems
 
-A *system* is a single step in [`quickcfg.yml`](configuration.md)—such as
+A *system* is a single step in [`quickcfg.toml`](configuration.md)—such as
 copying files, creating symlinks, installing packages or cloning a repository.
-Each entry under `systems` has a `type` naming one of the kinds below.
+Each `[[systems]]` entry has a `type` naming one of the kinds below.
 
 Every system also accepts `id` and `requires` (see [Fields every system
 has](configuration.md#fields-every-system-has)), and all paths follow the
@@ -27,11 +27,12 @@ configuration loads.
 Copies a directory recursively: creates subdirectories, copies files and
 recreates symlinks.
 
-```yaml
-type: copy-dir
-from: home
-to: qc://home
-templates: true
+```toml
+[[systems]]
+type = "copy-dir"
+from = "home"
+to = "qc://home"
+templates = true
 ```
 
 * `from` (required): the source directory to copy from.
@@ -52,10 +53,11 @@ file is copied again.
 Mirrors a directory as symlinks: creates matching subdirectories under `to`,
 and creates a symlink in `to` for every file in `from`.
 
-```yaml
-type: link-dir
-from: config/nvim
-to: qc://home/.config/nvim
+```toml
+[[systems]]
+type = "link-dir"
+from = "config/nvim"
+to = "qc://home/.config/nvim"
 ```
 
 * `from` (required): the source directory whose files are linked.
@@ -70,10 +72,11 @@ files that aren't in your repository.
 
 Creates a single symlink.
 
-```yaml
-type: link
-path: qc://home/.vimrc
-link: qc://home/.config/nvim/init.vim
+```toml
+[[systems]]
+type = "link"
+path = "qc://home/.vimrc"
+link = "qc://home/.config/nvim/init.vim"
 ```
 
 * `path` (required): where to create the symlink.
@@ -91,12 +94,13 @@ An existing regular file or directory at `path` is always an error.
 
 Clones a git repository and keeps it up to date.
 
-```yaml
-type: git-sync
-id: oh-my-zsh
-path: qc://home/.oh-my-zsh
-remote: https://github.com/ohmyzsh/ohmyzsh.git
-refresh: 1d
+```toml
+[[systems]]
+type = "git-sync"
+id = "oh-my-zsh"
+path = "qc://home/.oh-my-zsh"
+remote = "https://github.com/ohmyzsh/ohmyzsh.git"
+refresh = "1d"
 ```
 
 * `id` (required): identifies the repository in [state](state.md).
@@ -117,31 +121,31 @@ warning.
 Installs packages listed in the [hierarchy](hierarchy.md) that aren't
 installed yet.
 
-```yaml
-systems:
-  - type: install
-  - type: install
-    provider: pip3
-  - type: install
-    provider: cargo
+```toml
+[[systems]]
+type = "install"
+
+[[systems]]
+type = "install"
+provider = "pip3"
+
+[[systems]]
+type = "install"
+provider = "cargo"
 ```
 
-```yaml
-# db/common.yml
-packages:
-  - git
-  - zsh
-pip3::packages:
-  - neovim
-cargo::packages:
-  - ripgrep
+```toml
+# db/common.toml
+packages = ["git", "zsh"]
+"pip3::packages" = ["neovim"]
+"cargo::packages" = ["ripgrep"]
 ```
 
 * `provider`: the package manager to use. If omitted, `qc` uses the machine's
   primary package manager.
 * `key` (default `packages`): the hierarchy key to read the package list from.
   When `provider` is set, the key is prefixed with the provider's name (`pip3`
-  reads `pip3::packages`; `key: tools` with `provider: pip3` reads
+  reads `pip3::packages`; `key = "tools"` with `provider = "pip3"` reads
   `pip3::tools`), except for `rust toolchains` and `rust components`, which
   always read `rust::toolchains` and `rust::components`.
 * `id` (default: the provider's name): identifies the package list in
@@ -182,10 +186,11 @@ list without querying the package manager for what is already installed.
 
 Downloads a file once.
 
-```yaml
-type: download
-url: https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim
-path: qc://home/.local/share/nvim/site/autoload/plug.vim
+```toml
+[[systems]]
+type = "download"
+url = "https://raw.githubusercontent.com/junegunn/vim-plug/master/plug.vim"
+path = "qc://home/.local/share/nvim/site/autoload/plug.vim"
 ```
 
 * `url` (required): the URL to download.
@@ -199,12 +204,13 @@ variable](configuration.md#paths) is an error.
 
 Downloads an installer or script and runs it once.
 
-```yaml
-type: download-and-run
-id: install-rust
-url: https://sh.rustup.rs
-shell: true
-args: ["-y", "--no-modify-path"]
+```toml
+[[systems]]
+type = "download-and-run"
+id = "install-rust"
+url = "https://sh.rustup.rs"
+shell = true
+args = ["-y", "--no-modify-path"]
 ```
 
 * `url` (required): the URL to download.
@@ -233,12 +239,14 @@ Adds directories to your `PATH` for everything in your session, not just the
 shells that read your shell profile. Only the directories which exist when
 `qc` runs are added, in the order they are listed.
 
-```yaml
-type: path
-paths:
-  - qc://bin
-  - qc://home/.cargo/bin
-  - /opt/tools/bin
+```toml
+[[systems]]
+type = "path"
+paths = [
+    "qc://bin",
+    "qc://home/.cargo/bin",
+    "/opt/tools/bin",
+]
 ```
 
 * `paths` (required): the directories to add. A path starting with `/` is used
@@ -268,22 +276,25 @@ This system only does something on Linux.
 
 Applies a nested list of systems only on matching operating systems.
 
-```yaml
-type: only-for
-os: windows
-systems:
-  - type: download-and-run
-    id: install-rust
-    name: rustup-init.exe
-    url: https://win.rustup.rs/x86_64
-    args: ["-y"]
+```toml
+[[systems]]
+type = "only-for"
+os = "windows"
+
+[[systems.systems]]
+type = "download-and-run"
+id = "install-rust"
+name = "rustup-init.exe"
+url = "https://win.rustup.rs/x86_64"
+args = ["-y"]
 ```
 
 * `os`: the target operating system, matching the
   [`os` fact](hierarchy.md#facts) (`linux`, `macos`, `windows`), or `unix` for
   both Linux and macOS. If omitted, the nested systems always apply.
 * `systems` (required): the list of systems to apply, using the same format as
-  top-level `systems`. These may include nested `only-for` entries.
+  top-level `systems`, written as `[[systems.systems]]` below the `only-for`
+  entry. These may include nested `only-for` entries.
 
 Systems inside `only-for` behave just as if they were written at the top
 level; put `id` and `requires` on the inner systems themselves.
@@ -294,21 +305,24 @@ Builds a list of systems of one type from entries in the hierarchy. This is
 useful when different machines need different lists—such as cloning extra git
 repositories only on certain machines.
 
-```yaml
-type: from-db
-system: git-sync
-key: git-sync
+```toml
+[[systems]]
+type = "from-db"
+system = "git-sync"
+key = "git-sync"
 ```
 
-```yaml
-# db/common.yml
-git-sync:
-  - id: oh-my-zsh
-    path: qc://home/.oh-my-zsh
-    remote: https://github.com/ohmyzsh/ohmyzsh.git
-  - id: tpm
-    path: qc://home/.tmux/plugins/tpm
-    remote: https://github.com/tmux-plugins/tpm.git
+```toml
+# db/common.toml
+[[git-sync]]
+id = "oh-my-zsh"
+path = "qc://home/.oh-my-zsh"
+remote = "https://github.com/ohmyzsh/ohmyzsh.git"
+
+[[git-sync]]
+id = "tpm"
+path = "qc://home/.tmux/plugins/tpm"
+remote = "https://github.com/tmux-plugins/tpm.git"
 ```
 
 * `system` (required): the system type for each entry in the list.
