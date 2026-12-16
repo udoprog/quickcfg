@@ -122,7 +122,8 @@ skipped: a hierarchy entry is ignored, and a system using it does nothing.
 That is why `db/{distro}.toml` drops out cleanly on machines where no Linux
 distribution is detected. The one exception is
 [`download`](systems.md#download), which fails if its target path cannot be
-resolved.
+resolved. Files which `qc` wrote earlier for a skipped system are
+[removed](state.md#removing-what-is-no-longer-written).
 
 ### Directories
 

@@ -103,6 +103,16 @@ source was deleted, its system was dropped from the configuration, or its
 changed, in which case the file is removed from the old place and written to
 the new one in the same run.
 
+It also happens when a system is skipped because a fact, hierarchy variable or
+environment variable in one of its [paths](configuration.md#paths) is unset.
+Its unchanged files are removed, and the next run which has the variable writes
+them back. A [`path`](systems.md#path) system only drops the directory which
+uses the variable, and its files are removed if no directory is left to add.
+
+A run with fewer environment variables than your shell, such as from a systemd
+timer or cron, therefore removes these files. Set the variables for such runs,
+or don't use environment variables in paths.
+
 * **Files and symlinks** are removed, once checked like anything `qc`
   overwrites (see below): one that was changed since `qc` wrote it is a
   conflict, and `--force` removes it anyway.
