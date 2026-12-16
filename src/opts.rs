@@ -1,7 +1,7 @@
 //! Set up options.
 
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use directories::BaseDirs;
 use std::path::PathBuf;
 
@@ -11,8 +11,10 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 #[derive(Parser)]
 #[command(author = "John-John Tedro <udoprog@tedro.se>", version)]
 pub struct Opts {
+    #[command(subcommand)]
+    pub action: Option<Action>,
     /// Run using the given path as a configuration root.
-    #[arg(long, name = "dir")]
+    #[arg(long, name = "dir", global = true)]
     pub root: Option<PathBuf>,
     /// Initialize against the given repository.
     #[arg(long, name = "url")]
@@ -46,6 +48,16 @@ pub struct Opts {
     /// Show content diffs in the plan in full, rather than truncated.
     #[arg(long)]
     pub full_diff: bool,
+}
+
+/// Something to do instead of applying the configuration.
+#[derive(Subcommand)]
+pub enum Action {
+    /// Open quickcfg.yml in $VISUAL or $EDITOR.
+    Edit {
+        #[arg(hide = true)]
+        path: Option<PathBuf>,
+    },
 }
 
 /// Output format for `--plan`.

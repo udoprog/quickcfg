@@ -2,11 +2,11 @@ use anyhow::{Context as _, Error, anyhow, bail};
 use directories::BaseDirs;
 
 use quickcfg::{
-    Config, DiskState, FileSystem, Load, Save, State, Timestamp, environment as e,
+    Config, DiskState, FileSystem, Load, Save, State, Timestamp, edit, environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
-    opts::{self, Opts, PlanFormat},
+    opts::{self, Action, Opts, PlanFormat},
     packages,
     plan::{Plan, PlanInput, TextOptions},
     progress::{self, Progress},
@@ -64,6 +64,24 @@ fn try_main() -> Result<(), Error> {
     let base_dirs = BaseDirs::new();
 
     let mut opts = opts::opts()?;
+
+    if let Some(Action::Edit { path }) = &opts.action {
+        if path.is_some() {
+            bail!("Editing a specific path is not supported yet, use `qc edit`");
+        }
+
+        if opts.init.is_some() || opts.paths || opts.self_update || opts.dry_run() {
+            bail!("`qc edit` cannot be combined with --init, --paths, --self-update or --plan");
+        }
+
+        let root = opts.root(base_dirs.as_ref())?;
+
+        if !root.is_dir() {
+            bail!("Missing configuration directory: {}", root.display());
+        }
+
+        std::process::exit(edit::run(&root.join("quickcfg.yml"))?);
+    }
 
     if opts.self_update {
         log::set_max_level(if opts.debug {

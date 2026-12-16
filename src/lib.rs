@@ -115,6 +115,7 @@
 
 mod command;
 mod config;
+pub mod edit;
 pub mod environment;
 pub mod facts;
 pub mod ffi;

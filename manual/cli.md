@@ -2,6 +2,7 @@
 
 ```text
 qc [OPTIONS]
+qc edit [--root <dir>]
 ```
 
 With no options, `qc` checks your configuration repository for updates when
@@ -16,6 +17,20 @@ due and applies the configuration. It exits with status 1 if anything fails.
   the first apply, clone the repository yourself or pass `--root <dir> --plan`).
 * `--paths`: print the operating system, configuration root, configuration
   file path and state paths, then exit.
+
+## Editing the configuration
+
+`qc edit` opens `quickcfg.yml` from the configuration root in your editor, and
+exits with the editor's exit status. It does not check for updates, apply
+anything or write state. Of the options below, use it with `--root`;
+`--init`, `--paths`, `--self-update` and the planning options are rejected.
+
+The editor is taken from `VISUAL`, or else from `EDITOR`. It is an error if
+neither is set. The value may include arguments, such as `code -w`, and is
+split into words using shell quoting: quote a program path which contains
+spaces. Nothing is expanded, so `~` and `$HOME` are passed through as written.
+On Windows a backslash is an ordinary character, and a batch file must be
+named with its extension (`code.cmd -w`).
 
 ## Planning
 
@@ -52,6 +67,7 @@ due and applies the configuration. It exits with status 1 if anything fails.
 
 ## Environment
 
+* `VISUAL`, `EDITOR`: the editor used by `qc edit`.
 * `NO_COLOR`: disables coloured output. Colour is also omitted when stdout is
   not a terminal; `CLICOLOR_FORCE` turns it back on.
 * `HOME` and the platform's standard config directory variables determine
