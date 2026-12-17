@@ -5,7 +5,7 @@ use sockel::{
     Button, ButtonVariant, Card, CardGrid, Cluster, CodeSnippet, Gap, GridSize, SectionHead, Stack,
 };
 
-use crate::{GITHUB, class};
+use crate::{GITHUB, class, github_logo};
 
 const INSTALL: &str = "curl -fsSL https://udoprog.github.io/quickcfg/install.sh | sh";
 const FROM_SOURCE: &str = "cargo install quickcfg";
@@ -136,7 +136,7 @@ pub fn Home() -> Html {
                     <Cluster>
                         <Button variant={ButtonVariant::Primary} href="#/manual/">{ "Read the manual" }</Button>
                         <Button href="#install">{ "Install" }</Button>
-                        <Button variant={ButtonVariant::Ghost} href={GITHUB}>{ "GitHub" }</Button>
+                        <Button variant={ButtonVariant::Ghost} href={GITHUB} icon={github_logo()}>{ "GitHub" }</Button>
                     </Cluster>
                 </Stack>
             </section>

@@ -24,7 +24,15 @@ windows = { note = ["Windows is not supported by this script; download the zip f
 
 [[module]]
 package = "trug-manual"
-version = "0.3"
+version = "0.4"
 root = ".."
 read = ["manual/**/*.md", "gfx/**"]
 config = { source = "manual", blob = "https://github.com/udoprog/quickcfg/blob/main/" }
+
+[[module]]
+package = "trug-icons"
+version = "0.2"
+read = ["icons/*.svg", "pkg:sockel/brands/github/*.svg"]
+
+[module.config]
+sets = { "sockel:github" = ["GitHub_Invertocat_Black", "GitHub_Invertocat_White"] }

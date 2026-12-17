@@ -18,6 +18,32 @@ use sockel::{Cluster, Gap, Justify};
 
 use route::Route;
 
+/// GitHub's logo, beside a label that already names GitHub.
+pub fn github_logo() -> Html {
+    html! {
+        <sockel::BrandLogo
+            src={class::Icon::GitHubInvertocatBlack.url()}
+            dark={class::Icon::GitHubInvertocatWhite.url()}
+            alt="" />
+    }
+}
+
+#[derive(Properties, PartialEq)]
+struct GitHubLinkProps {
+    #[prop_or_default]
+    class: Classes,
+}
+
+/// A text link to the repository, led by GitHub's logo.
+#[function_component]
+fn GitHubLink(props: &GitHubLinkProps) -> Html {
+    html! {
+        <a href={GITHUB} class={classes!(class::LOGO_LINK, props.class.clone())}>
+            { github_logo() }{ "GitHub" }
+        </a>
+    }
+}
+
 fn current_route() -> Route {
     let hash = web_sys::window()
         .and_then(|w| w.location().hash().ok())
@@ -98,7 +124,7 @@ fn App() -> Html {
                         <a href="#/manual/" class={class::BAR_LINK}
                             aria-current={in_manual.then_some("page")}>{ "Manual" }</a>
                         <a href="#install" class={class::BAR_LINK}>{ "Install" }</a>
-                        <a href={GITHUB} class={class::BAR_LINK}>{ "GitHub" }</a>
+                        <GitHubLink class={class::BAR_LINK} />
                     </Cluster>
                 </Cluster>
             </header>
@@ -106,7 +132,7 @@ fn App() -> Html {
             <footer class={class::FOOTER}>
                 <Cluster gap={Gap::Loose} justify={Justify::Center}>
                     <a href="#/manual/">{ "Manual" }</a>
-                    <a href={GITHUB}>{ "GitHub" }</a>
+                    <GitHubLink />
                     <a href={format!("{GITHUB}/releases")}>{ "Releases" }</a>
                     <span>{ "MIT or Apache-2.0" }</span>
                 </Cluster>
