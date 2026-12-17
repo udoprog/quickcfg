@@ -146,7 +146,7 @@ fn changed_with_a_diff() {
 
     // An edit which kept the modification time is still compared.
     let modified = fs::metadata(&source).unwrap().modified().unwrap();
-    crate::FileSystem::touch(&a, &modified).unwrap();
+    crate::FileSystem::touch(&terrarium::RealFs, &a, &modified).unwrap();
 
     let out = f.problems(1);
     assert!(out.contains(": contents changed\n"), "{out}");

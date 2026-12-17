@@ -424,7 +424,7 @@ fn try_apply_config(
     let allocator = UnitAllocator::default();
 
     let fs: &dyn Filesystem = &RealFs;
-    let file_system = FileSystem::new(fs, state_dir, &allocator, &data);
+    let file_system = FileSystem::new(fs, state_dir, &allocator, &data).with_global_excludes();
 
     let systems = system::translate(&config.systems);
 

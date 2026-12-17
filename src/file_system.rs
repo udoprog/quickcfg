@@ -7,14 +7,15 @@ use crate::unit::{
     CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
     UnitAllocator, WriteFile, WriteTemplate,
 };
+use crate::walk;
 use because::Context as _;
 use fxhash::FxHashMap;
-use std::fs;
+use ignore::gitignore::Gitignore;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
-use terrarium::{Filesystem, Kind, Metadata, OpenOptions};
+use std::time::SystemTime;
+use terrarium::{FileTimes, Filesystem, Kind, Metadata, OpenOptions};
 
 /// Synchronized bits of FileSystem.
 #[derive(Default)]
@@ -32,6 +33,7 @@ pub struct FileSystem<'a> {
     data: &'a Data,
     /// Plan every file as out of date, whatever its modification time.
     ignore_modified: bool,
+    global_excludes: Gitignore,
     inner: Mutex<FileSystemInner>,
 }
 
@@ -66,6 +68,7 @@ impl<'a> FileSystem<'a> {
             allocator,
             data,
             ignore_modified: false,
+            global_excludes: Gitignore::empty(),
             inner: Mutex::new(FileSystemInner::default()),
         }
     }
@@ -79,6 +82,18 @@ impl<'a> FileSystem<'a> {
     pub(crate) fn ignoring_modified_times(mut self) -> Self {
         self.ignore_modified = true;
         self
+    }
+
+    /// Skip what the global excludes of git name when walking a directory
+    /// inside a repository.
+    pub fn with_global_excludes(mut self) -> Self {
+        self.global_excludes = walk::global_excludes();
+        self
+    }
+
+    /// List `root` and everything below it which isn't ignored.
+    pub(crate) fn walk(&self, root: &Path) -> Result<Vec<walk::Entry>, Error> {
+        walk::walk(self.fs, root, &self.global_excludes)
     }
 
     /// Validate that we haven't created any conflicting files.
@@ -459,12 +474,9 @@ impl<'a> FileSystem<'a> {
     }
 
     /// Update timestamps for the given path.
-    pub fn touch(path: &Path, timestamp: &SystemTime) -> Result<(), Error> {
-        let times = fs::FileTimes::new()
-            .set_accessed(*timestamp)
-            .set_modified(*timestamp);
-
-        fs::set_times(path, times).with_context(|| Message::UpdatingTimestamps(path.to_owned()))?;
+    pub fn touch(fs: &dyn Filesystem, path: &Path, timestamp: &SystemTime) -> Result<(), Error> {
+        fs.set_times(path, FileTimes::new().set_modified(*timestamp))
+            .with_context(|| Message::UpdatingTimestamps(path.to_owned()))?;
         Ok(())
     }
 
@@ -481,8 +493,9 @@ impl<'a> FileSystem<'a> {
         to_meta: Option<&Metadata>,
         template: bool,
     ) -> Result<Option<SystemTime>, Error> {
-        let from_modified =
-            modified(from).with_context(|| Message::ComparingModified(to.to_owned()))?;
+        let from_modified = from
+            .modified()
+            .with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let to_meta = match to_meta {
             Some(to_meta) => to_meta,
@@ -493,8 +506,9 @@ impl<'a> FileSystem<'a> {
             return Err(Message::NotAFile(to.to_owned()).into());
         }
 
-        let to_modified =
-            modified(to_meta).with_context(|| Message::ComparingModified(to.to_owned()))?;
+        let to_modified = to_meta
+            .modified()
+            .with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let modified = if template {
             // use the modification time of the hierarchy if modified more recently.
@@ -523,19 +537,6 @@ pub(crate) fn try_open_meta(fs: &dyn Filesystem, path: &Path) -> Result<Option<M
             io::ErrorKind::NotFound => Ok(None),
             _ => Err(e).with_context(|| Message::ReadingMetadata(path.to_owned())),
         },
-    }
-}
-
-/// When the contents of a file were last modified, or `None` if that is not a
-/// time which can be represented.
-fn modified(meta: &Metadata) -> Option<SystemTime> {
-    let nanos = meta.modified();
-    let since = Duration::from_nanos(nanos.unsigned_abs());
-
-    if nanos < 0 {
-        SystemTime::UNIX_EPOCH.checked_sub(since)
-    } else {
-        SystemTime::UNIX_EPOCH.checked_add(since)
     }
 }
 

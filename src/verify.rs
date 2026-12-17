@@ -232,7 +232,8 @@ fn expected(
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
     let file_system = FileSystem::new(verify.fs, &root.join(".state"), &allocator, &data)
-        .ignoring_modified_times();
+        .ignoring_modified_times()
+        .with_global_excludes();
     let git_system = git::setup()?;
 
     let (plan, errors) = Plan::build(

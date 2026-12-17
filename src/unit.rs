@@ -466,7 +466,7 @@ impl CopyFile {
         })?;
         os::copy_permissions(input.fs, from, to)?;
         // make sure timestamp is in sync.
-        FileSystem::touch(to, from_modified)
+        FileSystem::touch(input.fs, to, from_modified)
     }
 }
 
@@ -604,7 +604,7 @@ impl CopyTemplate {
             log::debug!("touching {}", to.display());
             // permissions might still have drifted, so re-sync them.
             os::copy_permissions(fs, from, to)?;
-            FileSystem::touch(to, from_modified)?;
+            FileSystem::touch(fs, to, from_modified)?;
             return Ok(false);
         }
 
@@ -614,7 +614,7 @@ impl CopyTemplate {
         file_system::write(fs, to, &out).with_context(|| Message::Writing(to.clone()))?;
         os::copy_permissions(fs, from, to)?;
         state.touch_hash(&id, hash)?;
-        FileSystem::touch(to, from_modified)?;
+        FileSystem::touch(fs, to, from_modified)?;
         Ok(true)
     }
 }

@@ -250,12 +250,12 @@ fn write(path: &Path, content: &str) {
 
 fn sync_mtime(from: &Path, to: &Path) {
     let modified = fs::metadata(from).unwrap().modified().unwrap();
-    FileSystem::touch(to, &modified).unwrap();
+    FileSystem::touch(&RealFs, to, &modified).unwrap();
 }
 
 fn age(path: &Path) {
     let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
-    FileSystem::touch(path, &old).unwrap();
+    FileSystem::touch(&RealFs, path, &old).unwrap();
 }
 
 #[test]

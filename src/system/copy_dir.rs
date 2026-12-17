@@ -101,9 +101,8 @@ impl CopyDir {
             None => return Ok(units),
         };
 
-        for e in ignore::WalkBuilder::new(&from).hidden(false).build() {
-            let e = e.with_context(|| Message::Walking(from.clone()))?;
-            let from_path = e.path();
+        for e in file_system.walk(&from)? {
+            let from_path = e.path.as_path();
             let to_path =
                 to.join(
                     from_path
@@ -114,10 +113,7 @@ impl CopyDir {
                         })?,
                 );
 
-            let from = file_system
-                .fs()
-                .symlink_metadata(from_path)
-                .with_context(|| Message::ReadingMetadata(from_path.to_owned()))?;
+            let from = e.metadata;
             let to = file_system.try_open_meta(&to_path)?;
 
             let source_type = from.kind();

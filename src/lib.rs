@@ -147,6 +147,7 @@ mod timestamp;
 pub mod unit;
 mod user_path;
 pub mod verify;
+mod walk;
 
 pub use self::command::Command;
 pub use self::config::Config;
