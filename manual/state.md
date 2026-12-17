@@ -41,7 +41,9 @@ each kind of thing `qc` remembers:
   record, is recorded as it is by the next run. If the system writing an up to
   date path no longer matches its row, for example after `[[systems]]` entries
   were reordered, the next run updates the system and source in the row, unless
-  the path was changed since `qc` wrote it.
+  the path was changed since `qc` wrote it. A directory which was only created
+  to hold other paths follows the systems which write inside of it in the same
+  way.
 
 Timestamps are stored in milliseconds since the Unix epoch. The database is
 created on the first run and only written when something in it changes, never

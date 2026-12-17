@@ -66,8 +66,9 @@ pub struct Conflict {
 #[derive(Debug, Default)]
 pub struct Check {
     pub conflicts: Vec<Conflict>,
-    /// Records to write for up to date paths, by URI: those not recorded yet,
-    /// or recorded for a system which is now described differently.
+    /// Records to write for up to date paths and parent directories, by URI:
+    /// those not recorded yet, or recorded for a system which is now described
+    /// differently.
     pub adopt: Vec<(String, FileRecord)>,
     /// Records to drop, by URI and recorded path.
     pub forget: Vec<(String, String)>,
@@ -193,13 +194,62 @@ impl Plan {
             listed.entry(uri).or_default().push(file);
         }
 
-        for (uri, files) in listed {
-            if let Some(file) = adopt(fs, state, uri, &files)? {
+        for (&uri, files) in &listed {
+            if let Some(file) = adopt(fs, state, uri, files)? {
                 check.adopt.push((uri.to_owned(), file));
             }
         }
 
+        // What each system lists or writes inside of each directory, in the
+        // order of the configuration.
+        let written = self.units().filter_map(|u| u.record.as_deref());
+        let mut inside = BTreeMap::<&Path, BTreeMap<usize, &FileRecord>>::new();
+
+        for (_, file) in self.systems.iter().flat_map(|s| &s.records).chain(written) {
+            for dir in Path::new(&file.path).ancestors() {
+                inside
+                    .entry(dir)
+                    .or_default()
+                    .insert(file.system_index, file);
+            }
+        }
+
+        // A directory created as the parent of what a system writes is not
+        // listed again, so it counts as listed by the systems writing in it.
+        for (uri, dir) in &state.files {
+            if dir.kind != FileKind::Directory || listed.contains_key(uri.as_str()) {
+                continue;
+            }
+
+            let Some(systems) = inside.get(Path::new(&dir.path)) else {
+                continue;
+            };
+
+            let files = systems
+                .values()
+                .map(|file| listed_by(dir, file))
+                .collect::<Vec<_>>();
+
+            if let Some(file) = adopt(fs, state, uri, &files.iter().collect::<Vec<_>>())? {
+                check.adopt.push((uri.clone(), file));
+            }
+        }
+
         Ok(check)
+    }
+}
+
+/// The record of a directory, as if listed by the system which wrote `file`.
+fn listed_by(dir: &FileRecord, file: &FileRecord) -> FileRecord {
+    let same_system = dir.system_id == file.system_id && dir.system_type == file.system_type;
+
+    FileRecord {
+        system_index: file.system_index,
+        system_id: file.system_id.clone(),
+        system_type: file.system_type.clone(),
+        // What another system created it from says nothing about this one.
+        source: dir.source.clone().filter(|_| same_system),
+        ..dir.clone()
     }
 }
 

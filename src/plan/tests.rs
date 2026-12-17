@@ -1133,6 +1133,114 @@ fn records_follow_renumbered_systems() {
 }
 
 #[test]
+fn parent_directories_follow_renumbered_systems() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/a.txt")), "a\n");
+    t.write(root.join(native("two/b.txt")), "b\n");
+
+    let one = copy_into_dst("one").replace("\"dst\"", "\"dst/deep\"");
+    let two = copy_into_dst("two").replace("\"dst\"", "\"other\"");
+    t.run(&format!("{one}{two}"), Data::new(None, []));
+
+    // Created for the copy, which never lists it.
+    let dst = root.join("dst");
+    let uri = dst.to_str().unwrap();
+    let before = t.files()[uri].clone();
+    assert_eq!(before.system_index, 0);
+
+    let reordered = format!("{two}{one}");
+    t.run(&reordered, Data::new(None, []));
+
+    let files = t.files();
+    let expected = FileRecord {
+        system_index: 1,
+        ..before
+    };
+    assert_eq!(files[uri], expected);
+
+    let config = root.join("quickcfg.toml");
+    let lookup = crate::edit::Lookup {
+        cwd: root,
+        root,
+        config: &config,
+        dirs: None,
+    };
+    let sources = lookup
+        .sources(&t.db.load().unwrap(), &dst, |p| t.is_file(p))
+        .unwrap();
+    assert_eq!(
+        sources.note,
+        Some(format!(
+            "{} is written by system #1 `one` (copy-dir) without a source file",
+            dst.display()
+        ))
+    );
+
+    t.run(&reordered, Data::new(None, []));
+    assert_eq!(t.files(), files);
+}
+
+#[test]
+fn shared_parent_directory_stays_with_its_system() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/a.txt")), "a\n");
+    t.write(root.join(native("two/b.txt")), "b\n");
+
+    // Without ids, so the two are only told apart by their number.
+    let copy = |from: &str| {
+        format!("[[systems]]\ntype = \"copy-dir\"\nfrom = \"{from}\"\nto = \"dst/{from}\"\n")
+    };
+    let (one, two) = (copy("one"), copy("two"));
+    let both = format!("{one}{two}");
+    t.run(&two, Data::new(None, []));
+
+    let dst = root.join("dst");
+    let uri = dst.to_str().unwrap();
+
+    // A system inserted elsewhere renumbers its owner.
+    let elsewhere = copy("one").replace("dst/one", "other");
+    t.run(&format!("{elsewhere}{two}"), Data::new(None, []));
+    assert_eq!(t.files()[uri].system_index, 1);
+
+    // One which also writes inside of it does not take it over.
+    t.run(&both, Data::new(None, []));
+    let files = t.files();
+    assert_eq!(files[uri].system_index, 1);
+
+    t.run(&both, Data::new(None, []));
+    assert_eq!(t.files(), files);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn parent_directories_follow_systems_rewriting_inside() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.mkdir(&root.join("a"));
+    t.mkdir(&root.join("b"));
+    t.write(root.join("two/b.txt"), "b\n");
+
+    let path =
+        |paths: &str| format!("[[systems]]\ntype = \"path\"\nid = \"p\"\npaths = [{paths}]\n");
+    let two = copy_into_dst("two");
+    t.run(&format!("{}{two}", path("\"a\"")), Data::new(None, []));
+
+    let parent = t.dirs().config.join("environment.d");
+    let uri = t.dirs().uri(&parent).unwrap();
+    assert_eq!(t.files()[&uri].system_index, 0);
+
+    // Its only file is written, not listed, on the run which reorders.
+    let changed = format!("{two}{}", path("\"a\", \"b\""));
+    t.run(&changed, Data::new(None, []));
+    assert_eq!(t.files()[&uri].system_index, 1);
+}
+
+#[test]
 fn records_follow_moved_sources() {
     let t = Fixture::new();
     let root = t.root();
