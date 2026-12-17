@@ -7,27 +7,27 @@ fn uri(path: &Path) -> &str {
 }
 
 /// Copy `src/a.txt` and `src/sub/b.txt` into `dst`, which qc creates.
-fn setup(root: &Path, db: &Db) -> (PathBuf, PathBuf) {
-    write(&root.join("src/a.txt"), "a\n");
-    write(&root.join("src/sub/b.txt"), "b\n");
-    run(root, DOTS, Data::new(None, []), db);
+fn setup(t: &Fixture) -> (PathBuf, PathBuf) {
+    let root = t.root();
+    t.write(root.join("src/a.txt"), "a\n");
+    t.write(root.join("src/sub/b.txt"), "b\n");
+    t.run(DOTS, Data::new(None, []));
 
     let (a, b) = (root.join("dst/a.txt"), root.join("dst/sub/b.txt"));
-    assert!(a.is_file() && b.is_file());
+    assert!(t.is_file(&a) && t.is_file(&b));
     (a, b)
 }
 
 #[test]
 fn removed_at_the_source() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
-    let (a, b) = setup(root, &db);
+    let t = Fixture::new();
+    let root = t.root();
+    let (a, b) = setup(&t);
     let sub = root.join("dst/sub");
 
-    fs::remove_dir_all(root.join("src/sub")).unwrap();
+    t.remove_dir_all(&root.join("src/sub"));
 
-    let p = plan_with(root, &["--plan"], DOTS, &db);
+    let p = t.plan_with(&["--plan"], DOTS);
     let change = p.change(&b);
     assert_eq!(change.action, Action::Remove);
     assert_eq!(change.new, None);
@@ -63,58 +63,56 @@ fn removed_at_the_source() {
         BTreeSet::from([uri(&b).to_owned(), uri(&sub).to_owned()])
     );
 
-    run(root, DOTS, Data::new(None, []), &db);
-    assert!(!b.exists());
-    assert!(!sub.exists());
-    assert!(a.is_file());
+    t.run(DOTS, Data::new(None, []));
+    assert!(!t.exists(&b));
+    assert!(!t.exists(&sub));
+    assert!(t.is_file(&a));
 
-    let recorded = files(&db);
+    let recorded = t.files();
     assert!(!recorded.contains_key(uri(&b)));
     assert!(!recorded.contains_key(uri(&sub)));
     assert!(recorded.contains_key(uri(&a)));
 
     // Dropping the system removes everything it wrote.
-    run(root, "systems = []\n", Data::new(None, []), &db);
-    assert!(!root.join("dst").exists());
-    assert!(root.join("src/a.txt").is_file());
-    assert!(files(&db).is_empty());
+    t.run("systems = []\n", Data::new(None, []));
+    assert!(!t.exists(&root.join("dst")));
+    assert!(t.is_file(&root.join("src/a.txt")));
+    assert!(t.files().is_empty());
 }
 
 #[test]
 fn removed_by_hand_is_forgotten() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
-    let (_, b) = setup(root, &db);
+    let t = Fixture::new();
+    let root = t.root();
+    let (_, b) = setup(&t);
 
-    fs::remove_file(&b).unwrap();
-    fs::remove_file(root.join("src/sub/b.txt")).unwrap();
+    t.remove_file(&b);
+    t.remove_file(&root.join("src/sub/b.txt"));
 
-    let p = plan_with(root, &["--plan"], DOTS, &db);
+    let p = t.plan_with(&["--plan"], DOTS);
     assert!(
         p.report
             .units()
             .all(|u| u.change.as_ref().is_none_or(|c| c.path != b))
     );
 
-    run(root, DOTS, Data::new(None, []), &db);
-    assert!(!files(&db).contains_key(uri(&b)));
+    t.run(DOTS, Data::new(None, []));
+    assert!(!t.files().contains_key(uri(&b)));
     // Still copied from `src/sub`, which is empty.
-    assert!(root.join("dst/sub").is_dir());
+    assert!(t.is_dir(&root.join("dst/sub")));
 }
 
 #[test]
 fn removing_modified() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
-    let (_, b) = setup(root, &db);
+    let t = Fixture::new();
+    let root = t.root();
+    let (_, b) = setup(&t);
 
-    write(&b, "mine\n");
-    fs::remove_dir_all(root.join("src/sub")).unwrap();
-    write(&root.join("src/c.txt"), "c\n");
+    t.write(&b, "mine\n");
+    t.remove_dir_all(&root.join("src/sub"));
+    t.write(root.join("src/c.txt"), "c\n");
 
-    let p = plan_with(root, &["--plan"], DOTS, &db);
+    let p = t.plan_with(&["--plan"], DOTS);
     let text = p.text();
     assert!(
         text.contains(&format!(
@@ -128,7 +126,7 @@ fn removing_modified() {
         "{text}"
     );
 
-    let error = try_run(root, &[], DOTS, Data::new(None, []), &db).unwrap_err();
+    let error = t.try_run(&[], DOTS, Data::new(None, [])).unwrap_err();
     assert!(error.starts_with("1 path(s) were changed"), "{error}");
     assert!(
         error.contains(&format!("! modified    {} (5 bytes)", b.display())),
@@ -137,30 +135,29 @@ fn removing_modified() {
     assert!(error.contains("-mine\n"), "{error}");
 
     // Nothing is applied.
-    assert_eq!(fs::read_to_string(&b).unwrap(), "mine\n");
-    assert!(!root.join("dst/c.txt").exists());
-    assert!(files(&db).contains_key(uri(&b)));
+    assert_eq!(t.read(&b), "mine\n");
+    assert!(!t.exists(&root.join("dst/c.txt")));
+    assert!(t.files().contains_key(uri(&b)));
 
-    let out = try_run(root, &["--force"], DOTS, Data::new(None, []), &db).unwrap();
+    let out = t.try_run(&["--force"], DOTS, Data::new(None, [])).unwrap();
     assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
-    assert!(!b.exists());
-    assert!(!root.join("dst/sub").exists());
-    assert!(root.join("dst/c.txt").is_file());
-    assert!(!files(&db).contains_key(uri(&b)));
+    assert!(!t.exists(&b));
+    assert!(!t.exists(&root.join("dst/sub")));
+    assert!(t.is_file(&root.join("dst/c.txt")));
+    assert!(!t.files().contains_key(uri(&b)));
 }
 
 #[test]
 fn directory_with_other_files_is_kept() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
-    let (_, b) = setup(root, &db);
+    let t = Fixture::new();
+    let root = t.root();
+    let (_, b) = setup(&t);
     let sub = root.join("dst/sub");
 
-    write(&sub.join("mine.txt"), "mine\n");
-    fs::remove_dir_all(root.join("src/sub")).unwrap();
+    t.write(sub.join("mine.txt"), "mine\n");
+    t.remove_dir_all(&root.join("src/sub"));
 
-    let p = plan_with(root, &["--plan"], DOTS, &db);
+    let p = t.plan_with(&["--plan"], DOTS);
     assert_eq!(p.change(&b).action, Action::Remove);
     assert!(
         p.report
@@ -168,12 +165,12 @@ fn directory_with_other_files_is_kept() {
             .all(|u| u.change.as_ref().is_none_or(|c| c.path != sub))
     );
 
-    run(root, DOTS, Data::new(None, []), &db);
-    assert!(!b.exists());
-    assert_eq!(fs::read_to_string(sub.join("mine.txt")).unwrap(), "mine\n");
+    t.run(DOTS, Data::new(None, []));
+    assert!(!t.exists(&b));
+    assert_eq!(t.read(sub.join("mine.txt")), "mine\n");
 
     // What is left there is not qc's.
-    let recorded = files(&db);
+    let recorded = t.files();
     assert!(!recorded.contains_key(uri(&sub)));
     assert!(!recorded.contains_key(uri(&b)));
 }
@@ -181,79 +178,72 @@ fn directory_with_other_files_is_kept() {
 #[cfg(unix)]
 #[test]
 fn removed_links() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+    let t = Fixture::new();
+    let root = t.root();
 
-    write(&root.join("dots/a"), "a");
-    fs::create_dir_all(root.join("home")).unwrap();
+    t.write(root.join("dots/a"), "a");
+    t.mkdir(&root.join("home"));
 
     let link = "[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"dots/a\"\n";
     let l = root.join("home/l");
-    run(root, link, Data::new(None, []), &db);
-    assert!(l.is_symlink());
+    t.run(link, Data::new(None, []));
+    assert!(t.is_symlink(&l));
 
-    let p = plan_with(root, &["--plan"], "systems = []\n", &db);
+    let p = t.plan_with(&["--plan"], "systems = []\n");
     let text = p.text();
     assert!(
         text.contains(&format!("- remove      {} (-> ../dots/a)\n", l.display())),
         "{text}"
     );
 
-    run(root, "systems = []\n", Data::new(None, []), &db);
-    assert!(!l.is_symlink());
-    assert!(root.join("dots/a").is_file());
-    assert!(files(&db).is_empty());
+    t.run("systems = []\n", Data::new(None, []));
+    assert!(!t.is_symlink(&l));
+    assert!(t.is_file(&root.join("dots/a")));
+    assert!(t.files().is_empty());
 }
 
 #[test]
 fn moved_directory() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let db = Db::snapshot(&root.join(".state/qc.db")).unwrap();
+    let t = Fixture::new();
+    let root = t.root();
 
-    write(&root.join("src/a.txt"), "a\n");
-    fs::create_dir_all(root.join("home/.config")).unwrap();
-    fs::create_dir_all(root.join("home/xdg")).unwrap();
+    t.write(root.join("src/a.txt"), "a\n");
+    t.mkdir(&root.join("home/.config"));
+    t.mkdir(&root.join("home/xdg"));
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://config/app\"\n";
 
-    run(root, systems, Data::new(None, []), &db);
+    t.run(systems, Data::new(None, []));
     let old = root.join("home/.config/app/a.txt");
-    assert_eq!(files(&db)["qc://config/app/a.txt"].path, uri(&old));
+    assert_eq!(t.files()["qc://config/app/a.txt"].path, uri(&old));
 
     let moved = Dirs {
         config: root.join("home/xdg"),
-        ..dirs(root)
+        ..t.dirs()
     };
     let new = root.join("home/xdg/app/a.txt");
 
     // Modified at the old path, it stops the move.
-    write(&old, "mine\n");
+    t.write(&old, "mine\n");
 
-    let error = try_run_in(root, &moved, &[], systems, Data::new(None, []), &db).unwrap_err();
+    let error = t
+        .try_run_in(&moved, &[], systems, Data::new(None, []))
+        .unwrap_err();
     assert!(
         error.contains(&format!("! modified    {}", old.display())),
         "{error}"
     );
-    assert!(!new.exists());
+    assert!(!t.exists(&new));
 
-    try_run_in(
-        root,
-        &moved,
-        &["--force"],
-        systems,
-        Data::new(None, []),
-        &db,
-    )
-    .unwrap();
+    t.try_run_in(&moved, &["--force"], systems, Data::new(None, []))
+        .unwrap();
 
-    assert_eq!(fs::read_to_string(&new).unwrap(), "a\n");
-    assert!(!old.exists());
-    assert!(!root.join("home/.config/app").exists());
-    assert!(root.join("home/.config").is_dir());
+    assert_eq!(t.read(&new), "a\n");
+    assert!(!t.exists(&old));
+    assert!(!t.exists(&root.join("home/.config/app")));
+    assert!(t.is_dir(&root.join("home/.config")));
 
-    let recorded = files(&db);
+    let recorded = t.files();
     assert_eq!(recorded["qc://config/app/a.txt"].path, uri(&new));
     assert_eq!(
         Path::new(&recorded["qc://config/app"].path),

@@ -5,21 +5,26 @@ use crate::unit::sha256;
 use crate::{Db, Dirs, DiskState, Opts, Timestamp};
 use clap::Parser;
 use fanfare::testing::Recorder;
-use std::fs;
 use std::path::{Path, PathBuf};
-use terrarium::RealFs;
+use terrarium::{Filesystem, MemoryFs};
 
-/// A configuration root in a tempdir, with a database in memory.
+/// A configuration root on a filesystem in memory, with a database in memory.
 struct Fixture {
-    dir: tempfile::TempDir,
+    fs: MemoryFs,
+    root: PathBuf,
     db: Db,
 }
 
 impl Fixture {
     fn new(templates: &str) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Db::snapshot(&dir.path().join(".state/qc.db")).unwrap();
-        let f = Self { dir, db };
+        let fs = MemoryFs::new();
+        let root = fs.current_dir().unwrap().join("qc");
+        fs.create_dir_all(&root).unwrap();
+        let f = Self {
+            fs,
+            root,
+            db: Db::memory(),
+        };
 
         let config = format!(
             "hierarchy = []\n\n[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\n\
@@ -31,14 +36,17 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.dir.path().join(name)
+        self.root.join(name)
     }
 
     fn write(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
         let path = self.path(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, content).unwrap();
+        self.fs.put(&path, content.as_ref()).unwrap();
         path
+    }
+
+    fn read(&self, path: &Path) -> String {
+        (&self.fs as &dyn Filesystem).read_to_string(path).unwrap()
     }
 
     fn dirs(&self) -> Dirs {
@@ -82,10 +90,11 @@ impl Fixture {
         let recorder = Recorder::new();
 
         let result = run(Verify {
-            fs: &RealFs,
-            root: self.dir.path(),
+            fs: &self.fs,
+            root: &self.root,
             dirs: Some(&dirs),
             db: &self.db,
+            global_excludes: false,
             opts: &opts,
             scope: &recorder,
         });
@@ -145,15 +154,15 @@ fn changed_with_a_diff() {
     f.record(&a, FileKind::File, "one\n");
 
     // An edit which kept the modification time is still compared.
-    let modified = fs::metadata(&source).unwrap().modified().unwrap();
-    crate::FileSystem::touch(&terrarium::RealFs, &a, &modified).unwrap();
+    let modified = f.fs.metadata(&source).unwrap().modified().unwrap();
+    crate::FileSystem::touch(&f.fs, &a, &modified).unwrap();
 
     let out = f.problems(1);
     assert!(out.contains(": contents changed\n"), "{out}");
     assert!(out.contains("-edited"), "{out}");
     assert!(out.contains("+one"), "{out}");
-    assert_eq!(fs::read_to_string(&a).unwrap(), "edited\n");
-    assert!(!f.path(".state").exists());
+    assert_eq!(f.read(&a), "edited\n");
+    assert!(f.fs.symlink_metadata(&f.path(".state")).is_err());
 }
 
 #[test]
@@ -209,7 +218,7 @@ fn files_are_listed_without_a_configuration_to_compare_with() {
 #[test]
 fn kind_changed() {
     let f = Fixture::new("false");
-    fs::create_dir_all(f.path("home/a")).unwrap();
+    f.fs.create_dir_all(&f.path("home/a")).unwrap();
     f.record(&f.path("home/a"), FileKind::File, "one\n");
     let b = f.write("home/b", "");
     f.record(&b, FileKind::Directory, "");
@@ -222,9 +231,8 @@ fn kind_changed() {
 #[cfg(unix)]
 #[test]
 fn links() {
-    use std::os::unix::fs::symlink;
-
     let f = Fixture::new("false");
+    let symlink = |target: &str, path: PathBuf| f.fs.symlink(Path::new(target), &path);
     f.write("home/keep", "");
     symlink("there", f.path("home/same")).unwrap();
     f.record(&f.path("home/same"), FileKind::Symlink, "there");

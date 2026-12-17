@@ -91,6 +91,14 @@ impl Db {
         Ok(Self { c })
     }
 
+    /// An empty database in memory.
+    #[cfg(test)]
+    pub(crate) fn memory() -> Self {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        Self { c }
+    }
+
     /// Import the `.state.yml` at `path` in one transaction, then remove it
     /// unless `keep`.
     pub fn import(&self, path: &Path, keep: bool) -> Result<Legacy> {

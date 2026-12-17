@@ -188,6 +188,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             root: &root,
             dirs: dirs.as_ref(),
             db: &db,
+            global_excludes: true,
             opts: &opts,
             scope,
         })?;

@@ -26,6 +26,9 @@ pub struct Verify<'a> {
     pub dirs: Option<&'a Dirs>,
     /// The state database.
     pub db: &'a Db,
+    /// Skip what the global excludes of git name when listing directories to
+    /// compare with.
+    pub global_excludes: bool,
     pub opts: &'a Opts,
     /// Where what differs is printed, and warnings are reported.
     pub scope: &'a Scope,
@@ -209,7 +212,7 @@ fn expected(
     state: crate::DiskState,
 ) -> Result<HashMap<PathBuf, Vec<u8>>, Error> {
     let root = verify.root;
-    let config = Config::load(root)?.unwrap_or_default();
+    let config = Config::load_from(verify.fs, root)?.unwrap_or_default();
     let now = Timestamp::now();
     let state: State<'_> = state.into_state(&config, now);
 
@@ -231,9 +234,13 @@ fn expected(
 
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system = FileSystem::new(verify.fs, &root.join(".state"), &allocator, &data)
-        .ignoring_modified_times()
-        .with_global_excludes();
+    let mut file_system = FileSystem::new(verify.fs, &root.join(".state"), &allocator, &data)
+        .ignoring_modified_times();
+
+    if verify.global_excludes {
+        file_system = file_system.with_global_excludes();
+    }
+
     let git_system = git::setup()?;
 
     let (plan, errors) = Plan::build(
