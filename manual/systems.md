@@ -257,8 +257,11 @@ paths = [
 ]
 ```
 
-* `paths` (required): the directories to add. A path starting with `/` is used
-  as it is; others follow [Paths](configuration.md#paths).
+* `paths` (required): the directories to add. A path starting with `/`, or an
+  absolute Windows path such as `C:\tools\bin`, is used as it is; others
+  follow [Paths](configuration.md#paths).
+
+### On Linux
 
 With `~/.local/bin` and `~/.cargo/bin` present, this writes two files:
 
@@ -278,7 +281,32 @@ none of the directories exist. A directory containing `"`, `$`, `` ` ``, `\`,
 `:` or a newline makes the system fail. The changes take effect at your next
 login.
 
-This system only does something on Linux.
+### On Windows
+
+The directories go first, in order, in your user `Path` (the `Path` value
+under `HKEY_CURRENT_USER\Environment`), ahead of the entries already there.
+With `%USERPROFILE%\.local\bin` and `%USERPROFILE%\.cargo\bin` present and
+`C:\mine` already in it, it becomes:
+
+```text
+%USERPROFILE%\.local\bin;%USERPROFILE%\.cargo\bin;C:\mine
+```
+
+Directories inside your home directory are written as `%USERPROFILE%\<path>`.
+Your own entries are kept, and one which names the same directory as one of
+the listed ones (ignoring case and a trailing `\`) is moved to its place in
+the list rather than kept twice. quickcfg records the entries it added in its
+state, and takes out again those it no longer adds: because the directory was
+removed from `paths` or no longer exists. The value is only written when its
+entries change, after which running programs are told, so that programs
+started from then on, such as a new terminal, see it without logging out. A
+directory containing `;`, `%`, `"` or a newline makes the system fail.
+
+Keep to one `path` system, since each would take out the entries the other
+added. Entries added by a `path` system which is removed from the
+configuration altogether are left in place.
+
+On macOS, this system does nothing.
 
 ## `only-for`
 

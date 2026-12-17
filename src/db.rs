@@ -25,6 +25,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "2026-12-16-01-files",
         include_str!("../migrations/2026-12-16-01-files.sql"),
     ),
+    (
+        "2026-12-17-00-path-entries",
+        include_str!("../migrations/2026-12-17-00-path-entries.sql"),
+    ),
 ];
 
 fn migrate(c: &Connection) -> Result<(), sqll::Error> {
@@ -180,6 +184,17 @@ impl Db {
             state.files.insert(uri, file);
         }
 
+        let mut stmt = self
+            .c
+            .prepare("SELECT entry FROM path_entries ORDER BY position")?;
+
+        let mut entries = Vec::new();
+
+        while let Some(entry) = stmt.next::<String>()? {
+            entries.push(entry);
+        }
+
+        state.path_entries = (!entries.is_empty()).then_some(entries);
         Ok(state)
     }
 
@@ -234,6 +249,17 @@ impl Db {
                     file.source.as_deref(),
                     millis(file.updated)?,
                 ))?;
+            }
+
+            if let Some(entries) = &state.path_entries {
+                c.execute("DELETE FROM path_entries")?;
+
+                let mut stmt =
+                    c.prepare("INSERT INTO path_entries (position, entry) VALUES (?, ?)")?;
+
+                for (position, entry) in entries.iter().enumerate() {
+                    stmt.execute((i64::try_from(position)?, entry.as_str()))?;
+                }
             }
 
             Ok(())

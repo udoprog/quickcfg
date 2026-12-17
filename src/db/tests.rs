@@ -33,6 +33,7 @@ fn state() -> DiskState {
         ]),
         files: BTreeMap::new(),
         forgotten: Default::default(),
+        path_entries: None,
     }
 }
 
@@ -151,6 +152,32 @@ fn every_kind_round_trips() {
     let mut expected = state;
     expected.last_update.extend(newer.last_update);
     assert_eq!(db.load().unwrap(), expected);
+}
+
+#[test]
+fn path_entries_round_trip() {
+    let db = Db::snapshot("/nonexistent/qc.db".as_ref()).unwrap();
+
+    let entries = |entries: &[&str]| DiskState {
+        path_entries: Some(entries.iter().map(|e| e.to_string()).collect()),
+        ..DiskState::default()
+    };
+
+    let both = entries(&["%USERPROFILE%\\.cargo\\bin", "C:\\tools"]);
+    db.save(&both).unwrap();
+    assert_eq!(db.load().unwrap(), both);
+
+    // A state without them leaves them as they are.
+    db.save(&DiskState::default()).unwrap();
+    assert_eq!(db.load().unwrap(), both);
+
+    // Saving them replaces them all, in their new order.
+    let one = entries(&["C:\\tools"]);
+    db.save(&one).unwrap();
+    assert_eq!(db.load().unwrap(), one);
+
+    db.save(&entries(&[])).unwrap();
+    assert_eq!(db.load().unwrap(), DiskState::default());
 }
 
 #[test]

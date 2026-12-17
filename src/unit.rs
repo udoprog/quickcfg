@@ -9,6 +9,7 @@ use crate::{
     os, packages,
     packages::PackageManager,
     state::{FileKind, FileRecord, State},
+    user_path::UserPath,
 };
 use because::Context as _;
 use fanfare::Scope;
@@ -153,6 +154,7 @@ unit![
     RunOnce,
     GitClone,
     GitUpdate,
+    SetUserPath,
 ];
 
 /// A system unit, which is a unit coupled with a set of dependencies.
@@ -1237,5 +1239,60 @@ impl GitUpdate {
 impl From<GitUpdate> for Unit {
     fn from(value: GitUpdate) -> Unit {
         Unit::GitUpdate(value)
+    }
+}
+
+/// Set the user's `Path` on Windows, and record the entries quickcfg put in it.
+#[derive(Debug)]
+pub struct SetUserPath {
+    /// Where the value is written.
+    pub user_path: Arc<dyn UserPath>,
+    /// The value it had when planned.
+    pub old: Option<String>,
+    /// The value to write.
+    pub new: String,
+    /// The entries of `new` which quickcfg put there, in order.
+    pub entries: Vec<String>,
+}
+
+impl fmt::Display for SetUserPath {
+    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
+        write!(fmt, "set user Path to `{}`", self.new)?;
+
+        if let Some(old) = &self.old {
+            write!(fmt, " (was `{old}`)")?;
+        }
+
+        Ok(())
+    }
+}
+
+impl SetUserPath {
+    /// Apply the unit.
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+        let UnitInput { state, scope, .. } = input;
+
+        log::debug!("setting user Path to {}", self.new);
+
+        self.user_path
+            .set(&self.new)
+            .context(Message::WritingUserPath)?;
+
+        state.record_path_entries(self.entries.clone());
+
+        if let Err(error) = self.user_path.broadcast() {
+            scope.warning(format_args!(
+                "the user Path was changed, but telling running programs failed: {error}; \
+                 programs started from now on may only see it after logging in again"
+            ));
+        }
+
+        Ok(())
+    }
+}
+
+impl From<SetUserPath> for Unit {
+    fn from(value: SetUserPath) -> Unit {
+        Unit::SetUserPath(value)
     }
 }

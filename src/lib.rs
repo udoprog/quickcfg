@@ -144,6 +144,7 @@ mod template;
 mod testing;
 mod timestamp;
 pub mod unit;
+mod user_path;
 pub mod verify;
 
 pub use self::command::Command;

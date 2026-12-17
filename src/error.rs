@@ -137,6 +137,10 @@ pub enum Message {
     NotUtf8(PathBuf),
     #[message("path contains unsupported character {c:?}: {path}")]
     UnsupportedCharacter { c: char, path: String },
+    #[message("reading the user's `Path`")]
+    ReadingUserPath,
+    #[message("writing the user's `Path`")]
+    WritingUserPath,
     #[message("missing `id`")]
     MissingId,
     #[message("cannot apply only-for systems")]

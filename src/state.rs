@@ -82,6 +82,10 @@ pub struct DiskState {
     /// Files no longer written, by URI and the path recorded for it.
     #[serde(skip)]
     pub forgotten: BTreeSet<(String, String)>,
+    /// The entries the `path` system put in the user's `Path` on Windows, in
+    /// order, if they are to be stored. Only stored in the database.
+    #[serde(skip)]
+    pub path_entries: Option<Vec<String>>,
 }
 
 impl DiskState {
@@ -94,6 +98,8 @@ impl DiskState {
             hashes: self.hashes,
             files: self.files,
             forgotten: BTreeSet::new(),
+            path_entries: self.path_entries.unwrap_or_default(),
+            path_entries_dirty: false,
             config,
             now,
         }
@@ -116,6 +122,11 @@ pub struct State<'a> {
     pub files: BTreeMap<String, FileRecord>,
     /// Files no longer written, by URI and the path recorded for it.
     pub forgotten: BTreeSet<(String, String)>,
+    /// The entries the `path` system put in the user's `Path` on Windows, in
+    /// order.
+    pub path_entries: Vec<String>,
+    /// Whether `path_entries` changed.
+    pub path_entries_dirty: bool,
     /// The current configuration.
     pub config: &'a Config,
     /// Current timestamp.
@@ -131,6 +142,8 @@ impl<'a> State<'a> {
             hashes: Default::default(),
             files: Default::default(),
             forgotten: Default::default(),
+            path_entries: Default::default(),
+            path_entries_dirty: false,
             config,
             now,
         }
@@ -215,6 +228,13 @@ impl<'a> State<'a> {
         self.forgotten.insert((uri, path));
     }
 
+    /// Record the entries the `path` system put in the user's `Path`.
+    pub fn record_path_entries(&mut self, entries: Vec<String>) {
+        self.dirty = true;
+        self.path_entries_dirty = true;
+        self.path_entries = entries;
+    }
+
     /// Extend this state with another.
     pub fn extend(&mut self, other: State) {
         // nothing to extend.
@@ -232,6 +252,11 @@ impl<'a> State<'a> {
         }
 
         self.files.extend(other.files);
+
+        if other.path_entries_dirty {
+            self.path_entries_dirty = true;
+            self.path_entries = other.path_entries;
+        }
     }
 
     /// Serialize the state, returning `None` unless it is dirty.
@@ -246,6 +271,7 @@ impl<'a> State<'a> {
             hashes: self.hashes,
             files: self.files,
             forgotten: self.forgotten,
+            path_entries: self.path_entries_dirty.then_some(self.path_entries),
         })
     }
 }

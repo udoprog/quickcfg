@@ -12,7 +12,8 @@ build from source with `cargo install quickcfg`.
 * [`install`](systems.md#install) uses `apt` on Debian-based distributions and
   `dnf` on Fedora as the primary package manager, invoked through `sudo`.
   Gentoo is detected, but has no built-in package manager integration.
-* [`path`](systems.md#path) only does something on Linux.
+* [`path`](systems.md#path) writes `environment.d` and Plasma files, which
+  take effect at the next login.
 * The default configuration root is `~/.config/quickcfg` (or
   `$XDG_CONFIG_HOME/quickcfg`).
 
@@ -21,6 +22,7 @@ build from source with `cargo install quickcfg`.
 * There is no `distro` fact and no built-in primary package manager: pass an
   explicit `provider` to `install`, such as `cargo` or `pip3`.
 * `only-for` with `os: unix` matches macOS as well as Linux.
+* [`path`](systems.md#path) does nothing on macOS.
 * The default configuration root is
   `~/Library/Application Support/quickcfg`.
 
@@ -34,6 +36,8 @@ build from source with `cargo install quickcfg`.
 * [`download-and-run`](systems.md#download-and-run) saves downloads with an
   `.exe` extension, ignores `shell`, and runs programs marked `root` through
   an elevation prompt.
+* [`path`](systems.md#path) sets the user `Path` in the registry, and tells
+  running programs, so new processes see it without logging out.
 * Creating symlinks ([`link`](systems.md#link),
   [`link-dir`](systems.md#link-dir)) may require Developer Mode or an
   administrator account, as Windows requires.
