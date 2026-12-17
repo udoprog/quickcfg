@@ -632,9 +632,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sockel"
-version = "0.24.9"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f5cc8beb3754566623e9293a56952a78c5c5098ba4b456353146b8b9d1f3a66"
+checksum = "45136899621c3304e781b491dd558fbae8e768d996e9cc5212e05a5d3a43d3e2"
 dependencies = [
  "js-sys",
  "sockel-core",
@@ -645,9 +645,9 @@ dependencies = [
 
 [[package]]
 name = "sockel-core"
-version = "0.24.9"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4baca691c0429b466d23bbd70f009c7e5da271b819cf116b69b7b00713269650"
+checksum = "24faab304306905e989621f1d4ca16d26ceadec87a8f8b0a213ae60b2bf4b3fa"
 dependencies = [
  "yew",
 ]
@@ -829,10 +829,6 @@ name = "trug-manual"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dcd6a5ab2a5fe145e1608f1c88b6df55e594ea36d89068f5542c0412f0c048ac"
-dependencies = [
- "sockel-core",
- "yew",
-]
 
 [[package]]
 name = "unicode-ident"

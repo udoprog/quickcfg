@@ -2,6 +2,7 @@
 //! `manual/` by the trug-manual module and compiled in.
 
 mod home;
+mod manual;
 mod route;
 
 /// The site's own classes (`style/`), written by `trug build`.
@@ -22,8 +23,8 @@ use route::Route;
 pub fn github_logo() -> Html {
     html! {
         <sockel::BrandLogo
-            src={class::Icon::GitHubInvertocatBlack.url()}
-            dark={class::Icon::GitHubInvertocatWhite.url()}
+            src={class::Icon::GithubInvertocatBlack.url()}
+            dark={class::Icon::GithubInvertocatWhite.url()}
             alt="" />
     }
 }
@@ -108,7 +109,7 @@ fn App() -> Html {
         Route::Home { .. } => html! { <home::Home /> },
         Route::Manual { page, .. } => html! {
             <main class={class::MANUAL}>
-                <sockel::Manual manual={trug_manual::include!()} route={AttrValue::from(page.clone())} />
+                <sockel::Manual manual={manual::source()} route={AttrValue::from(page.clone())} />
             </main>
         },
     };

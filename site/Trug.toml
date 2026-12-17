@@ -32,7 +32,7 @@ config = { source = "manual", blob = "https://github.com/udoprog/quickcfg/blob/m
 [[module]]
 package = "trug-icons"
 version = "0.2"
-read = ["icons/*.svg", "pkg:sockel/brands/github/*.svg"]
+read = ["pkg:sockel/brands/github/*.svg"]
 
 [module.config]
-sets = { "sockel:github" = ["GitHub_Invertocat_Black", "GitHub_Invertocat_White"] }
+sets = { "sockel:github" = ["github-invertocat-black", "github-invertocat-white"] }
