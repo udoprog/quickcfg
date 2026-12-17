@@ -8,7 +8,7 @@ You describe what to apply in a `quickcfg.toml` file. Running `qc --plan`
 previews every file change and diff without modifying the machine, and `qc`
 applies only what needs updating, in parallel.
 
-![qc applying a configuration](../gfx/example1.gif)
+See it in action on the [site](https://udoprog.github.io/quickcfg/).
 
 ## Getting started
 

@@ -1,8 +1,11 @@
+use std::rc::Rc;
+
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use yew::prelude::*;
 
 use sockel::{
-    Button, ButtonVariant, Card, CardGrid, Cluster, CodeSnippet, Gap, GridSize, SectionHead, Stack,
+    Button, ButtonVariant, Card, CardGrid, Cast, CastPlayer, Cluster, CodeSnippet, Gap, GridSize,
+    SectionHead, Stack,
 };
 
 use crate::{GITHUB, class, github_logo};
@@ -73,6 +76,24 @@ system #1 copy directory from `home` to `qc://home`
 ...
 summary: 4 unit(s) in 3 stage(s); 2 create, 1 update";
 
+/// A scripted session of `qc --plan` and `qc` on a new machine.
+const DEMO: &str = include_str!("qc.cast");
+
+#[function_component]
+fn Demo() -> Html {
+    let cast = use_memo((), |()| Cast::parse(DEMO).map(Rc::new));
+
+    match &*cast {
+        Ok(cast) => html! {
+            <CastPlayer {cast} autoplay=true looped=true
+                label="qc previewing and applying a configuration in a terminal" />
+        },
+        Err(error) => html! {
+            <p class={class::MUTED}>{ format!("The demo session could not be read: {error}") }</p>
+        },
+    }
+}
+
 #[function_component]
 fn CopyButton(props: &CopyProps) -> Html {
     let label = use_state(|| "Copy");
@@ -142,8 +163,7 @@ pub fn Home() -> Html {
             </section>
 
             <section class={class::SECTION}>
-                <img class={class::SHOWCASE} src="gfx/example1.gif"
-                    alt="qc applying a configuration in a terminal" />
+                <Demo />
             </section>
 
             <section class={class::SECTION}>

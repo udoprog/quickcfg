@@ -42,9 +42,6 @@ pub const MUTED: &str = "site-muted";
 /// `.site-section`
 pub const SECTION: &str = "site-section";
 
-/// `.site-showcase`
-pub const SHOWCASE: &str = "site-showcase";
-
 /// `.site-terminal`
 pub const TERMINAL: &str = "site-terminal";
 

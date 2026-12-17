@@ -16,7 +16,7 @@ files, filling in templates, installing packages and cloning repositories.
 Run it on every machine you use to keep them consistent, with per-machine
 overrides where they differ.
 
-![qc applying a configuration](https://raw.githubusercontent.com/udoprog/quickcfg/main/gfx/example1.gif)
+See it in action on the [site](https://udoprog.github.io/quickcfg/).
 
 * **Preview changes first.** `qc --plan` shows every path it would create,
   update or link, with content diffs and execution order, without changing

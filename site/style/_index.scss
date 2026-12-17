@@ -144,14 +144,6 @@ a {
     scroll-margin-top: var(--site-anchor-room);
 }
 
-// The recording of a run, at most the page's width.
-.site-showcase {
-    display: block;
-    max-width: 100%;
-    border-radius: var(--radius-sm);
-    box-shadow: var(--shadow-1);
-}
-
 // A shell session or command: light text on a dark ground in either theme.
 .site-terminal {
     margin: 0;
