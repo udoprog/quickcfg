@@ -10,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::str::Chars;
 
 use crate::error::{Message, Result};
+use crate::git::Git;
 use crate::state::FileRecord;
 use crate::{Command, Dirs, DiskState};
 
@@ -123,6 +124,96 @@ fn find<'a>(state: &'a DiskState, dirs: Option<&Dirs>, path: &Path) -> Option<&'
         .filter(|file| Path::new(&file.path) == path)
         .max_by_key(|file| file.updated)
         .or_else(|| state.files.get(&dirs?.uri(path)?))
+}
+
+/// Commits what the editor changes in the configuration repository.
+///
+/// Made before the editor is opened, to tell the changes it makes apart from
+/// those which were there already.
+pub struct Commit<'a> {
+    git: &'a dyn Git,
+    /// The files being edited, as paths in the repository.
+    paths: Vec<String>,
+    /// The paths which had uncommitted changes before editing.
+    dirty: Vec<String>,
+}
+
+impl<'a> Commit<'a> {
+    /// Prepare to commit `files` in the repository at `root`.
+    ///
+    /// Files outside of `root` are never committed.
+    pub fn new(git: &'a dyn Git, cwd: &Path, root: &Path, files: &[PathBuf]) -> Result<Self> {
+        let root = absolute(cwd, root);
+
+        let paths = files
+            .iter()
+            .filter_map(|file| repo_path(&root, &absolute(cwd, file)))
+            .collect::<Vec<_>>();
+
+        let changes = git.changes()?;
+        let dirty = paths
+            .iter()
+            .filter(|path| changes.contains(path))
+            .cloned()
+            .collect();
+
+        Ok(Self { git, paths, dirty })
+    }
+
+    /// Commit the files which the editor changed, together in one commit.
+    ///
+    /// A file which had uncommitted changes before editing is left alone, since
+    /// those changes might not be the user's to commit.
+    pub fn run(self, scope: &Scope) -> Result<()> {
+        let changes = self.git.changes()?;
+        let mut paths = Vec::new();
+
+        for path in &self.paths {
+            if !changes.contains(path) {
+                continue;
+            }
+
+            if self.dirty.contains(path) {
+                scope.warning(format_args!(
+                    "{path} had uncommitted changes before editing, so it was not committed"
+                ));
+                continue;
+            }
+
+            paths.push(path.as_str());
+        }
+
+        if paths.is_empty() {
+            return Ok(());
+        }
+
+        let message = format!("Edit {}", paths.join(", "));
+        self.git.commit(&paths, &message)?;
+        scope.note(format_args!("committed: {message}"));
+        scope.hint("run `qc sync` to push it, and `qc` to apply it");
+        Ok(())
+    }
+}
+
+/// The path of `file` in the repository at `root`, the way git names it, if
+/// it is in it.
+fn repo_path(root: &Path, file: &Path) -> Option<String> {
+    let relative = file.strip_prefix(root).ok()?;
+    let mut out = String::new();
+
+    for component in relative.components() {
+        let Component::Normal(name) = component else {
+            return None;
+        };
+
+        if !out.is_empty() {
+            out.push('/');
+        }
+
+        out.push_str(name.to_str()?);
+    }
+
+    (!out.is_empty()).then_some(out)
 }
 
 /// Open `paths` in the editor and return the exit code of the editor.
@@ -260,10 +351,12 @@ fn double_quoted(it: &mut Peekable<Chars<'_>>, escapes: bool, word: &mut String)
 
 #[cfg(test)]
 mod tests {
-    use super::{Lookup, Sources, command, split};
+    use super::{Commit, Lookup, Sources, command, repo_path, split};
     use crate::error::Result;
     use crate::state::{FileKind, FileRecord};
+    use crate::testing::FakeGit;
     use crate::{Db, Dirs, DiskState, Timestamp};
+    use fanfare::testing::Recorder;
     use std::ffi::OsString;
     use std::path::{Path, PathBuf};
 
@@ -475,5 +568,103 @@ mod tests {
         for input in ["'a", "\"a", "a\\", r#""a\""#] {
             assert!(split(input, true).is_err(), "{input:?}");
         }
+    }
+
+    /// Edit `files` from `/h` in the repository `/cfg`, where `before` had
+    /// changes before editing and `after` had them after.
+    fn edit(files: &[&str], before: &[&str], after: &[&str]) -> (FakeGit, Recorder) {
+        let git = FakeGit::default();
+        let scope = Recorder::new();
+        let files = files.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let paths = |paths: &[&str]| paths.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+
+        *git.changes.lock().unwrap() = paths(before);
+        let commit = Commit::new(&git, Path::new("/h"), Path::new("/cfg"), &files).unwrap();
+        *git.changes.lock().unwrap() = paths(after);
+        commit.run(&scope).unwrap();
+
+        (git, scope)
+    }
+
+    fn commits(git: &FakeGit) -> Vec<(Vec<String>, String)> {
+        git.commits.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn changed_files_are_committed_together() {
+        let (git, scope) = edit(
+            &["/cfg/home/.bashrc", "/cfg/quickcfg.toml"],
+            &[],
+            &["home/.bashrc", "quickcfg.toml"],
+        );
+
+        assert_eq!(
+            commits(&git),
+            [(
+                vec!["home/.bashrc".into(), "quickcfg.toml".into()],
+                "Edit home/.bashrc, quickcfg.toml".into()
+            )]
+        );
+
+        let described = scope.end();
+        assert!(
+            described
+                .notes()
+                .iter()
+                .any(|n| n.contains("committed: Edit home/.bashrc, quickcfg.toml"))
+        );
+    }
+
+    #[test]
+    fn unchanged_files_are_not_committed() {
+        let (git, scope) = edit(&["/cfg/quickcfg.toml"], &[], &[]);
+        assert!(commits(&git).is_empty());
+        assert!(scope.end().hints().is_empty());
+    }
+
+    #[test]
+    fn other_changes_are_not_committed() {
+        let (git, _) = edit(&["/cfg/quickcfg.toml"], &["notes.md"], &["notes.md"]);
+        assert!(commits(&git).is_empty());
+    }
+
+    #[test]
+    fn files_with_earlier_changes_are_not_committed() {
+        let (git, scope) = edit(
+            &["/cfg/home/.bashrc", "/cfg/quickcfg.toml"],
+            &["quickcfg.toml"],
+            &["home/.bashrc", "quickcfg.toml"],
+        );
+
+        assert_eq!(
+            commits(&git),
+            [(vec!["home/.bashrc".into()], "Edit home/.bashrc".into())]
+        );
+
+        let described = scope.end();
+        let warnings = described.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0]
+                .message()
+                .contains("quickcfg.toml had uncommitted changes")
+        );
+    }
+
+    #[test]
+    fn relative_files_are_committed() {
+        let (git, _) = edit(&["../cfg/./quickcfg.toml"], &[], &["quickcfg.toml"]);
+        assert_eq!(commits(&git).len(), 1);
+    }
+
+    #[test]
+    fn repository_paths() {
+        let root = Path::new("/cfg");
+        assert_eq!(
+            repo_path(root, Path::new("/cfg/a/b")).as_deref(),
+            Some("a/b")
+        );
+        assert_eq!(repo_path(root, Path::new("/cfg")), None);
+        assert_eq!(repo_path(root, Path::new("/other/a")), None);
     }
 }

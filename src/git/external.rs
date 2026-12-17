@@ -200,23 +200,17 @@ impl External {
             .collect())
     }
 
-    fn try_commit(&self, path: &str, message: &str) -> Result<()> {
+    fn try_commit(&self, paths: &[&str], message: &str) -> Result<()> {
         let mut command = self.command.clone();
         command.working_directory(&self.path);
-        command.args(["add", "--", path]);
+        command.args(["add", "--"]);
+        command.args(paths);
         command.run_checked()?;
 
         let mut command = self.command.clone();
         command.working_directory(&self.path);
-        command.args([
-            "commit",
-            "--quiet",
-            "--only",
-            "--message",
-            message,
-            "--",
-            path,
-        ]);
+        command.args(["commit", "--quiet", "--only", "--message", message, "--"]);
+        command.args(paths);
         command.run_checked()
     }
 
@@ -308,10 +302,10 @@ impl super::Git for External {
             .with_context(|| Message::CheckingChanges(self.path.clone()))
     }
 
-    fn commit(&self, path: &str, message: &str) -> Result<()> {
-        self.try_commit(path, message)
+    fn commit(&self, paths: &[&str], message: &str) -> Result<()> {
+        self.try_commit(paths, message)
             .with_context(|| Message::Committing {
-                path: path.to_owned(),
+                paths: paths.join(", "),
                 repo: self.path.clone(),
             })
     }

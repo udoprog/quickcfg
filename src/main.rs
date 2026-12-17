@@ -69,7 +69,25 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             None => vec![config_path],
         };
 
+        let git = edit_repository(scope, &root)?;
+
+        let commit = match &git {
+            Some(git) => {
+                let cwd = std::env::current_dir().context(Message::CurrentDirectory)?;
+                Some(edit::Commit::new(&**git, &cwd, &root, &files)?)
+            }
+            None => None,
+        };
+
         let code = edit::run(scope, &files)?;
+
+        // An editor exits with an error to abandon the edit.
+        if code == 0
+            && let Some(commit) = commit
+        {
+            commit.run(scope)?;
+        }
+
         return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
     }
 
@@ -379,6 +397,23 @@ fn edit_sources(
     }
 
     Ok(sources.files)
+}
+
+/// The repository in which to commit what `qc edit` changes, `None` if the
+/// configuration root is not one.
+fn edit_repository(scope: &Scope, root: &Path) -> Result<Option<Box<dyn git::Git>>, Error> {
+    if !root.join(".git").exists() {
+        return Ok(None);
+    }
+
+    let git_system = git::setup()?;
+
+    if !git_system.test()? {
+        scope.warning("git is not installed, so nothing edited will be committed");
+        return Ok(None);
+    }
+
+    Ok(Some(git_system.open(root)?))
 }
 
 /// Try to initialize the repository from the given path.

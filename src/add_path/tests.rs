@@ -1,10 +1,8 @@
 use super::{AddPath, Os, edit, entry, message, run};
 use crate::error::Result;
-use crate::git::{Divergence, Git, Upstream};
-use fanfare::Scope;
+use crate::testing::FakeGit;
 use fanfare::testing::Recorder;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use terrarium::{Filesystem, MemoryFs};
 
 fn add(source: &str, os: Option<Os>, entries: &[&str]) -> (String, Vec<String>, Vec<String>) {
@@ -297,55 +295,6 @@ fn messages() {
     );
 }
 
-/// A repository which records what is committed.
-#[derive(Debug, Default)]
-struct FakeGit {
-    changes: Vec<String>,
-    commits: Mutex<Vec<(String, String)>>,
-}
-
-impl Git for FakeGit {
-    fn path(&self) -> &Path {
-        Path::new("cfg")
-    }
-
-    fn needs_update(&self, _: &Scope) -> Result<bool> {
-        unimplemented!()
-    }
-
-    fn is_fresh(&self) -> Result<bool> {
-        unimplemented!()
-    }
-
-    fn force_update(&self) -> Result<()> {
-        unimplemented!()
-    }
-
-    fn update(&self, _: &Scope) -> Result<bool> {
-        unimplemented!()
-    }
-
-    fn changes(&self) -> Result<Vec<String>> {
-        Ok(self.changes.clone())
-    }
-
-    fn commit(&self, path: &str, message: &str) -> Result<()> {
-        self.commits
-            .lock()
-            .unwrap()
-            .push((path.to_owned(), message.to_owned()));
-        Ok(())
-    }
-
-    fn fetch_upstream(&self) -> Result<Upstream> {
-        unimplemented!()
-    }
-
-    fn divergence(&self) -> Result<Divergence> {
-        unimplemented!()
-    }
-}
-
 struct Fixture {
     fs: MemoryFs,
     git: FakeGit,
@@ -398,7 +347,7 @@ impl Fixture {
         })
     }
 
-    fn commits(&self) -> Vec<(String, String)> {
+    fn commits(&self) -> Vec<(Vec<String>, String)> {
         self.git.commits.lock().unwrap().clone()
     }
 }
@@ -418,7 +367,7 @@ fn run_writes_and_commits() {
     assert_eq!(
         f.commits(),
         [(
-            String::from("quickcfg.toml"),
+            vec![String::from("quickcfg.toml")],
             String::from("Add ~/.cargo/bin, ~/go/bin to PATH on linux")
         )]
     );
@@ -455,8 +404,8 @@ fn run_without_changes() {
 
 #[test]
 fn run_refuses_uncommitted_changes() {
-    let mut f = Fixture::new();
-    f.git.changes = vec![String::from("quickcfg.toml")];
+    let f = Fixture::new();
+    *f.git.changes.lock().unwrap() = vec![String::from("quickcfg.toml")];
     f.write("quickcfg.toml", "hierarchy = []\n");
 
     assert!(f.run(None, &["~/bin"]).is_err());
@@ -467,8 +416,8 @@ fn run_refuses_uncommitted_changes() {
 
 #[test]
 fn run_ignores_other_changes() {
-    let mut f = Fixture::new();
-    f.git.changes = vec![String::from("home/.bashrc")];
+    let f = Fixture::new();
+    *f.git.changes.lock().unwrap() = vec![String::from("home/.bashrc")];
 
     f.run(None, &["~/bin"]).unwrap();
     assert_eq!(f.commits().len(), 1);

@@ -108,7 +108,7 @@ pub fn run(add: AddPath<'_>) -> Result<()> {
         .with_context(|| Message::Writing(path.clone()))?;
 
     let message = message(&edited.added, os);
-    git.commit(CONFIG, &message)?;
+    git.commit(&[CONFIG], &message)?;
 
     scope.note(format_args!("committed: {message}"));
     scope.hint("run `qc sync` to push it, and `qc` to apply it");

@@ -337,8 +337,8 @@ pub enum Message {
     NotAList(String),
     #[message("expected a table in quickcfg.toml")]
     NotATable,
-    #[message("committing {path} in {repo}")]
-    Committing { path: String, repo: PathBuf },
+    #[message("committing {paths} in {repo}")]
+    Committing { paths: String, repo: PathBuf },
     #[message("no git author is configured, set `user.name` and `user.email`")]
     MissingAuthor,
     #[message("--init cannot be used with --plan")]

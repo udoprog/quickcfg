@@ -66,6 +66,8 @@ pub struct Migrate {
 #[derive(Subcommand)]
 pub enum Action {
     /// Open quickcfg.toml, or the sources of a file, in $VISUAL or $EDITOR.
+    ///
+    /// Each file the editor changes is then committed.
     Edit {
         /// A file written by qc, to edit what it is written from.
         path: Option<PathBuf>,

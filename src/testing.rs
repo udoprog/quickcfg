@@ -1,4 +1,9 @@
+use crate::error::Result;
+use crate::git::{Divergence, Git, Upstream};
+use fanfare::Scope;
 use fanfare::testing::{Described, DescribedResult};
+use std::path::Path;
+use std::sync::Mutex;
 
 /// The lines of every list which was printed, each ending in a newline, and
 /// then a `warning:` line for each warning.
@@ -41,4 +46,55 @@ pub(crate) fn printed(described: &Described) -> String {
     }
 
     out
+}
+
+/// A repository which records what is committed.
+#[derive(Debug, Default)]
+pub(crate) struct FakeGit {
+    pub(crate) changes: Mutex<Vec<String>>,
+    /// The paths and message of each commit.
+    pub(crate) commits: Mutex<Vec<(Vec<String>, String)>>,
+}
+
+impl Git for FakeGit {
+    fn path(&self) -> &Path {
+        Path::new("cfg")
+    }
+
+    fn needs_update(&self, _: &Scope) -> Result<bool> {
+        unimplemented!()
+    }
+
+    fn is_fresh(&self) -> Result<bool> {
+        unimplemented!()
+    }
+
+    fn force_update(&self) -> Result<()> {
+        unimplemented!()
+    }
+
+    fn update(&self, _: &Scope) -> Result<bool> {
+        unimplemented!()
+    }
+
+    fn changes(&self) -> Result<Vec<String>> {
+        Ok(self.changes.lock().unwrap().clone())
+    }
+
+    fn commit(&self, paths: &[&str], message: &str) -> Result<()> {
+        let paths = paths.iter().map(|path| path.to_string()).collect();
+        self.commits
+            .lock()
+            .unwrap()
+            .push((paths, message.to_owned()));
+        Ok(())
+    }
+
+    fn fetch_upstream(&self) -> Result<Upstream> {
+        unimplemented!()
+    }
+
+    fn divergence(&self) -> Result<Divergence> {
+        unimplemented!()
+    }
 }

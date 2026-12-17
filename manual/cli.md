@@ -55,6 +55,14 @@ spaces. Nothing is expanded, so `~` and `$HOME` are passed through as written.
 On Windows a backslash is an ordinary character, and a batch file must be
 named with its extension (`code.cmd -w`).
 
+If the configuration root is a git repository, the opened files which the
+editor changed are committed together once the editor exits, with a message
+such as `Edit home/.bashrc, quickcfg.toml`. Other changes in the repository are left
+uncommitted, and so is a file which already had uncommitted changes before it
+was opened, with a warning. Nothing is committed if the editor exits with an
+error, which is how editors such as Vim (`:cq`) abandon an edit. Run
+[`qc sync`](#synchronizing-the-configuration) to push the commits.
+
 ## Synchronizing the configuration
 
 `qc sync` pulls new commits into the configuration root, rebasing your local
