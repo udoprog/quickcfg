@@ -7,10 +7,6 @@ use fanfare::Scope;
 use std::fmt;
 use std::path::Path;
 
-#[cfg(not(feature = "gix"))]
-#[path = "git/external.rs"]
-mod system;
-#[cfg(feature = "gix")]
 #[path = "git/gix.rs"]
 mod system;
 
@@ -92,10 +88,6 @@ pub trait Git: Send + fmt::Debug {
 }
 
 pub trait GitSystem: Send + Sync {
-    fn test(&self) -> Result<bool> {
-        Ok(true)
-    }
-
     /// Clone the given path.
     fn clone(&self, url: &str, path: &Path) -> Result<Box<dyn Git>>;
 

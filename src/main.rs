@@ -69,7 +69,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             None => vec![config_path],
         };
 
-        let git = edit_repository(scope, &root)?;
+        let git = edit_repository(&root)?;
 
         let commit = match &git {
             Some(git) => {
@@ -121,10 +121,6 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
 
         let base_dirs = base_dirs.as_ref().context(Message::MissingBaseDirs)?;
         let git_system = git::setup()?;
-
-        if !git_system.test()? {
-            return Err(Message::MissingGit.into());
-        }
 
         let git = git_system.open(&root)?;
 
@@ -330,13 +326,7 @@ fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
         return Err(Message::MissingRoot(root.to_owned()).into());
     }
 
-    let git_system = git::setup()?;
-
-    if !git_system.test()? {
-        return Err(Message::MissingGit.into());
-    }
-
-    let git = git_system.open(root)?;
+    let git = git::setup()?.open(root)?;
     let state_dir = root.join(".state");
 
     let Some(db) = open_db(
@@ -401,19 +391,12 @@ fn edit_sources(
 
 /// The repository in which to commit what `qc edit` changes, `None` if the
 /// configuration root is not one.
-fn edit_repository(scope: &Scope, root: &Path) -> Result<Option<Box<dyn git::Git>>, Error> {
+fn edit_repository(root: &Path) -> Result<Option<Box<dyn git::Git>>, Error> {
     if !root.join(".git").exists() {
         return Ok(None);
     }
 
-    let git_system = git::setup()?;
-
-    if !git_system.test()? {
-        scope.warning("git is not installed, so nothing edited will be committed");
-        return Ok(None);
-    }
-
-    Ok(Some(git_system.open(root)?))
+    Ok(Some(git::setup()?.open(root)?))
 }
 
 /// Try to initialize the repository from the given path.
@@ -594,11 +577,6 @@ fn update_config(
     force: bool,
     root: &Path,
 ) -> Result<bool, Error> {
-    if !git_system.test()? {
-        scope.warning("no working git command found");
-        return Ok(false);
-    }
-
     let git = git_system.open(root)?;
 
     if !git.needs_update(scope)? {

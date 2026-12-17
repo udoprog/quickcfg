@@ -119,7 +119,6 @@ impl Plan {
                     state: input.state,
                     now: input.now,
                     opts: input.opts,
-                    git_system: input.git_system,
                     scope: input.scope,
                     unchanged: &unchanged,
                 })?;

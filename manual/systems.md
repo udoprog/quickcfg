@@ -121,8 +121,7 @@ If `path` doesn't exist, `qc` clones the repository there. Once `refresh` has
 elapsed, it fetches from `origin` without prompting and updates the checkout
 using the same fast-forward rules as the configuration repository (see
 [Keeping up to date](updates.md)), with `--force` resetting to the fetched
-commit. If no working git backend is found, the system is skipped with a
-warning.
+commit.
 
 ## `install`
 

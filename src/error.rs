@@ -154,10 +154,6 @@ pub enum Message {
         command: PathBuf,
         status: ExitStatus,
     },
-    #[message("checking for a working git command")]
-    CheckingGit,
-    #[message("no working git command found")]
-    MissingGit,
     #[message("cloning `{remote}` into {path}")]
     Cloning { remote: String, path: PathBuf },
     #[message("opening git repository {0}")]

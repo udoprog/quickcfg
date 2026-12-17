@@ -11,7 +11,6 @@ branches:
     - master
 script:
   - cargo build
-  - cargo build --no-default-features
   - cargo test
 env:
   - RUST_BACKTRACE=1

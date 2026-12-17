@@ -37,15 +37,13 @@ for updates.
 
 The update check expects the configuration root to be a git repository with an
 `origin` remote. Without one, `qc` logs a warning and applies the local
-configuration. If no working git backend is available, the check is skipped
-with a warning.
+configuration.
 
-By default, quickcfg talks to git through [gitoxide](https://github.com/GitoxideLabs/gitoxide),
+quickcfg talks to git through [gitoxide](https://github.com/GitoxideLabs/gitoxide),
 a git implementation built into `qc`. Only cloning or fetching from a local
 path runs `git upload-pack`, SSH remotes run `ssh`, and
 [`qc sync`](#synchronizing-both-ways) runs `git` to rebase and push, all from
-your `PATH`. When compiled with `--no-default-features`, it runs the `git`
-command on your `PATH` for everything instead.
+your `PATH`.
 
 ## Synchronizing both ways
 

@@ -31,7 +31,6 @@ jobs:
     - uses: dtolnay/rust-toolchain@stable
     - run: cargo build --workspace --lib
     - run: cargo build --workspace --lib --all-features
-    - run: cargo build --workspace --lib --no-default-features
 
   test:
     runs-on: ${{matrix.os}}

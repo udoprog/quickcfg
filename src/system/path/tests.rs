@@ -209,7 +209,6 @@ fn plan_and_apply<'a>(
                     state: read,
                     now,
                     opts: &opts,
-                    git_system: &*git_system,
                     scope: &scope,
                     unchanged: &unchanged,
                 },

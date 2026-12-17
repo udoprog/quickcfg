@@ -14,9 +14,6 @@ keywords = ["cli"]
 categories = ["command-line-utilities"]
 exclude = ["/site"]
 
-[features]
-default = ["gix"]
-
 [[bin]]
 name = "qc"
 path = "src/main.rs"
@@ -38,7 +35,7 @@ serde_json = "1.0.154"
 minijinja = { version = "3.1.0", features = ["serde"] }
 reinstallme = { version = "0.1.1", features = ["reinstall"] }
 sqll = { version = "0.16.0", features = ["bundled"] }
-gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "status", "revision", "sha1", "parallel"], optional = true }
+gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest-rust-tls", "worktree-mutation", "status", "revision", "sha1", "parallel"] }
 because = "0.2.2"
 nondestructive = "0.2.2"
 sha2 = "0.11.3"

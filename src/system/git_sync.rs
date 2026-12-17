@@ -49,8 +49,6 @@ impl GitSync {
             environment,
             now,
             opts,
-            git_system,
-            scope,
             ..
         } = input;
 
@@ -78,11 +76,6 @@ impl GitSync {
                 return Ok(units);
             }
         };
-
-        if !git_system.test().context(Message::CheckingGit)? {
-            scope.warning("no working git command found");
-            return Ok(units);
-        }
 
         if path.is_dir() {
             let git_update = allocator.unit(GitUpdate {

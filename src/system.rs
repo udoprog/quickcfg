@@ -4,7 +4,7 @@ use crate::{
     Data, Dirs, Facts, FileSystem, Opts, SystemUnit, Timestamp, UnitAllocator, UnitId,
     environment as e,
     error::{Error, Message},
-    git, packages,
+    packages,
     state::{FileKind, State},
 };
 use fanfare::Scope;
@@ -211,8 +211,6 @@ where
     pub now: Timestamp,
     /// Current optsion.
     pub opts: &'a Opts,
-    /// The current git system.
-    pub git_system: &'a dyn git::GitSystem,
     /// Where warnings are reported.
     pub scope: &'a Scope,
     /// Paths the system manages which are already up to date.
