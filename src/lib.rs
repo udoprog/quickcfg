@@ -92,16 +92,16 @@
 //!   * run         fedora: install packages (installed set not checked): git, neovim, zsh
 //! system #1 copy directory from `home` to `qc://home`
 //!   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
-//!       │ @@ -2,4 +2,4 @@
-//!       │  [user]
-//!       │      name = John Doe
-//!       │  [core]
-//!       │ -    editor = vim
-//!       │ +    editor = nvim
+//! /home/john/.gitconfig
+//!    1   [user]
+//!    2       name = John Doe
+//!    3   [core]
+//!    4 -     editor = vim
+//!    4 +     editor = nvim
 //!   + create      /home/john/.config/nvim
 //!   + create      /home/john/.config/nvim/init.vim (11 bytes, mode 644)
-//!       │ @@ -0,0 +1 @@
-//!       │ +set number
+//! /home/john/.config/nvim/init.vim · new file
+//!    1 + set number
 //! ...
 //! summary: 4 unit(s) in 3 stage(s); 2 create, 1 update
 //! ```
