@@ -288,6 +288,11 @@ pub enum Message {
          so nothing was applied (use `--force` to overwrite or remove them)"
     )]
     Conflicts(usize),
+    #[message(
+        "{0} path(s) are written by more than one system, so what ends up there would depend \
+         on which runs last (change the configuration so that one system writes each)"
+    )]
+    SharedPaths(usize),
     #[message("found {0} problem(s) with the files qc has written")]
     Differs(usize),
     #[message("opening state database {0}")]

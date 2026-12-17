@@ -27,6 +27,7 @@ use terrarium::Filesystem;
 
 mod check;
 mod execute;
+mod overlap;
 mod remove;
 mod render;
 
@@ -134,6 +135,7 @@ impl Plan {
         let mut post_systems = HashMap::new();
         let mut pre_systems = Vec::new();
         let mut all_units = Vec::new();
+        let mut claims = Vec::new();
 
         for (index, (system, result)) in systems.iter().zip(results).enumerate() {
             let mut entry = PlannedSystem {
@@ -158,6 +160,16 @@ impl Plan {
             };
 
             for Unchanged { path, kind, from } in unchanged {
+                claims.push(overlap::Claim {
+                    path: path.clone(),
+                    system: index,
+                    kind: match kind {
+                        FileKind::Directory => overlap::Kind::Dir,
+                        FileKind::File | FileKind::Symlink => overlap::Kind::Leaf,
+                    },
+                    from: from.clone(),
+                });
+
                 if kind == FileKind::Directory {
                     entry.directories.push(path);
                     continue;
@@ -178,6 +190,8 @@ impl Plan {
                     .writes()
                     .and_then(|(path, kind, from)| record(path, kind, from, &input, index, system))
                     .map(Box::new);
+
+                claims.extend(overlap::Claim::of_unit(unit, index));
             }
 
             if !system.requires().is_empty() {
@@ -210,6 +224,19 @@ impl Plan {
             }
 
             all_units.extend(units);
+        }
+
+        let overlaps = overlap::find(&claims);
+
+        if !overlaps.is_empty() {
+            // The caller never sees the systems which failed to plan, so
+            // report them here, and one run shows everything that is wrong.
+            for e in &errors {
+                input.scope.step(&e.system).fail_with(&e.error);
+            }
+
+            overlap::render(&overlaps, systems, input.root).print(input.scope);
+            return Err(Message::SharedPaths(overlaps.len()).into());
         }
 
         for (mut pre, depend) in pre_systems {

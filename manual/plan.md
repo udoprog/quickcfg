@@ -153,6 +153,30 @@ system lists its full package list without checking which packages are already
 installed). It reads the filesystem and the hierarchy the same way a normal
 run does.
 
+## Shared paths
+
+Each file or symlink is written by one system. Systems that don't require each
+other may run in the same stage, so if two of them write the same file, what
+ends up there depends on which finishes last. Planning fails instead, listing
+every shared path and the systems that write it, and changes nothing, even
+with `--force`:
+
+```text
+✗  error 1 path(s) are written by more than one system, so what ends up there would depend on which runs last (change the configuration so that one system writes each)
+shared paths (each path must be written by one system only)
+  ! /home/john/.config/environment.d/00-paths.conf
+      system #1 `dots` (copy-dir) from home/.config/environment.d/00-paths.conf
+      system #2 (path)
+```
+
+Here a `copy-dir` of `home` holds an old copy of the file the `path` system
+generates; removing it from `home` fixes the plan. The same goes for a system
+writing below a file or symlink another system writes, such as copying files
+into a directory that another system links. Directories are shared, so any
+number of systems may write different files into one, and other systems may
+write into a `git-sync` checkout. Systems that fail to plan are reported
+beside the shared paths, so one run shows everything that is wrong.
+
 ## Machine-readable plans
 
 `--plan-format` picks the output format and implies `--plan`:

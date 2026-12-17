@@ -92,10 +92,15 @@ Ids in `requires` that don't match any system are ignored.
 
 Systems without a `requires` relationship can run in parallel, except where
 they touch the same paths: a file is always written after its parent directory
-is created, whichever system creates it. Two systems that try to do different
-things to the same path (such as one copying a file where another creates a
-symlink) are reported as an error. See [Plans, diffs and the unit
+is created, whichever system creates it. See [Plans, diffs and the unit
 graph](plan.md) for how ordering works.
+
+Each file or symlink belongs to one system. Two systems writing the same file,
+or one system writing a file or symlink where another writes something below
+it, make the plan fail before anything changes, even with `--force` (see
+[Shared paths](plan.md#shared-paths)). Directories are shared: any number of
+systems may create the same directory or write different files into it, and
+other systems may write into a `git-sync` checkout.
 
 ## Paths
 

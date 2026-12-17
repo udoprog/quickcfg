@@ -4,7 +4,7 @@ use crate::testing::{native, printed};
 use crate::{Config, Db, Dirs};
 use clap::Parser;
 use fanfare::Meaning;
-use fanfare::testing::{DescribedResult, Outcome, Recorder};
+use fanfare::testing::{Described, DescribedResult, Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io;
@@ -190,7 +190,9 @@ impl Fixture {
         let systems = toml::from_str::<Systems>(systems).unwrap().systems;
         let systems = systems.iter().collect::<Vec<_>>();
 
-        let (plan, errors) = Plan::build(
+        let recorder = Recorder::new();
+
+        let result = Plan::build(
             &systems,
             PlanInput {
                 root,
@@ -205,10 +207,14 @@ impl Fixture {
                 now: state.now,
                 opts: &opts,
                 git_system: &*git_system,
-                scope: &Recorder::new(),
+                scope: &recorder,
             },
-        )
-        .unwrap();
+        );
+
+        let (plan, errors) = match result {
+            Ok(result) => result,
+            Err(error) => return Err(format!("{error:#}\n{}", reported(&recorder.end()))),
+        };
 
         if let Some(e) = errors.first() {
             return Err(format!("{}: {:#}", e.system, e.error));
@@ -243,7 +249,7 @@ impl Fixture {
             .load()
             .unwrap()
             .into_state(&config, Timestamp::now());
-        let plan = self.build_in(dirs, args, systems, &data, &state).unwrap();
+        let plan = self.build_in(dirs, args, systems, &data, &state)?;
         assert!(plan.schedule.unscheduled.is_empty());
 
         let check = plan.check(self.fs(), &data, &state).unwrap();
@@ -303,6 +309,30 @@ fn config() -> Config {
         package_refresh: std::time::Duration::from_secs(3600),
         ..Config::default()
     }
+}
+
+/// What was printed, then a `failed` line for each step which failed, with
+/// its error and causes.
+fn reported(described: &Described) -> String {
+    let mut out = printed(described);
+
+    for task in described.tasks() {
+        if task.outcome() != Outcome::Failed {
+            continue;
+        }
+
+        out.push_str("failed ");
+        out.push_str(task.name());
+
+        for error in task.error().into_iter().chain(task.causes()) {
+            out.push_str(": ");
+            out.push_str(error);
+        }
+
+        out.push('\n');
+    }
+
+    out
 }
 
 fn sha256(content: &str) -> Option<String> {
@@ -1444,4 +1474,210 @@ fn unreadable_source_is_reported_and_not_copied() {
 
     assert!(t.fs.fail_reads(0, 0, io::ErrorKind::PermissionDenied));
     assert!(!t.exists(&dst.join("a.txt")));
+}
+
+/// Paths written by more than one system fail the plan.
+mod shared_paths {
+    use super::*;
+
+    /// The path system, and a copy of hand-written dotfiles with its own
+    /// version of the file the path system writes.
+    const SYSTEMS: &str = r#"
+[[systems]]
+type = "path"
+paths = ["qc://bin"]
+
+[[systems]]
+type = "copy-dir"
+id = "dots"
+from = "dots"
+to = "home"
+"#;
+
+    const CONF: &str = "home/.config/environment.d/00-paths.conf";
+    const DOTS: &str = "dots/.config/environment.d/00-paths.conf";
+
+    /// What the path system writes.
+    const PATHS: &str = "PATH=$HOME/.local/bin:$PATH\n";
+
+    fn setup(copied: &str) -> Fixture {
+        let t = Fixture::new();
+        let root = t.root();
+        t.mkdir(&root.join(native("home/.local/bin")));
+        t.write(root.join(native(DOTS)), copied);
+        t
+    }
+
+    fn try_plan(t: &Fixture, systems: &str) -> Result<Planned, String> {
+        t.try_plan(&["--plan"], systems, Data::new(None, []))
+    }
+
+    /// The error for the path system and the copy sharing the file.
+    fn shared(root: &Path) -> String {
+        format!(
+            "1 path(s) are written by more than one system, so what ends up there would depend \
+             on which runs last (change the configuration so that one system writes each)\n\
+             shared paths (each path must be written by one system only)\n\
+             \x20 ! {conf}\n\
+             \x20     system #0 (path)\n\
+             \x20     system #1 `dots` (copy-dir) from {dots}\n",
+            conf = root.join(native(CONF)).display(),
+            dots = native(DOTS).display(),
+        )
+    }
+
+    #[test]
+    fn written_by_two_systems() {
+        let t = setup("PATH=$HOME/.cargo/bin:$PATH\n");
+        let root = t.root();
+
+        assert_eq!(try_plan(&t, SYSTEMS).err().unwrap(), shared(root));
+
+        // Forcing it changes nothing.
+        let error = t.try_run(&["--force"], SYSTEMS, Data::new(None, []));
+        assert_eq!(error.unwrap_err(), shared(root));
+        assert!(!t.exists(&root.join(native(CONF))));
+    }
+
+    #[test]
+    fn unchanged_in_one_system() {
+        let t = setup("PATH=$HOME/.cargo/bin:$PATH\n");
+        let root = t.root();
+        let conf = root.join(native(CONF));
+        t.write(&conf, "PATH=$HOME/.cargo/bin:$PATH\n");
+        t.sync_mtime(&root.join(native(DOTS)), &conf);
+
+        // The copy has nothing to do.
+        let copy = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"dots\"\nto = \"home\"\n";
+        let p = try_plan(&t, copy).unwrap();
+        assert_eq!(p.report.systems[0].unchanged, [conf]);
+
+        assert_eq!(try_plan(&t, SYSTEMS).err().unwrap(), shared(root));
+    }
+
+    #[test]
+    fn unchanged_in_both_systems() {
+        let t = setup(PATHS);
+        let root = t.root();
+        let conf = root.join(native(CONF));
+        t.write(&conf, PATHS);
+        t.sync_mtime(&root.join(native(DOTS)), &conf);
+
+        assert_eq!(try_plan(&t, SYSTEMS).err().unwrap(), shared(root));
+    }
+
+    /// A file another system writes below can't be both, which fails as soon
+    /// as the second system asks for the path.
+    #[test]
+    fn written_below_a_file() {
+        let t = Fixture::new();
+        let root = t.root();
+        t.write(root.join(native("one/x")), "x\n");
+        t.write(root.join(native("two/x/y")), "y\n");
+
+        let systems = r#"
+[[systems]]
+type = "copy-dir"
+from = "one"
+to = "home"
+
+[[systems]]
+type = "copy-dir"
+from = "two"
+to = "home"
+"#;
+
+        let x = root.join(native("home/x"));
+        let error = try_plan(&t, systems).err().unwrap();
+        let conflict = format!("multiple systems modify path `{}`", x.display());
+        assert!(error.contains(&conflict), "{error}");
+    }
+
+    /// A link to a directory is already a directory to write into, so only
+    /// the claims catch another system writing through it.
+    #[cfg(unix)]
+    #[test]
+    fn written_below_a_link() {
+        let t = Fixture::new();
+        let root = t.root();
+        t.mkdir(&root.join(native("dots/dir")));
+        t.write(root.join(native("copied/f")), "f\n");
+        t.mkdir(&root.join("home"));
+        t.symlink("../dots/dir", &root.join(native("home/c")));
+
+        let systems = r#"
+[[systems]]
+type = "link"
+path = "home/c"
+link = "dots/dir"
+
+[[systems]]
+type = "copy-dir"
+from = "copied"
+to = "home/c"
+"#;
+
+        let c = root.join("home/c");
+
+        assert_eq!(
+            try_plan(&t, systems).err().unwrap(),
+            format!(
+                "1 path(s) are written by more than one system, so what ends up there would \
+                 depend on which runs last (change the configuration so that one system writes \
+                 each)\n\
+                 shared paths (each path must be written by one system only)\n\
+                 \x20 ! {c}\n\
+                 \x20     system #0 (link) from dots/dir\n\
+                 \x20     system #1 (copy-dir) wants a directory there\n\
+                 \x20     system #1 (copy-dir) writes {c}/f from copied/f\n",
+                c = c.display(),
+            )
+        );
+    }
+
+    #[test]
+    fn same_directory_with_different_files() {
+        let t = Fixture::new();
+        let root = t.root();
+        t.write(root.join(native("one/.config/a")), "a\n");
+        t.write(root.join(native("two/.config/b")), "b\n");
+
+        let systems = r#"
+[[systems]]
+type = "copy-dir"
+from = "one"
+to = "home"
+
+[[systems]]
+type = "copy-dir"
+from = "two"
+to = "home"
+"#;
+
+        let p = try_plan(&t, systems).unwrap();
+        assert_eq!(
+            p.change(&root.join(native("home/.config/a"))).action,
+            Action::Create
+        );
+        assert_eq!(
+            p.change(&root.join(native("home/.config/b"))).action,
+            Action::Create
+        );
+    }
+
+    #[test]
+    fn reported_with_systems_which_failed() {
+        let t = setup("PATH=$HOME/.cargo/bin:$PATH\n");
+        let root = t.root();
+        t.write(root.join(native("templates/t.txt")), "# quickcfg: name\n");
+
+        let systems = format!(
+            "{SYSTEMS}\n[[systems]]\ntype = \"copy-dir\"\nfrom = \"templates\"\nto = \"out\"\n\
+             templates = true\n"
+        );
+
+        let error = try_plan(&t, &systems).err().unwrap();
+        assert!(error.starts_with(&shared(root)), "{error}");
+        assert!(error.contains("missing key `name`"), "{error}");
+    }
 }
