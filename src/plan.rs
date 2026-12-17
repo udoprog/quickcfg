@@ -70,7 +70,8 @@ pub struct PlannedSystem {
     pub requires: Vec<String>,
     /// Managed paths which are already up to date.
     pub unchanged: Vec<PathBuf>,
-    /// What to record for the unchanged paths, by URI.
+    /// What to record for the unchanged paths and existing directories, by
+    /// URI.
     records: Vec<(String, FileRecord)>,
     /// Managed directories which already exist.
     directories: Vec<PathBuf>,
@@ -176,15 +177,15 @@ impl Plan {
                     from: from.clone(),
                 });
 
-                if kind == FileKind::Directory {
-                    entry.directories.push(path);
-                    continue;
-                }
-
                 entry
                     .records
                     .extend(record(&path, kind, from.as_deref(), &input, index, system));
-                entry.unchanged.push(path);
+
+                if kind == FileKind::Directory {
+                    entry.directories.push(path);
+                } else {
+                    entry.unchanged.push(path);
+                }
             }
 
             planned.push(entry);

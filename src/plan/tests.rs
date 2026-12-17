@@ -1066,6 +1066,159 @@ fn check_adopts_unchanged() {
     assert_eq!(t.read(&a), "two\n");
 }
 
+/// Copies `<from>` into `dst`, recorded under `from` as its id.
+fn copy_into_dst(from: &str) -> String {
+    format!("[[systems]]\ntype = \"copy-dir\"\nid = \"{from}\"\nfrom = \"{from}\"\nto = \"dst\"\n")
+}
+
+#[test]
+fn records_follow_renumbered_systems() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/sub/a.txt")), "a\n");
+    t.write(root.join(native("two/b.txt")), "b\n");
+
+    let one = copy_into_dst("one");
+    let two = copy_into_dst("two");
+    t.run(&format!("{one}{two}"), Data::new(None, []));
+
+    let a = root.join(native("dst/sub/a.txt"));
+    let sub = root.join(native("dst/sub"));
+    let before = t.files();
+    assert_eq!(before[a.to_str().unwrap()].system_index, 0);
+    assert_eq!(before[sub.to_str().unwrap()].system_index, 0);
+
+    let reordered = format!("{two}{one}");
+    let p = t.plan_with(&["--plan"], &reordered);
+    assert_eq!(
+        p.report.summary.keys().collect::<Vec<_>>(),
+        [&Action::Unchanged]
+    );
+    assert!(p.report.conflicts.is_empty());
+
+    assert_eq!(
+        t.try_run(&[], &reordered, Data::new(None, [])),
+        Ok(String::new())
+    );
+
+    let after = t.files();
+
+    for path in [&a, &sub] {
+        let uri = path.to_str().unwrap();
+        let expected = FileRecord {
+            system_index: 1,
+            ..before[uri].clone()
+        };
+        assert_eq!(after[uri], expected);
+    }
+
+    let config = root.join("quickcfg.toml");
+    let lookup = crate::edit::Lookup {
+        cwd: root,
+        root,
+        config: &config,
+        dirs: None,
+    };
+    let sources = lookup
+        .sources(&t.db.load().unwrap(), &sub, |p| t.is_file(p))
+        .unwrap();
+    assert_eq!(
+        sources.note,
+        Some(format!(
+            "{} is written by system #1 `one` (copy-dir) without a source file",
+            sub.display()
+        ))
+    );
+}
+
+#[test]
+fn records_follow_moved_sources() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/a.txt")), "a\n");
+    t.run(COPY.replace("src", "one").as_str(), Data::new(None, []));
+
+    let a = root.join(native("dst/a.txt"));
+    t.write(root.join(native("two/a.txt")), "a\n");
+    t.sync_mtime(&a, &root.join(native("two/a.txt")));
+    t.run(COPY.replace("src", "two").as_str(), Data::new(None, []));
+
+    let files = t.files();
+    assert_eq!(
+        files[a.to_str().unwrap()].source.as_deref(),
+        Some("two/a.txt")
+    );
+}
+
+#[test]
+fn shared_directory_stays_with_its_system() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/a.txt")), "a\n");
+    t.write(root.join(native("two/b.txt")), "b\n");
+
+    let one = copy_into_dst("one");
+    let two = copy_into_dst("two");
+    t.run(&two, Data::new(None, []));
+    // The root of a copy is recorded with a trailing separator.
+    let dst = root.join("dst").join("");
+    let uri = dst.to_str().unwrap();
+
+    // Inserting a system which shares the directory renumbers its owner.
+    let both = format!("{one}{two}");
+    t.run(&both, Data::new(None, []));
+    let files = t.files();
+    assert_eq!(files[uri].system_index, 1);
+    assert_eq!(files[uri].system_id.as_deref(), Some("two"));
+
+    t.run(&both, Data::new(None, []));
+    assert_eq!(t.files(), files);
+}
+
+#[test]
+fn existing_directory_is_not_recorded() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("src/a.txt")), "a\n");
+    t.mkdir(&root.join("dst"));
+
+    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new(None, []));
+
+    let a = root.join(native("dst/a.txt"));
+    assert_eq!(
+        t.files().into_keys().collect::<Vec<_>>(),
+        [a.to_str().unwrap()]
+    );
+}
+
+#[test]
+fn changed_path_keeps_its_record() {
+    let t = Fixture::new();
+    let root = t.root();
+
+    t.write(root.join(native("one/a.txt")), "a\n");
+    t.write(root.join(native("two/b.txt")), "b\n");
+
+    let one = copy_into_dst("one");
+    let two = copy_into_dst("two");
+    t.run(&format!("{one}{two}"), Data::new(None, []));
+
+    // Edited, but still taken as up to date by its modification time.
+    let a = root.join(native("dst/a.txt"));
+    t.write(&a, "mine\n");
+    t.sync_mtime(&root.join(native("one/a.txt")), &a);
+
+    let uri = a.to_str().unwrap();
+    let before = t.files()[uri].clone();
+    t.run(&format!("{two}{one}"), Data::new(None, []));
+    assert_eq!(t.files()[uri], before);
+}
+
 #[test]
 fn check_plan_report() {
     let t = Fixture::new();

@@ -13,6 +13,7 @@ use crate::{
 use because::Context as _;
 use fanfare::Scope;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use terrarium::{Filesystem, Kind};
@@ -65,7 +66,8 @@ pub struct Conflict {
 #[derive(Debug, Default)]
 pub struct Check {
     pub conflicts: Vec<Conflict>,
-    /// Up to date paths which are not recorded yet, by URI.
+    /// Records to write for up to date paths, by URI: those not recorded yet,
+    /// or recorded for a system which is now described differently.
     pub adopt: Vec<(String, FileRecord)>,
     /// Records to drop, by URI and recorded path.
     pub forget: Vec<(String, String)>,
@@ -184,34 +186,76 @@ impl Plan {
             });
         }
 
-        for system in &self.systems {
-            for (uri, file) in &system.records {
-                if state.files.get(uri).is_some_and(|r| r.path == file.path) {
-                    continue;
-                }
+        // A directory can be listed by several systems.
+        let mut listed = BTreeMap::<&str, Vec<&FileRecord>>::new();
 
-                let path = Path::new(&file.path);
+        for (uri, file) in self.systems.iter().flat_map(|s| &s.records) {
+            listed.entry(uri).or_default().push(file);
+        }
 
-                let Some(disk) = on_disk(fs, path)? else {
-                    continue;
-                };
-
-                if disk.kind != Some(file.kind) {
-                    continue;
-                }
-
-                let file = FileRecord {
-                    checksum: disk.checksum,
-                    updated: state.now,
-                    ..file.clone()
-                };
-
-                check.adopt.push((uri.clone(), file));
+        for (uri, files) in listed {
+            if let Some(file) = adopt(fs, state, uri, &files)? {
+                check.adopt.push((uri.to_owned(), file));
             }
         }
 
         Ok(check)
     }
+}
+
+/// What to record for an up to date path, given what each system listing it
+/// would record, or `None` to leave the state as it is.
+fn adopt(
+    fs: &dyn Filesystem,
+    state: &State<'_>,
+    uri: &str,
+    files: &[&FileRecord],
+) -> Result<Option<FileRecord>, Error> {
+    let Some(&first) = files.first() else {
+        return Ok(None);
+    };
+
+    let recorded = state.files.get(uri).filter(|r| r.path == first.path);
+
+    let file = match recorded {
+        Some(r) if files.iter().any(|f| same_owner(r, f)) => return Ok(None),
+        // Stay with the same system if it still lists the path.
+        Some(r) => files
+            .iter()
+            .find(|f| f.system_id == r.system_id && f.system_type == r.system_type)
+            .map_or(first, |f| *f),
+        // A directory which was already there is not ours to remove.
+        None if first.kind == FileKind::Directory => return Ok(None),
+        None => first,
+    };
+
+    let Some(disk) = on_disk(fs, Path::new(&file.path))? else {
+        return Ok(None);
+    };
+
+    if disk.kind != Some(file.kind) {
+        return Ok(None);
+    }
+
+    let updated = match recorded {
+        // Only who wrote it changes, and only while the record still holds.
+        Some(r) if r.kind == file.kind && r.checksum == disk.checksum => r.updated,
+        Some(..) => return Ok(None),
+        None => state.now,
+    };
+
+    Ok(Some(FileRecord {
+        checksum: disk.checksum,
+        updated,
+        ..file.clone()
+    }))
+}
+
+fn same_owner(a: &FileRecord, b: &FileRecord) -> bool {
+    a.system_index == b.system_index
+        && a.system_id == b.system_id
+        && a.system_type == b.system_type
+        && a.source == b.source
 }
 
 /// Whether what is at a path to remove differs from what was recorded.

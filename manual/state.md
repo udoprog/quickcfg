@@ -38,7 +38,10 @@ each kind of thing `qc` remembers:
   deleted once no system writes it any more (see [Removing what is no longer
   written](#removing-what-is-no-longer-written)). A path that is already up
   to date but has no row, such as every file `qc` wrote before it kept this
-  record, is recorded as it is by the next run.
+  record, is recorded as it is by the next run. If the system writing an up to
+  date path no longer matches its row, for example after `[[systems]]` entries
+  were reordered, the next run updates the system and source in the row, unless
+  the path was changed since `qc` wrote it.
 
 Timestamps are stored in milliseconds since the Unix epoch. The database is
 created on the first run and only written when something in it changes, never
