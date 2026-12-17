@@ -1,6 +1,6 @@
 use super::{Verify, run};
 use crate::state::{FileKind, FileRecord};
-use crate::testing::printed;
+use crate::testing::{native, printed};
 use crate::unit::sha256;
 use crate::{Db, Dirs, DiskState, Opts, Timestamp};
 use clap::Parser;
@@ -36,7 +36,7 @@ impl Fixture {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+        self.root.join(native(name))
     }
 
     fn write(&self, name: &str, content: impl AsRef<[u8]>) -> PathBuf {
@@ -54,7 +54,7 @@ impl Fixture {
 
         Dirs {
             bin: None,
-            data: home.join(".local/share"),
+            data: home.join(native(".local/share")),
             cache: home.join(".cache"),
             config: home.join(".config"),
             home,

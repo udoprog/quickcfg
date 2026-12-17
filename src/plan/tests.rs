@@ -1,6 +1,6 @@
 use super::*;
 use crate::state::FileKind;
-use crate::testing::printed;
+use crate::testing::{native, printed};
 use crate::{Config, Db, Dirs};
 use clap::Parser;
 use fanfare::Meaning;
@@ -55,8 +55,8 @@ impl Fixture {
         let home = self.root.join("home");
 
         Dirs {
-            bin: Some(home.join(".local/bin")),
-            data: home.join(".local/share"),
+            bin: Some(home.join(native(".local/bin"))),
+            data: home.join(native(".local/share")),
             cache: home.join(".cache"),
             config: home.join(".config"),
             home,
@@ -364,7 +364,7 @@ fn copy_dir_actions() {
     t.write(dst.join("stale.txt"), "stale\n");
     t.age(&dst.join("stale.txt"));
     t.age(&dst.join("changed.txt"));
-    t.write(src.join("sub/deep.txt"), "deep\n");
+    t.write(src.join(native("sub/deep.txt")), "deep\n");
 
     let p = t.plan(
         &["--plan"],
@@ -374,7 +374,10 @@ fn copy_dir_actions() {
     assert_eq!(p.change(&dst.join("new.txt")).action, Action::Create);
     assert_eq!(p.change(&dst.join("stale.txt")).action, Action::Touch);
     assert_eq!(p.change(&dst.join("sub")).action, Action::Create);
-    assert_eq!(p.change(&dst.join("sub/deep.txt")).action, Action::Create);
+    assert_eq!(
+        p.change(&dst.join(native("sub/deep.txt"))).action,
+        Action::Create
+    );
     assert_eq!(p.report.systems[0].unchanged, [dst.join("same.txt")]);
 
     let changed = p.change(&dst.join("changed.txt"));
@@ -390,7 +393,7 @@ fn copy_dir_actions() {
     );
 
     let mkdir = p.unit_for(&dst.join("sub"));
-    let deep = p.unit_for(&dst.join("sub/deep.txt"));
+    let deep = p.unit_for(&dst.join(native("sub/deep.txt")));
     assert_eq!(deep.depends_on, [mkdir.id]);
     assert!(p.stage_of(mkdir.id) < p.stage_of(deep.id));
 
@@ -408,16 +411,19 @@ fn template_diff() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/t.txt"), "a\n{{#if true}}yes{{/if}}\n");
-    t.write(root.join("dst/t.txt"), "a\nno\n");
-    t.age(&root.join("dst/t.txt"));
+    t.write(
+        root.join(native("src/t.txt")),
+        "a\n{{#if true}}yes{{/if}}\n",
+    );
+    t.write(root.join(native("dst/t.txt")), "a\nno\n");
+    t.age(&root.join(native("dst/t.txt")));
 
     let p = t.plan(
         &["--plan"],
         "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = true\n",
     );
 
-    let change = p.change(&root.join("dst/t.txt"));
+    let change = p.change(&root.join(native("dst/t.txt")));
     assert_eq!(change.action, Action::Update);
     assert_eq!(
         change.content,
@@ -429,7 +435,7 @@ fn template_diff() {
 
     // The diff follows the line which names the file.
     let text = p.text();
-    let path = root.join("dst/t.txt").display().to_string();
+    let path = root.join(native("dst/t.txt")).display().to_string();
     assert!(
         text.contains(&format!(
             "(not written by qc)\ndiff {path}\n-a\n-no\n+a\n+yes\n"
@@ -465,9 +471,12 @@ fn templates_checked_when_fresh() {
     let root = t.root();
 
     // The destination is as new as the template, so it would not be rendered.
-    t.write(root.join("src/t.txt"), "{{#if true}}broken\n");
-    t.write(root.join("dst/t.txt"), "broken\n");
-    t.sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
+    t.write(root.join(native("src/t.txt")), "{{#if true}}broken\n");
+    t.write(root.join(native("dst/t.txt")), "broken\n");
+    t.sync_mtime(
+        &root.join(native("src/t.txt")),
+        &root.join(native("dst/t.txt")),
+    );
 
     let systems =
         "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = true\n";
@@ -477,8 +486,11 @@ fn templates_checked_when_fresh() {
         .unwrap();
     assert!(error.contains("t.txt"), "{error}");
 
-    t.write(root.join("src/t.txt"), "# quickcfg: name\n");
-    t.sync_mtime(&root.join("src/t.txt"), &root.join("dst/t.txt"));
+    t.write(root.join(native("src/t.txt")), "# quickcfg: name\n");
+    t.sync_mtime(
+        &root.join(native("src/t.txt")),
+        &root.join(native("dst/t.txt")),
+    );
     let error = t
         .try_plan(&["--plan"], systems, Data::new(None, []))
         .err()
@@ -492,20 +504,20 @@ fn jinja_templates() {
     let root = t.root();
 
     t.write(
-        root.join("src/new.txt"),
+        root.join(native("src/new.txt")),
         "{{ git.email }} {{ env.HOME }}\n{% for h in all.hobbies %}\n- {{ h }}\n{% endfor %}\n",
     );
-    t.write(root.join("src/same.txt"), "{{ git.email }}\n");
-    t.write(root.join("dst/same.txt"), "me@example.com\n");
-    t.write(root.join("src/changed.txt"), "<{{ git.email }}>\n");
-    t.write(root.join("dst/changed.txt"), "old\n");
+    t.write(root.join(native("src/same.txt")), "{{ git.email }}\n");
+    t.write(root.join(native("dst/same.txt")), "me@example.com\n");
+    t.write(root.join(native("src/changed.txt")), "<{{ git.email }}>\n");
+    t.write(root.join(native("dst/changed.txt")), "old\n");
 
     let systems =
         "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = \"jinja\"\n";
     let data = || hierarchy("hobbies = [\"a\", \"b\"]\n\n[git]\nemail = \"me@example.com\"\n");
     let p = t.try_plan(&["--plan"], systems, data()).unwrap();
 
-    let new = p.change(&root.join("dst/new.txt"));
+    let new = p.change(&root.join(native("dst/new.txt")));
     assert_eq!(new.action, Action::Create);
     assert_eq!(
         new.content,
@@ -515,7 +527,7 @@ fn jinja_templates() {
         })
     );
 
-    let changed = p.change(&root.join("dst/changed.txt"));
+    let changed = p.change(&root.join(native("dst/changed.txt")));
     assert_eq!(changed.action, Action::Update);
     assert_eq!(
         changed.content,
@@ -525,9 +537,12 @@ fn jinja_templates() {
         })
     );
 
-    assert_eq!(p.report.systems[0].unchanged, [root.join("dst/same.txt")]);
+    assert_eq!(
+        p.report.systems[0].unchanged,
+        [root.join(native("dst/same.txt"))]
+    );
 
-    t.write(root.join("src/same.txt"), "{{ git.emial }}\n");
+    t.write(root.join(native("src/same.txt")), "{{ git.emial }}\n");
     let error = t.try_plan(&["--plan"], systems, data()).err().unwrap();
     assert!(error.contains("same.txt"), "{error}");
 }
@@ -538,7 +553,7 @@ fn text_shows_whole_diffs() {
     let root = t.root();
 
     let long = (0..100).map(|n| format!("{n}\n")).collect::<String>();
-    t.write(root.join("src/long.txt"), &long);
+    t.write(root.join(native("src/long.txt")), &long);
 
     let p = t.plan(
         &["--plan"],
@@ -551,7 +566,7 @@ fn text_shows_whole_diffs() {
     assert!(
         short.contains(&format!(
             "diff {}\n+0\n",
-            root.join("dst/long.txt").display()
+            root.join(native("dst/long.txt")).display()
         )),
         "{short}"
     );
@@ -576,8 +591,8 @@ fn dot_graph() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("one/sub/x"), "x");
-    t.write(root.join("two/y"), "y");
+    t.write(root.join(native("one/sub/x")), "x");
+    t.write(root.join(native("two/y")), "y");
 
     let systems = r#"
 [[systems]]
@@ -602,8 +617,8 @@ to = "out2"
     assert!(dot.contains("subgraph cluster_0 {"), "{dot}");
     assert!(dot.contains("subgraph cluster_1 {"), "{dot}");
 
-    let mkdir = p.unit_for(&root.join("out1/sub"));
-    let x = p.unit_for(&root.join("out1/sub/x"));
+    let mkdir = p.unit_for(&root.join(native("out1/sub")));
+    let x = p.unit_for(&root.join(native("out1/sub/x")));
     assert!(
         dot.contains(&format!("u{} -> u{};", mkdir.id, x.id)),
         "{dot}"
@@ -618,11 +633,11 @@ fn link_actions() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("dots/a"), "a");
-    t.write(root.join("dots/b"), "b");
+    t.write(root.join(native("dots/a")), "a");
+    t.write(root.join(native("dots/b")), "b");
     t.mkdir(&root.join("home"));
-    t.symlink("../dots/a", &root.join("home/a"));
-    t.symlink("wrong", &root.join("home/b"));
+    t.symlink("../dots/a", &root.join(native("home/a")));
+    t.symlink("wrong", &root.join(native("home/b")));
 
     let systems = r#"
 [[systems]]
@@ -637,9 +652,9 @@ link = "dots/a"
 "#;
     let p = t.plan(&["--plan", "--force"], systems);
 
-    assert_eq!(p.report.systems[0].unchanged, [root.join("home/a")]);
+    assert_eq!(p.report.systems[0].unchanged, [root.join(native("home/a"))]);
 
-    let b = p.change(&root.join("home/b"));
+    let b = p.change(&root.join(native("home/b")));
     assert_eq!(b.action, Action::Relink);
     assert_eq!(b.old.as_ref().unwrap().link, Some(PathBuf::from("wrong")));
     assert_eq!(
@@ -647,7 +662,7 @@ link = "dots/a"
         Some(PathBuf::from("../dots/b"))
     );
 
-    let c = p.change(&root.join("home/c"));
+    let c = p.change(&root.join(native("home/c")));
     assert_eq!(c.action, Action::Link);
     assert_eq!(
         c.new.as_ref().unwrap().link,
@@ -660,8 +675,8 @@ fn requires_orders_systems() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("one/x"), "x");
-    t.write(root.join("two/y"), "y");
+    t.write(root.join(native("one/x")), "x");
+    t.write(root.join(native("two/y")), "y");
 
     let systems = r#"
 [[systems]]
@@ -678,8 +693,8 @@ to = "out2"
 "#;
     let p = t.plan(&["--plan"], systems);
 
-    let x = p.unit_for(&root.join("out1/x"));
-    let y = p.unit_for(&root.join("out2/y"));
+    let x = p.unit_for(&root.join(native("out1/x")));
+    let y = p.unit_for(&root.join(native("out2/y")));
     assert_eq!(x.system, Some(0));
     assert_eq!(y.system, Some(1));
     assert!(p.stage_of(x.id) < p.stage_of(y.id));
@@ -695,8 +710,8 @@ fn records_copy_dir() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "a\n");
-    t.write(root.join("src/sub/b.txt"), "b\n");
+    t.write(root.join(native("src/a.txt")), "a\n");
+    t.write(root.join(native("src/sub/b.txt")), "b\n");
     t.mkdir(&root.join("home"));
 
     let systems =
@@ -716,7 +731,7 @@ fn records_copy_dir() {
     );
 
     let a = &files["qc://home/dst/a.txt"];
-    let path = root.join("home/dst/a.txt");
+    let path = root.join(native("home/dst/a.txt"));
     assert_eq!(a.path, path.to_str().unwrap());
     assert_eq!(a.kind, FileKind::File);
     assert_eq!(a.checksum, sha256("a\n"));
@@ -736,14 +751,14 @@ fn records_rewrites() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
-    t.write(root.join("src/b.txt"), "b\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
+    t.write(root.join(native("src/b.txt")), "b\n");
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n";
     t.run(systems, Data::new(None, []));
 
     let before = t.files();
-    let a = root.join("dst/a.txt");
+    let a = root.join(native("dst/a.txt"));
     let uri = a.to_str().unwrap();
     assert_eq!(before[uri].checksum, sha256("one\n"));
 
@@ -751,7 +766,7 @@ fn records_rewrites() {
     t.run(systems, Data::new(None, []));
     assert_eq!(t.files(), before);
 
-    t.write(root.join("src/a.txt"), "two\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
     t.run(systems, Data::new(None, []));
 
@@ -760,7 +775,7 @@ fn records_rewrites() {
     assert_eq!(after[uri].checksum, sha256("two\n"));
     assert!(after[uri].updated >= before[uri].updated);
 
-    let b = root.join("dst/b.txt");
+    let b = root.join(native("dst/b.txt"));
     let b = b.to_str().unwrap();
     assert_eq!(after[b], before[b]);
 }
@@ -770,9 +785,12 @@ fn records_templates() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("hbs/t.txt"), "# quickcfg: name\nhi {{name}}\n");
-    t.write(root.join("jinja/t.txt"), "hi {{ name }}\n");
-    t.mkdir(&root.join("home/.config"));
+    t.write(
+        root.join(native("hbs/t.txt")),
+        "# quickcfg: name\nhi {{name}}\n",
+    );
+    t.write(root.join(native("jinja/t.txt")), "hi {{ name }}\n");
+    t.mkdir(&root.join(native("home/.config")));
 
     let systems = r#"
 [[systems]]
@@ -797,7 +815,7 @@ templates = "jinja"
     assert_eq!(hbs.source.as_deref(), Some("hbs/t.txt"));
     assert_eq!(hbs.system_index, 0);
 
-    let out = root.join("out/t.txt");
+    let out = root.join(native("out/t.txt"));
     let jinja = &recorded[out.to_str().unwrap()];
     assert_eq!(jinja.path, out.to_str().unwrap());
     assert_eq!(jinja.checksum, sha256("hi you\n"));
@@ -826,9 +844,9 @@ fn records_links() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("dots/a"), "a");
-    t.write(root.join("copied/f"), "f");
-    t.symlink("f", &root.join("copied/l"));
+    t.write(root.join(native("dots/a")), "a");
+    t.write(root.join(native("copied/f")), "f");
+    t.symlink("f", &root.join(native("copied/l")));
     t.mkdir(&root.join("home"));
 
     let systems = r#"
@@ -858,7 +876,7 @@ to = "qc://home/copied"
     assert_eq!(a.source.as_deref(), Some("dots/a"));
 
     let c = &files["qc://home/c"];
-    assert_eq!(c.path, root.join("home/c").to_str().unwrap());
+    assert_eq!(c.path, root.join(native("home/c")).to_str().unwrap());
     assert_eq!(c.checksum, sha256("../dots/a"));
     assert_eq!(c.system_index, 1);
     assert_eq!(c.system_id.as_deref(), Some("c"));
@@ -879,11 +897,11 @@ fn check_recorded_and_unmodified() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
     t.run(COPY, Data::new(None, []));
 
-    let a = root.join("dst/a.txt");
-    t.write(root.join("src/a.txt"), "two\n");
+    let a = root.join(native("dst/a.txt"));
+    t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
 
     assert_eq!(t.try_run(&[], COPY, Data::new(None, [])), Ok(String::new()));
@@ -895,13 +913,13 @@ fn check_modified() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
     t.run(COPY, Data::new(None, []));
 
-    let a = root.join("dst/a.txt");
+    let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
-    t.write(root.join("src/a.txt"), "two\n");
-    t.write(root.join("src/b.txt"), "b\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
+    t.write(root.join(native("src/b.txt")), "b\n");
     t.age(&a);
 
     let error = t.try_run(&[], COPY, Data::new(None, [])).unwrap_err();
@@ -915,12 +933,12 @@ fn check_modified() {
 
     // Nothing is applied.
     assert_eq!(t.read(&a), "mine\n");
-    assert!(!t.exists(&root.join("dst/b.txt")));
+    assert!(!t.exists(&root.join(native("dst/b.txt"))));
 
     // Taking the change into the source settles it.
-    t.write(root.join("src/a.txt"), "mine\n");
+    t.write(root.join(native("src/a.txt")), "mine\n");
     assert!(t.try_run(&[], COPY, Data::new(None, [])).is_ok());
-    assert!(t.exists(&root.join("dst/b.txt")));
+    assert!(t.exists(&root.join(native("dst/b.txt"))));
 }
 
 #[test]
@@ -928,12 +946,12 @@ fn check_force() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
     t.run(COPY, Data::new(None, []));
 
-    let a = root.join("dst/a.txt");
+    let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
-    t.write(root.join("src/a.txt"), "two\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
 
     let out = t.try_run(&["--force"], COPY, Data::new(None, [])).unwrap();
@@ -950,15 +968,15 @@ fn check_untracked() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/same.txt"), "same\n");
-    t.write(root.join("dst/same.txt"), "same\n");
-    t.age(&root.join("dst/same.txt"));
-    t.write(root.join("src/other.txt"), "theirs\n");
-    t.write(root.join("dst/other.txt"), "mine\n");
-    t.age(&root.join("dst/other.txt"));
+    t.write(root.join(native("src/same.txt")), "same\n");
+    t.write(root.join(native("dst/same.txt")), "same\n");
+    t.age(&root.join(native("dst/same.txt")));
+    t.write(root.join(native("src/other.txt")), "theirs\n");
+    t.write(root.join(native("dst/other.txt")), "mine\n");
+    t.age(&root.join(native("dst/other.txt")));
 
     let error = t.try_run(&[], COPY, Data::new(None, [])).unwrap_err();
-    let other = root.join("dst/other.txt");
+    let other = root.join(native("dst/other.txt"));
     assert!(
         error.contains(&format!("! untracked   {}", other.display())),
         "{error}"
@@ -967,10 +985,10 @@ fn check_untracked() {
     assert!(t.files().is_empty());
 
     // Identical files are adopted.
-    t.remove_file(&root.join("src/other.txt"));
+    t.remove_file(&root.join(native("src/other.txt")));
     t.run(COPY, Data::new(None, []));
 
-    let same = root.join("dst/same.txt");
+    let same = root.join(native("dst/same.txt"));
     let files = t.files();
     assert_eq!(files[same.to_str().unwrap()].checksum, sha256("same\n"));
     assert!(!files.contains_key(other.to_str().unwrap()));
@@ -981,12 +999,12 @@ fn check_missing() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
     t.run(COPY, Data::new(None, []));
 
-    let a = root.join("dst/a.txt");
+    let a = root.join(native("dst/a.txt"));
     t.remove_file(&a);
-    t.write(root.join("src/a.txt"), "two\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
 
     assert!(t.try_run(&[], COPY, Data::new(None, [])).is_ok());
     assert_eq!(t.read(&a), "two\n");
@@ -997,10 +1015,10 @@ fn check_adopts_unchanged() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
-    t.write(root.join("dst/a.txt"), "one\n");
-    let a = root.join("dst/a.txt");
-    t.sync_mtime(&root.join("src/a.txt"), &a);
+    t.write(root.join(native("src/a.txt")), "one\n");
+    t.write(root.join(native("dst/a.txt")), "one\n");
+    let a = root.join(native("dst/a.txt"));
+    t.sync_mtime(&root.join(native("src/a.txt")), &a);
 
     let p = t.plan_with(&["--plan"], COPY);
     assert_eq!(p.report.systems[0].unchanged, std::slice::from_ref(&a));
@@ -1011,7 +1029,7 @@ fn check_adopts_unchanged() {
     assert_eq!(recorded.source.as_deref(), Some("src/a.txt"));
 
     // Once recorded, a later change to the source goes ahead.
-    t.write(root.join("src/a.txt"), "two\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
     t.run(COPY, Data::new(None, []));
     assert_eq!(t.read(&a), "two\n");
@@ -1022,13 +1040,13 @@ fn check_plan_report() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "one\n");
+    t.write(root.join(native("src/a.txt")), "one\n");
     t.run(COPY, Data::new(None, []));
 
-    let a = root.join("dst/a.txt");
+    let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
-    t.write(root.join("src/a.txt"), "two\n");
-    t.write(root.join("src/b.txt"), "b\n");
+    t.write(root.join(native("src/a.txt")), "two\n");
+    t.write(root.join(native("src/b.txt")), "b\n");
     t.age(&a);
 
     let p = t.plan_with(&["--plan"], COPY);
@@ -1070,13 +1088,13 @@ fn check_links() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("dots/a"), "a");
-    t.write(root.join("dots/b"), "b");
+    t.write(root.join(native("dots/a")), "a");
+    t.write(root.join(native("dots/b")), "b");
     t.mkdir(&root.join("home"));
 
     let link =
         |to: &str| format!("[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"{to}\"\n");
-    let l = root.join("home/l");
+    let l = root.join(native("home/l"));
 
     t.run(&link("dots/a"), Data::new(None, []));
     assert_eq!(t.read_link(&l), Path::new("../dots/a"));
@@ -1109,7 +1127,7 @@ fn check_links() {
     assert_eq!(t.read_link(&l), Path::new("../dots/a"));
 
     // A link not made by qc.
-    let m = root.join("home/m");
+    let m = root.join(native("home/m"));
     t.symlink("elsewhere", &m);
     let systems = "[[systems]]\ntype = \"link\"\npath = \"home/m\"\nlink = \"dots/a\"\n";
     let error = t.try_run(&[], systems, Data::new(None, [])).unwrap_err();
@@ -1139,10 +1157,10 @@ paths = [
     }
 
     fn files(root: &Path) -> (PathBuf, PathBuf) {
-        let config = root.join("home/.config");
+        let config = root.join(native("home/.config"));
         (
-            config.join("environment.d/00-paths.conf"),
-            config.join("plasma-workspace/env/00-paths.sh"),
+            config.join(native("environment.d/00-paths.conf")),
+            config.join(native("plasma-workspace/env/00-paths.sh")),
         )
     }
 
@@ -1164,7 +1182,7 @@ paths = [
 
         let p = t.plan(&["--plan"], &systems(root));
         let (conf, sh) = files(root);
-        let opt = root.join("opt/bin");
+        let opt = root.join(native("opt/bin"));
         let opt = opt.display();
 
         assert_eq!(p.change(&conf).action, Action::Create);
@@ -1180,10 +1198,10 @@ paths = [
         );
 
         // The parent directories are created before the files are written.
-        let env_d = p.unit_for(&root.join("home/.config/environment.d"));
+        let env_d = p.unit_for(&root.join(native("home/.config/environment.d")));
         assert_eq!(p.unit_for(&conf).depends_on, [env_d.id]);
         assert_eq!(
-            p.change(&root.join("home/.config/plasma-workspace/env"))
+            p.change(&root.join(native("home/.config/plasma-workspace/env")))
                 .action,
             Action::Create
         );
@@ -1198,7 +1216,7 @@ paths = [
         let t = Fixture::new();
         let root = t.root();
 
-        t.mkdir(&root.join("home/.cargo/bin"));
+        t.mkdir(&root.join(native("home/.cargo/bin")));
 
         let p = t.plan(&["--plan"], &systems(root));
         let (conf, _) = files(root);
@@ -1220,7 +1238,7 @@ paths = [
         let t = Fixture::new();
         let root = t.root();
 
-        t.mkdir(&root.join("home/.local/bin"));
+        t.mkdir(&root.join(native("home/.local/bin")));
         let (conf, sh) = files(root);
         t.write(&conf, "PATH=$HOME/.local/bin:$PATH\n");
         t.write(&sh, "export PATH=\"$HOME/.cargo/bin:$PATH\"\n");
@@ -1245,7 +1263,7 @@ paths = [
         let t = Fixture::new();
         let root = t.root();
 
-        t.mkdir(&root.join("home/.local/bin"));
+        t.mkdir(&root.join(native("home/.local/bin")));
         t.run(&systems(root), Data::new(None, []));
 
         let recorded = t.files();
@@ -1284,9 +1302,9 @@ fn units_are_tasks() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "a\n");
-    t.write(root.join("src/sub/b.txt"), "b\n");
-    let dst = root.join("home/dst");
+    t.write(root.join(native("src/a.txt")), "a\n");
+    t.write(root.join(native("src/sub/b.txt")), "b\n");
+    let dst = root.join(native("home/dst"));
     t.mkdir(&dst);
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
@@ -1325,8 +1343,8 @@ fn units_are_tasks() {
 
     let blocked = apply.task(format_args!(
         "copy file {} -> {}",
-        src.join("sub/b.txt").display(),
-        dst.join("sub/b.txt").display()
+        src.join(native("sub/b.txt")).display(),
+        dst.join(native("sub/b.txt")).display()
     ));
 
     assert_eq!(
@@ -1341,9 +1359,9 @@ fn units_are_tasks() {
 fn failed_write_is_reported_and_keeps_the_source() {
     let t = Fixture::new();
     let root = t.root();
-    let (src, dst) = (root.join("src"), root.join("home/dst"));
+    let (src, dst) = (root.join("src"), root.join(native("home/dst")));
 
-    t.write(src.join("sub/b.txt"), "b\n");
+    t.write(src.join(native("sub/b.txt")), "b\n");
     t.mkdir(&dst);
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
@@ -1374,14 +1392,14 @@ fn failed_write_is_reported_and_keeps_the_source() {
 
     let copy = apply.task(format_args!(
         "copy file {} -> {}",
-        src.join("sub/b.txt").display(),
-        dst.join("sub/b.txt").display()
+        src.join(native("sub/b.txt")).display(),
+        dst.join(native("sub/b.txt")).display()
     ));
     assert_eq!(copy.outcome(), Outcome::Failed);
     assert_eq!(copy.causes(), ["no storage space"]);
 
     assert!(t.fs.fail(0, 0));
-    assert_eq!(t.read(src.join("sub/b.txt")), "b\n");
+    assert_eq!(t.read(src.join(native("sub/b.txt"))), "b\n");
     assert!(t.is_dir(&dst.join("sub")));
 
     // Only what was written is recorded.
@@ -1394,7 +1412,7 @@ fn failed_write_is_reported_and_keeps_the_source() {
 fn unreadable_source_is_reported_and_not_copied() {
     let t = Fixture::new();
     let root = t.root();
-    let (src, dst) = (root.join("src"), root.join("home/dst"));
+    let (src, dst) = (root.join("src"), root.join(native("home/dst")));
 
     t.write(src.join("a.txt"), "a\n");
     t.mkdir(&dst);

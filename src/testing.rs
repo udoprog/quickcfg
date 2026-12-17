@@ -2,8 +2,14 @@ use crate::error::Result;
 use crate::git::{Divergence, Git, Upstream};
 use fanfare::Scope;
 use fanfare::testing::{Described, DescribedResult};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+
+/// `path`, written with `/`, with the separator of this platform, the way `qc`
+/// builds paths from its parts.
+pub(crate) fn native(path: &str) -> PathBuf {
+    Path::new(path).components().collect()
+}
 
 /// The lines of every list which was printed, each ending in a newline, and
 /// then a `warning:` line for each warning.

@@ -9,11 +9,14 @@ fn uri(path: &Path) -> &str {
 /// Copy `src/a.txt` and `src/sub/b.txt` into `dst`, which qc creates.
 fn setup(t: &Fixture) -> (PathBuf, PathBuf) {
     let root = t.root();
-    t.write(root.join("src/a.txt"), "a\n");
-    t.write(root.join("src/sub/b.txt"), "b\n");
+    t.write(root.join(native("src/a.txt")), "a\n");
+    t.write(root.join(native("src/sub/b.txt")), "b\n");
     t.run(DOTS, Data::new(None, []));
 
-    let (a, b) = (root.join("dst/a.txt"), root.join("dst/sub/b.txt"));
+    let (a, b) = (
+        root.join(native("dst/a.txt")),
+        root.join(native("dst/sub/b.txt")),
+    );
     assert!(t.is_file(&a) && t.is_file(&b));
     (a, b)
 }
@@ -23,9 +26,9 @@ fn removed_at_the_source() {
     let t = Fixture::new();
     let root = t.root();
     let (a, b) = setup(&t);
-    let sub = root.join("dst/sub");
+    let sub = root.join(native("dst/sub"));
 
-    t.remove_dir_all(&root.join("src/sub"));
+    t.remove_dir_all(&root.join(native("src/sub")));
 
     let p = t.plan_with(&["--plan"], DOTS);
     let change = p.change(&b);
@@ -76,7 +79,7 @@ fn removed_at_the_source() {
     // Dropping the system removes everything it wrote.
     t.run("systems = []\n", Data::new(None, []));
     assert!(!t.exists(&root.join("dst")));
-    assert!(t.is_file(&root.join("src/a.txt")));
+    assert!(t.is_file(&root.join(native("src/a.txt"))));
     assert!(t.files().is_empty());
 }
 
@@ -87,7 +90,7 @@ fn removed_by_hand_is_forgotten() {
     let (_, b) = setup(&t);
 
     t.remove_file(&b);
-    t.remove_file(&root.join("src/sub/b.txt"));
+    t.remove_file(&root.join(native("src/sub/b.txt")));
 
     let p = t.plan_with(&["--plan"], DOTS);
     assert!(
@@ -99,7 +102,7 @@ fn removed_by_hand_is_forgotten() {
     t.run(DOTS, Data::new(None, []));
     assert!(!t.files().contains_key(uri(&b)));
     // Still copied from `src/sub`, which is empty.
-    assert!(t.is_dir(&root.join("dst/sub")));
+    assert!(t.is_dir(&root.join(native("dst/sub"))));
 }
 
 #[test]
@@ -109,8 +112,8 @@ fn removing_modified() {
     let (_, b) = setup(&t);
 
     t.write(&b, "mine\n");
-    t.remove_dir_all(&root.join("src/sub"));
-    t.write(root.join("src/c.txt"), "c\n");
+    t.remove_dir_all(&root.join(native("src/sub")));
+    t.write(root.join(native("src/c.txt")), "c\n");
 
     let p = t.plan_with(&["--plan"], DOTS);
     let text = p.text();
@@ -136,14 +139,14 @@ fn removing_modified() {
 
     // Nothing is applied.
     assert_eq!(t.read(&b), "mine\n");
-    assert!(!t.exists(&root.join("dst/c.txt")));
+    assert!(!t.exists(&root.join(native("dst/c.txt"))));
     assert!(t.files().contains_key(uri(&b)));
 
     let out = t.try_run(&["--force"], DOTS, Data::new(None, [])).unwrap();
     assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
     assert!(!t.exists(&b));
-    assert!(!t.exists(&root.join("dst/sub")));
-    assert!(t.is_file(&root.join("dst/c.txt")));
+    assert!(!t.exists(&root.join(native("dst/sub"))));
+    assert!(t.is_file(&root.join(native("dst/c.txt"))));
     assert!(!t.files().contains_key(uri(&b)));
 }
 
@@ -152,10 +155,10 @@ fn directory_with_other_files_is_kept() {
     let t = Fixture::new();
     let root = t.root();
     let (_, b) = setup(&t);
-    let sub = root.join("dst/sub");
+    let sub = root.join(native("dst/sub"));
 
     t.write(sub.join("mine.txt"), "mine\n");
-    t.remove_dir_all(&root.join("src/sub"));
+    t.remove_dir_all(&root.join(native("src/sub")));
 
     let p = t.plan_with(&["--plan"], DOTS);
     assert_eq!(p.change(&b).action, Action::Remove);
@@ -181,11 +184,11 @@ fn removed_links() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("dots/a"), "a");
+    t.write(root.join(native("dots/a")), "a");
     t.mkdir(&root.join("home"));
 
     let link = "[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"dots/a\"\n";
-    let l = root.join("home/l");
+    let l = root.join(native("home/l"));
     t.run(link, Data::new(None, []));
     assert!(t.is_symlink(&l));
 
@@ -198,7 +201,7 @@ fn removed_links() {
 
     t.run("systems = []\n", Data::new(None, []));
     assert!(!t.is_symlink(&l));
-    assert!(t.is_file(&root.join("dots/a")));
+    assert!(t.is_file(&root.join(native("dots/a"))));
     assert!(t.files().is_empty());
 }
 
@@ -207,21 +210,21 @@ fn moved_directory() {
     let t = Fixture::new();
     let root = t.root();
 
-    t.write(root.join("src/a.txt"), "a\n");
-    t.mkdir(&root.join("home/.config"));
-    t.mkdir(&root.join("home/xdg"));
+    t.write(root.join(native("src/a.txt")), "a\n");
+    t.mkdir(&root.join(native("home/.config")));
+    t.mkdir(&root.join(native("home/xdg")));
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://config/app\"\n";
 
     t.run(systems, Data::new(None, []));
-    let old = root.join("home/.config/app/a.txt");
+    let old = root.join(native("home/.config/app/a.txt"));
     assert_eq!(t.files()["qc://config/app/a.txt"].path, uri(&old));
 
     let moved = Dirs {
-        config: root.join("home/xdg"),
+        config: root.join(native("home/xdg")),
         ..t.dirs()
     };
-    let new = root.join("home/xdg/app/a.txt");
+    let new = root.join(native("home/xdg/app/a.txt"));
 
     // Modified at the old path, it stops the move.
     t.write(&old, "mine\n");
@@ -240,14 +243,14 @@ fn moved_directory() {
 
     assert_eq!(t.read(&new), "a\n");
     assert!(!t.exists(&old));
-    assert!(!t.exists(&root.join("home/.config/app")));
-    assert!(t.is_dir(&root.join("home/.config")));
+    assert!(!t.exists(&root.join(native("home/.config/app"))));
+    assert!(t.is_dir(&root.join(native("home/.config"))));
 
     let recorded = t.files();
     assert_eq!(recorded["qc://config/app/a.txt"].path, uri(&new));
     assert_eq!(
         Path::new(&recorded["qc://config/app"].path),
-        root.join("home/xdg/app")
+        root.join(native("home/xdg/app"))
     );
     assert_eq!(recorded.len(), 2);
 }

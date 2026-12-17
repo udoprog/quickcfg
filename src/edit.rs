@@ -354,7 +354,7 @@ mod tests {
     use super::{Commit, Lookup, Sources, command, repo_path, split};
     use crate::error::Result;
     use crate::state::{FileKind, FileRecord};
-    use crate::testing::FakeGit;
+    use crate::testing::{FakeGit, native};
     use crate::{Db, Dirs, DiskState, Timestamp};
     use fanfare::testing::Recorder;
     use std::ffi::OsString;
@@ -460,13 +460,23 @@ mod tests {
         assert_eq!(sources.files, [Path::new("/cfg/quickcfg.toml")]);
         assert_eq!(
             sources.note.unwrap(),
-            "/h/a is written by system #2 (path) without a source file"
+            format!(
+                "{} is written by system #2 (path) without a source file",
+                native("/h/a").display()
+            )
         );
     }
 
     #[test]
     fn only_files_in_the_root_are_opened() {
-        for source in ["home", "/usr/share/a", "../a"] {
+        // An absolute path on Windows needs a drive.
+        let outside = if cfg!(windows) {
+            "C:/usr/share/a"
+        } else {
+            "/usr/share/a"
+        };
+
+        for source in ["home", outside, "../a"] {
             let file = FileRecord {
                 system_id: Some("dots".to_owned()),
                 ..record("/h/a", "link", Some(source))
@@ -484,7 +494,8 @@ mod tests {
     fn unrecorded_path_is_an_error() {
         let files = [("qc://home/a", record("/h/a", "copy-dir", Some("a")))];
         let error = lookup(&files, "b").unwrap_err().to_string();
-        assert!(error.starts_with("/h/b is not managed by qc"), "{error}");
+        let expected = format!("{} is not managed by qc", native("/h/b").display());
+        assert!(error.starts_with(&expected), "{error}");
     }
 
     #[test]

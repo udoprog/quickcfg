@@ -514,7 +514,8 @@ mod tests {
             let uri = dirs.uri(Path::new(path)).unwrap();
             assert_eq!(uri, expected, "{path}");
 
-            if !Path::new(&uri).is_absolute() {
+            // `/etc/a` is not absolute on Windows, which needs a drive.
+            if uri.starts_with("qc://") {
                 assert_eq!(
                     resolve(&uri, Some(dirs)).unwrap(),
                     Some(PathBuf::from(path)),
