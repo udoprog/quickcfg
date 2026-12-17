@@ -113,8 +113,8 @@ diff.
 
 A path is marked `! modified` when the plan would overwrite or remove a file or
 symlink that was changed since `qc` wrote it, and `! untracked` when `qc` did not
-write it and it differs from what `qc` would write. The summary then ends
-with a `conflict:` line counting them:
+write it and it differs from what `qc` would write. A warning after the plan
+counts them:
 
 ```text
 system #0 copy directory from `home` to `qc://home`
@@ -127,13 +127,18 @@ system #0 copy directory from `home` to `qc://home`
       │ +    editor = nvim
 ...
 summary: 1 unit(s) in 1 stage(s); 1 update
-conflict: 1 path(s) marked `!` would be overwritten or removed, so a run stops before changing anything unless `--force` is given
+```
+
+```text
+!   warn 1 path(s) marked `!` would be overwritten or removed
+Hint: a run stops before changing anything unless `--force` is given
 ```
 
 A run checks the same before changing anything: with a conflict it prints
 each path with a diff from what is there (`-`) to what `qc` would write
 (`+`), applies nothing and exits with status 1. Take the change into your
-configuration, or pass `--force` to overwrite or remove it anyway. See [Files changed outside
+configuration, or pass `--force` to overwrite or remove it anyway, which
+warns about how many paths it overwrites. See [Files changed outside
 qc](state.md#files-changed-outside-qc).
 
 Every template is rendered while planning—including files that look up to
@@ -150,8 +155,10 @@ run does.
 
 `--plan-format` picks the output format and implies `--plan`:
 
-* `text`: the human-readable view above. Coloured on a terminal, and plain
-  when piped or when `NO_COLOR` is set.
+* `text`: the human-readable view above, on stdout. Coloured on a terminal,
+  and plain when piped or when `NO_COLOR` is set (see
+  [Environment](cli.md#environment)). Warnings, such as about conflicts or
+  units that can never be scheduled, go to stderr.
 * `json`: the same data as a JSON document, containing `systems`, `stages`
   (with each unit's dependencies, path changes, sizes, modes, checksums and
   old/new contents; a removal's `new` is `null`), `unscheduled`, a `summary`

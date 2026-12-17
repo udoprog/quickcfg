@@ -13,6 +13,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use because::Context as _;
+use fanfare::{List, Scope, Text};
 use nondestructive::{toml, yaml};
 use relative_path::{RelativePath, RelativePathBuf};
 use serde_yaml::{Mapping, Value};
@@ -221,7 +222,10 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
 }
 
 /// Run `qc migrate` in `root`.
-pub fn run(root: &Path, dry_run: bool) -> Result<()> {
+///
+/// Planning prints the files which would be written. Otherwise each file
+/// written is a note.
+pub fn run(scope: &Scope, root: &Path, dry_run: bool) -> Result<()> {
     if !root.is_dir() {
         return Err(Message::MissingRoot(root.to_owned()).into());
     }
@@ -230,30 +234,41 @@ pub fn run(root: &Path, dry_run: bool) -> Result<()> {
     let migration = plan(&disk)?;
 
     for warning in &migration.warnings {
-        eprintln!("warning: {warning}");
+        scope.warning(warning);
     }
 
     if dry_run {
+        let mut list = List::default();
+
         for c in &migration.files {
-            println!("would write {} (from {})", c.to, c.from);
+            list.push(converted(c));
         }
 
+        scope.print(list);
         return Ok(());
     }
 
     apply(&mut disk, &migration)?;
 
     for c in &migration.files {
-        println!("wrote {} (from {})", c.to, c.from);
+        scope.note(format_args!("wrote {} from {}", c.to, c.from));
     }
 
-    println!(
-        "Converted {} file(s) in {}; review and commit the changes.",
+    scope.note(format_args!(
+        "converted {} file(s) in {}",
         migration.files.len(),
         root.display()
-    );
-
+    ));
+    scope.hint("review the changes and commit them");
     Ok(())
+}
+
+/// A file which a migration writes, and the file it is converted from.
+fn converted(c: &Converted) -> Text {
+    Text::new()
+        .path(c.to.as_str())
+        .plain(" ")
+        .muted(format!("from {}", c.from))
 }
 
 /// The existing files the configuration's `hierarchy` can name, with each

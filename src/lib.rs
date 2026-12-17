@@ -140,6 +140,8 @@ mod state;
 pub mod sync;
 pub mod system;
 mod template;
+#[cfg(test)]
+mod testing;
 mod timestamp;
 pub mod unit;
 pub mod verify;

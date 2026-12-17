@@ -10,9 +10,9 @@ use crate::{
     unit::{self, Unit},
 };
 use because::Context as _;
+use fanfare::Scope;
 use serde::Serialize;
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Why a path stops a run.
@@ -70,21 +70,19 @@ pub struct Check {
 }
 
 impl Check {
-    /// Write each conflict with a diff, then fail unless `force`.
-    pub fn guard(
-        &self,
-        force: bool,
-        out: &mut dyn Write,
-        options: &TextOptions,
-    ) -> Result<(), Error> {
+    /// Print each conflict with a diff, then fail unless `force`.
+    pub fn guard(&self, force: bool, scope: &Scope, options: &TextOptions) -> Result<(), Error> {
         if self.conflicts.is_empty() {
             return Ok(());
         }
 
-        super::render::write_conflicts(out, &self.conflicts, force, options)
-            .context(Message::WritingConflicts)?;
+        scope.print(super::render::conflicts(&self.conflicts, options));
 
         if force {
+            scope.warning(format_args!(
+                "overwriting {} path(s) (--force)",
+                self.conflicts.len()
+            ));
             return Ok(());
         }
 

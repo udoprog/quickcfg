@@ -124,7 +124,7 @@ fn removing_modified() {
         "{text}"
     );
     assert!(
-        text.contains("conflict: 1 path(s) marked `!` would be overwritten or removed"),
+        text.contains("warning: 1 path(s) marked `!` would be overwritten or removed"),
         "{text}"
     );
 

@@ -9,17 +9,13 @@ use crate::state::{FileKind, FileRecord, State};
 use crate::system::{self, System};
 use crate::unit::{self, Unit, UnitAllocator};
 use crate::{Config, Db, Dirs, FileSystem, Opts, Timestamp, git, hierarchy, packages};
-use anstyle::{AnsiColor, Style};
 use because::Context as _;
-use fanfare::Scope;
+use fanfare::{List, Scope, Text};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
-
-const PROBLEM: Style = AnsiColor::Red.on_default();
-const BOLD: Style = Style::new().bold();
 
 /// What [run] works with.
 pub struct Verify<'a> {
@@ -29,7 +25,7 @@ pub struct Verify<'a> {
     /// The state database.
     pub db: &'a Db,
     pub opts: &'a Opts,
-    /// Where warnings are reported.
+    /// Where what differs is printed, and warnings are reported.
     pub scope: &'a Scope,
 }
 
@@ -72,11 +68,11 @@ impl fmt::Display for Issue {
     }
 }
 
-/// Write one line to `out` for each recorded path which differs, with a diff
-/// from a changed text file to what would be written to it.
+/// Print a line for each recorded path which differs, with a diff from a
+/// changed text file to what would be written to it.
 ///
 /// Fails if anything differs.
-pub fn run(verify: Verify<'_>, out: &mut dyn Write) -> Result<(), Error> {
+pub fn run(verify: Verify<'_>) -> Result<(), Error> {
     let state = verify.db.load()?;
     let problems = inspect(&state.files, verify.dirs)?;
 
@@ -98,9 +94,15 @@ pub fn run(verify: Verify<'_>, out: &mut dyn Write) -> Result<(), Error> {
         full_diff: verify.opts.full_diff,
     };
 
-    for problem in &problems {
-        write_problem(out, problem, contents, &options)?;
-    }
+    let mut list = List::default();
+
+    let listed = problems
+        .iter()
+        .try_for_each(|problem| push_problem(&mut list, problem, contents, &options));
+
+    // What was listed before a failure is still shown.
+    verify.scope.print(list);
+    listed?;
 
     expected?;
     Err(Message::Differs(problems.len()).into())
@@ -282,20 +284,22 @@ fn expected(
     Ok(out)
 }
 
-fn write_problem(
-    out: &mut dyn Write,
+fn push_problem(
+    list: &mut List,
     problem: &Problem,
     contents: &HashMap<PathBuf, Vec<u8>>,
     options: &TextOptions,
 ) -> Result<(), Error> {
     let Problem { uri, path, issue } = problem;
 
-    writeln!(
-        out,
-        "{BOLD}{uri}{BOLD:#} {}: {PROBLEM}{issue}{PROBLEM:#}",
-        path.display()
-    )
-    .context(Message::WritingProblems)?;
+    list.push(
+        Text::new()
+            .emphasis(uri)
+            .plain(" ")
+            .path(path.display().to_string())
+            .plain(": ")
+            .removed(issue.to_string()),
+    );
 
     if *issue != Issue::Contents {
         return Ok(());
@@ -306,7 +310,8 @@ fn write_problem(
     };
 
     let old = fs::read(path).with_context(|| Message::Reading(path.clone()))?;
-    plan::write_file_diff(out, path, &old, new, options).context(Message::WritingProblems)
+    plan::file_diff(list, path, &old, new, options);
+    Ok(())
 }
 
 #[cfg(test)]

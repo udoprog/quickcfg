@@ -1,5 +1,6 @@
 use super::{Verify, run};
 use crate::state::{FileKind, FileRecord};
+use crate::testing::printed;
 use crate::unit::sha256;
 use crate::{Db, Dirs, DiskState, Opts, Timestamp};
 use clap::Parser;
@@ -77,21 +78,17 @@ impl Fixture {
     fn verify(&self) -> (String, Result<(), String>) {
         let opts = Opts::try_parse_from(["qc", "verify"]).unwrap();
         let dirs = self.dirs();
-        let mut out = Vec::new();
+        let recorder = Recorder::new();
 
-        let result = run(
-            Verify {
-                root: self.dir.path(),
-                dirs: Some(&dirs),
-                db: &self.db,
-                opts: &opts,
-                scope: &Recorder::new(),
-            },
-            &mut out,
-        );
+        let result = run(Verify {
+            root: self.dir.path(),
+            dirs: Some(&dirs),
+            db: &self.db,
+            opts: &opts,
+            scope: &recorder,
+        });
 
-        let out = String::from_utf8(out).unwrap();
-        let out = anstream::adapter::strip_str(&out).to_string();
+        let out = printed(&recorder.end());
         (out, result.map_err(|e| format!("{e:#}")))
     }
 

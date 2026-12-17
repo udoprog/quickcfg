@@ -122,8 +122,9 @@ managers. Of the options below, use it with `--root`, `--full-diff` and
 ## Updating qc
 
 * `--self-update`: replace the running `qc` binary with the latest release on
-  GitHub, then exit without applying any configuration. Prints whether `qc` is
-  already up to date or which versions it updated between. Add `--plan` to
+  GitHub, then exit without applying any configuration. Shows whether `qc` is
+  already up to date, the download as it goes, and which versions it updated
+  between. Add `--plan` to
   check without installing, or `--force` to reinstall even when up to date.
   See [Keeping up to date](updates.md#updating-qc-itself).
 
@@ -161,13 +162,20 @@ and only when all of them succeed are the `.toml` files written and the
 `# quickcfg:` headers, and does not commit anything: review the result with
 `git diff` and commit it yourself.
 
-* `--dry-run`: print the files that would be written without changing
-  anything.
+* `--dry-run`: print the files that would be written, each with the file it
+  is converted from, without changing anything.
+
+Without `--dry-run`, a note names each file as it is written, and any
+comment that could not be kept is a warning.
 
 ## Environment
 
 * `VISUAL`, `EDITOR`: the editor used by `qc edit`.
-* `NO_COLOR`: disables coloured output. Colour is also omitted when stdout is
-  not a terminal; `CLICOLOR_FORCE` turns it back on.
+* `QC_COLOR`: `always`, `never` or `auto` (the default) for coloured output.
+  Colour is decided for stdout and stderr on their own: on `auto` it is used
+  for each that is a terminal, so a plan piped to a file has none while what
+  `qc` shows on the terminal does.
+* `NO_COLOR`: disables coloured output. `CLICOLOR_FORCE` or `FORCE_COLOR`
+  turns it on even without a terminal.
 * `HOME` and the platform's standard config directory variables determine
   where your home directory and default configuration root live.

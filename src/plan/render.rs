@@ -1,10 +1,8 @@
-//! Rendering of a [Report] for people (styled text) and for graphviz (dot).
-//!
-//! Text is always written with ANSI styles; the caller strips them where the
-//! output does not support colour (see [anstream::AutoStream]).
+//! Rendering of a [Report] for people (a list of lines whose parts say what
+//! they mean) and for graphviz (dot).
 
 use super::{Action, Change, Conflict, Content, Report, UnitReport};
-use anstyle::{AnsiColor, Color, Style};
+use fanfare::{List, Meaning, Scope, Text};
 use similar::{ChangeTag, TextDiff};
 use std::io::{self, Write};
 use std::path::Path;
@@ -12,37 +10,24 @@ use std::path::Path;
 /// Number of diff lines shown per file unless full diffs are requested.
 const DIFF_LINES: usize = 40;
 
-const BOLD: Style = Style::new().bold();
-const DIM: Style = Style::new().dimmed();
-const RED: Style = fg(AnsiColor::Red);
-const GREEN: Style = fg(AnsiColor::Green);
-const YELLOW: Style = fg(AnsiColor::Yellow);
-const CYAN: Style = fg(AnsiColor::Cyan);
-const MAGENTA: Style = fg(AnsiColor::Magenta);
-const BLUE: Style = fg(AnsiColor::Blue);
-
-const fn fg(color: AnsiColor) -> Style {
-    Style::new().fg_color(Some(Color::Ansi(color)))
-}
-
-/// Options for [Report::write_text].
+/// Options for [Report::text].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct TextOptions {
     /// Show content diffs in full rather than truncated.
     pub full_diff: bool,
 }
 
-/// The style and marker of an action.
-pub fn action_style(action: Action) -> (Style, char) {
+/// What an action means, and its marker.
+fn action_mark(action: Action) -> (Meaning, char) {
     match action {
-        Action::Create => (GREEN, '+'),
-        Action::Update => (YELLOW, '~'),
-        Action::Touch => (DIM, '.'),
-        Action::Permissions => (MAGENTA, '%'),
-        Action::Link => (CYAN, '>'),
-        Action::Relink => (BLUE, '>'),
-        Action::Remove => (RED, '-'),
-        Action::Unchanged => (DIM, '='),
+        Action::Create => (Meaning::Added, '+'),
+        Action::Update => (Meaning::Emphasis, '~'),
+        Action::Touch => (Meaning::Muted, '.'),
+        Action::Permissions => (Meaning::Emphasis, '%'),
+        Action::Link => (Meaning::Added, '>'),
+        Action::Relink => (Meaning::Emphasis, '>'),
+        Action::Remove => (Meaning::Removed, '-'),
+        Action::Unchanged => (Meaning::Muted, '='),
     }
 }
 
@@ -53,32 +38,62 @@ impl UnitReport {
 }
 
 impl Report {
-    /// Write the report as styled text.
-    pub fn write_text(&self, out: &mut dyn Write, opts: &TextOptions) -> io::Result<()> {
+    /// Print the report, with a warning for what would stop a run.
+    pub fn print(&self, scope: &Scope, opts: &TextOptions) {
+        scope.print(self.text(opts));
+
+        if !self.unscheduled.is_empty() {
+            scope.warning(format_args!(
+                "{} unit(s) can never be scheduled",
+                self.unscheduled.len()
+            ));
+        }
+
+        if !self.conflicts.is_empty() {
+            scope
+                .warning(format_args!(
+                    "{} path(s) marked `!` would be overwritten or removed",
+                    self.conflicts.len()
+                ))
+                .hint("a run stops before changing anything unless `--force` is given");
+        }
+    }
+
+    /// The report as lines for people.
+    pub fn text(&self, opts: &TextOptions) -> List {
+        let mut list = List::default();
+
         for (index, system) in self.systems.iter().enumerate() {
-            write!(out, "{BOLD}system #{index}{BOLD:#} {}", system.description)?;
+            let mut line = Text::new()
+                .emphasis(format!("system #{index}"))
+                .plain(" ")
+                .plain(&system.description);
 
             if let Some(id) = &system.id {
-                write!(out, " {DIM}[id: {id}]{DIM:#}")?;
+                line = line.plain(" ").muted(format!("[id: {id}]"));
             }
 
             if !system.requires.is_empty() {
-                write!(
-                    out,
-                    " {DIM}(requires: {}){DIM:#}",
-                    system.requires.join(", ")
-                )?;
+                line = line
+                    .plain(" ")
+                    .muted(format!("(requires: {})", system.requires.join(", ")));
             }
 
-            writeln!(out)?;
+            list.push(line);
 
             let mut empty = true;
 
             for unit in self.units().filter(|u| u.system == Some(index)) {
                 match &unit.change {
-                    Some(change) => self.write_change(out, unit, change, opts)?,
+                    Some(change) => self.change(&mut list, unit, change, opts),
                     None if !unit.is_system() => {
-                        writeln!(out, "  {BOLD}* {:<11}{BOLD:#} {}", "run", unit.description)?;
+                        list.push(
+                            Text::new()
+                                .plain("  ")
+                                .emphasis(format!("* {:<11}", "run"))
+                                .plain(" ")
+                                .plain(&unit.description),
+                        );
                     }
                     None => continue,
                 }
@@ -87,15 +102,17 @@ impl Report {
             }
 
             if !system.unchanged.is_empty() {
-                let (style, marker) = action_style(Action::Unchanged);
-                writeln!(
-                    out,
-                    "  {style}{marker} {:<11} {} path(s){style:#}",
-                    Action::Unchanged,
-                    system.unchanged.len()
-                )?;
+                let (meaning, marker) = action_mark(Action::Unchanged);
+                list.push(Text::new().plain("  ").mark(
+                    meaning,
+                    format!(
+                        "{marker} {:<11} {} path(s)",
+                        Action::Unchanged,
+                        system.unchanged.len()
+                    ),
+                ));
             } else if empty {
-                writeln!(out, "  {DIM}nothing to do{DIM:#}")?;
+                list.push(Text::new().plain("  ").muted("nothing to do"));
             }
         }
 
@@ -106,50 +123,49 @@ impl Report {
             .peekable();
 
         if removals.peek().is_some() {
-            writeln!(
-                out,
-                "{BOLD}removed{BOLD:#} {DIM}(written by qc, but no longer by any system){DIM:#}"
-            )?;
+            list.push(
+                Text::new()
+                    .emphasis("removed")
+                    .plain(" ")
+                    .muted("(written by qc, but no longer by any system)"),
+            );
 
             for (unit, change) in removals {
-                self.write_change(out, unit, change, opts)?;
+                self.change(&mut list, unit, change, opts);
             }
         }
 
-        writeln!(out)?;
-        self.write_graph(out)?;
-        writeln!(out)?;
-        self.write_summary(out)?;
-        Ok(())
+        list.push("");
+        self.graph(&mut list);
+        list.push("");
+        self.summary(&mut list);
+        list
     }
 
-    fn write_change(
-        &self,
-        out: &mut dyn Write,
-        unit: &UnitReport,
-        change: &Change,
-        opts: &TextOptions,
-    ) -> io::Result<()> {
-        let (style, marker) = action_style(change.action);
-        write!(
-            out,
-            "  {style}{marker} {:<11}{style:#} {}",
-            change.action,
-            change.path.display()
-        )?;
-        write_meta_change(out, change)?;
+    fn change(&self, list: &mut List, unit: &UnitReport, change: &Change, opts: &TextOptions) {
+        let (meaning, marker) = action_mark(change.action);
+
+        let mut line = Text::new()
+            .plain("  ")
+            .mark(meaning, format!("{marker} {:<11}", change.action))
+            .plain(" ")
+            .path(change.path.display().to_string());
+
+        line = meta_change(line, change);
 
         if let Some(c) = self.conflicts.iter().find(|c| c.unit == unit.id) {
-            write!(out, " {RED}! {} ({}){RED:#}", c.reason, c.reason.describe())?;
+            line = line
+                .plain(" ")
+                .removed(format!("! {} ({})", c.reason, c.reason.describe()));
         }
 
-        writeln!(out)?;
-        write_content(out, change, opts)
+        list.push(line);
+        content(list, change, opts);
     }
 
-    /// Write the stages as a tree, each unit with what it waits for.
-    fn write_graph(&self, out: &mut dyn Write) -> io::Result<()> {
-        writeln!(out, "{BOLD}stages{BOLD:#}")?;
+    /// The stages as a tree, each unit with what it waits for.
+    fn graph(&self, list: &mut List) {
+        list.push(Text::new().emphasis("stages"));
 
         let total = self.stages.len();
 
@@ -165,37 +181,37 @@ impl Report {
 
             let count = stage.units.iter().filter(|u| !u.is_system()).count();
 
-            write!(out, "{DIM}{branch}{DIM:#}{BOLD}{index}{BOLD:#} ")?;
+            let line = Text::new()
+                .muted(branch)
+                .emphasis(index.to_string())
+                .plain(" ");
 
-            if count == 0 {
-                writeln!(out, "{DIM}system boundary{DIM:#}")?;
+            list.push(if count == 0 {
+                line.muted("system boundary")
             } else {
-                writeln!(out, "{kind} {DIM}({count} unit(s)){DIM:#}")?;
-            }
+                line.plain(kind)
+                    .plain(" ")
+                    .muted(format!("({count} unit(s))"))
+            });
 
-            self.write_stage_units(out, indent, &stage.units)?;
+            self.stage_units(list, indent, &stage.units);
         }
 
         if !self.unscheduled.is_empty() {
             let (branch, indent) = tree(true);
-            writeln!(out, "{DIM}{branch}{DIM:#}{RED}never scheduled{RED:#}")?;
-            self.write_stage_units(out, indent, &self.unscheduled)?;
+            list.push(Text::new().muted(branch).removed("never scheduled"));
+            self.stage_units(list, indent, &self.unscheduled);
         }
-
-        Ok(())
     }
 
-    fn write_stage_units(
-        &self,
-        out: &mut dyn Write,
-        indent: &str,
-        units: &[UnitReport],
-    ) -> io::Result<()> {
+    fn stage_units(&self, list: &mut List, indent: &str, units: &[UnitReport]) {
         let total = units.len();
 
         for (n, unit) in (1usize..).zip(units) {
             let (branch, _) = tree(n == total);
-            write!(out, "{DIM}{indent}{branch}#{}{DIM:#} ", unit.id)?;
+            let mut line = Text::new()
+                .muted(format!("{indent}{branch}#{}", unit.id))
+                .plain(" ");
 
             if unit.is_system() {
                 let system = unit
@@ -203,19 +219,17 @@ impl Report {
                     .and_then(|s| self.systems.get(s))
                     .map(|s| s.description.as_str())
                     .unwrap_or("?");
-                write!(out, "{DIM}system boundary: {system}{DIM:#}")?;
+                line = line.muted(format!("system boundary: {system}"));
             } else {
                 match &unit.change {
                     Some(change) => {
-                        let (style, _) = action_style(change.action);
-                        write!(
-                            out,
-                            "{style}{}{style:#} {}",
-                            change.action,
-                            change.path.display()
-                        )?;
+                        let (meaning, _) = action_mark(change.action);
+                        line = line
+                            .mark(meaning, change.action.as_str())
+                            .plain(" ")
+                            .path(change.path.display().to_string());
                     }
-                    None => write!(out, "{}", unit.description)?,
+                    None => line = line.plain(&unit.description),
                 }
             }
 
@@ -225,61 +239,37 @@ impl Report {
                     .iter()
                     .map(|id| format!("#{id}"))
                     .collect::<Vec<_>>();
-                write!(out, " {DIM}<- {}{DIM:#}", deps.join(", "))?;
+                line = line.plain(" ").muted(format!("<- {}", deps.join(", ")));
             }
 
             if !unit.missing.is_empty() {
-                write!(
-                    out,
-                    " {RED}(never provided: {}){RED:#}",
-                    unit.missing.join(", ")
-                )?;
+                line = line
+                    .plain(" ")
+                    .removed(format!("(never provided: {})", unit.missing.join(", ")));
             }
 
-            writeln!(out)?;
+            list.push(line);
         }
-
-        Ok(())
     }
 
-    fn write_summary(&self, out: &mut dyn Write) -> io::Result<()> {
+    fn summary(&self, list: &mut List) {
         let units = self.units().filter(|u| !u.is_system()).count();
 
-        write!(
-            out,
-            "{BOLD}summary:{BOLD:#} {units} unit(s) in {} stage(s)",
+        let mut line = Text::new().emphasis("summary:").plain(format!(
+            " {units} unit(s) in {} stage(s)",
             self.stages.len()
-        )?;
+        ));
 
         let mut first = true;
 
         for (action, count) in &self.summary {
-            let (style, _) = action_style(*action);
+            let (meaning, _) = action_mark(*action);
             let sep = if first { "; " } else { ", " };
             first = false;
-            write!(out, "{sep}{style}{count} {action}{style:#}")?;
+            line = line.plain(sep).mark(meaning, format!("{count} {action}"));
         }
 
-        writeln!(out)?;
-
-        if !self.unscheduled.is_empty() {
-            writeln!(
-                out,
-                "{YELLOW}warning:{YELLOW:#} {} unit(s) can never be scheduled",
-                self.unscheduled.len()
-            )?;
-        }
-
-        if !self.conflicts.is_empty() {
-            writeln!(
-                out,
-                "{RED}conflict:{RED:#} {} path(s) marked `!` would be overwritten or removed, \
-                 so a run stops before changing anything unless `--force` is given",
-                self.conflicts.len()
-            )?;
-        }
-
-        Ok(())
+        list.push(line);
     }
 
     /// Write the unit graph in graphviz dot format, one cluster per system.
@@ -374,50 +364,39 @@ fn escape(s: &str) -> String {
     out
 }
 
-/// Write the paths in conflict, each with a diff from what is there to what
-/// would be written.
-pub(super) fn write_conflicts(
-    out: &mut dyn Write,
-    conflicts: &[Conflict],
-    force: bool,
-    opts: &TextOptions,
-) -> io::Result<()> {
-    writeln!(
-        out,
-        "{BOLD}conflicts{BOLD:#} {DIM}(- what is there, + what qc writes){DIM:#}"
-    )?;
+/// The paths in conflict, each with a diff from what is there to what would be
+/// written.
+pub(super) fn conflicts(conflicts: &[Conflict], opts: &TextOptions) -> List {
+    let mut list = List::default();
+
+    list.push(
+        Text::new()
+            .emphasis("conflicts")
+            .plain(" ")
+            .muted("(- what is there, + what qc writes)"),
+    );
 
     for c in conflicts {
-        write!(
-            out,
-            "  {RED}! {:<11}{RED:#} {}",
-            c.reason,
-            c.change.path.display()
-        )?;
-        write_meta_change(out, &c.change)?;
-        writeln!(out, " {DIM}{}{DIM:#}", c.reason.describe())?;
-        write_content(out, &c.change, opts)?;
+        let line = Text::new()
+            .plain("  ")
+            .removed(format!("! {:<11}", c.reason))
+            .plain(" ")
+            .path(c.change.path.display().to_string());
+
+        list.push(
+            meta_change(line, &c.change)
+                .plain(" ")
+                .muted(c.reason.describe()),
+        );
+
+        content(&mut list, &c.change, opts);
     }
 
-    if force {
-        writeln!(
-            out,
-            "{YELLOW}overwriting{YELLOW:#} {} path(s) (--force)",
-            conflicts.len()
-        )?;
-    }
-
-    Ok(())
+    list
 }
 
-/// Write a diff from `old` to `new`, as the contents of the file at `path`.
-pub(crate) fn write_file_diff(
-    out: &mut dyn Write,
-    path: &Path,
-    old: &[u8],
-    new: &[u8],
-    opts: &TextOptions,
-) -> io::Result<()> {
+/// Add a diff from `old` to `new`, as the contents of the file at `path`.
+pub(crate) fn file_diff(list: &mut List, path: &Path, old: &[u8], new: &[u8], opts: &TextOptions) {
     let change = Change {
         path: path.to_owned(),
         action: Action::Update,
@@ -426,7 +405,7 @@ pub(crate) fn write_file_diff(
         content: super::content(Some(old), Some(new)),
     };
 
-    write_content(out, &change, opts)
+    content(list, &change, opts);
 }
 
 /// Characters for a tree branch, and the indentation of its children.
@@ -438,33 +417,36 @@ fn tree(last: bool) -> (&'static str, &'static str) {
     }
 }
 
-fn write_meta_change(out: &mut dyn Write, change: &Change) -> io::Result<()> {
+/// Add how the size, mode or link target of a path changes to `line`.
+fn meta_change(line: Text, change: &Change) -> Text {
     let old = change.old.as_ref();
     let new = change.new.as_ref();
 
     // Removed: what is there.
     if new.is_none() {
         if let Some(link) = old.and_then(|m| m.link.as_ref()) {
-            write!(out, " {DIM}(-> {}){DIM:#}", link.display())?;
-        } else if let Some(size) = old.and_then(|m| m.size) {
-            write!(out, " {DIM}({size} bytes){DIM:#}")?;
+            return line.plain(" ").muted(format!("(-> {})", link.display()));
         }
 
-        return Ok(());
+        if let Some(size) = old.and_then(|m| m.size) {
+            return line.plain(" ").muted(format!("({size} bytes)"));
+        }
+
+        return line;
     }
 
     if let Some(link) = new.and_then(|m| m.link.as_ref()) {
-        match old.and_then(|m| m.link.as_ref()) {
-            Some(old) => write!(
-                out,
-                " {DIM}({} -> {}){DIM:#}",
-                old.display(),
-                link.display()
-            )?,
-            None => write!(out, " {DIM}->{DIM:#} {}", link.display())?,
-        }
-
-        return Ok(());
+        return match old.and_then(|m| m.link.as_ref()) {
+            Some(old) => {
+                line.plain(" ")
+                    .muted(format!("({} -> {})", old.display(), link.display()))
+            }
+            None => line
+                .plain(" ")
+                .muted("->")
+                .plain(" ")
+                .path(link.display().to_string()),
+        };
     }
 
     let mut parts = Vec::new();
@@ -481,41 +463,37 @@ fn write_meta_change(out: &mut dyn Write, change: &Change) -> io::Result<()> {
         _ => {}
     }
 
-    if !parts.is_empty() {
-        write!(out, " {DIM}({}){DIM:#}", parts.join(", "))?;
+    if parts.is_empty() {
+        return line;
     }
 
-    Ok(())
+    line.plain(" ").muted(format!("({})", parts.join(", ")))
 }
 
-/// Write a coloured unified diff of the change's contents, indented under its
-/// path.
-fn write_content(out: &mut dyn Write, change: &Change, opts: &TextOptions) -> io::Result<()> {
+/// Add a unified diff of the change's contents, indented under its path.
+fn content(list: &mut List, change: &Change, opts: &TextOptions) {
     const GUTTER: &str = "      │ ";
 
     let (old, new) = match &change.content {
         Some(Content::Text { old, new }) => (old.as_deref().unwrap_or(""), new.as_str()),
         Some(Content::Binary) if change.action != Action::Touch => {
-            writeln!(
-                out,
-                "{DIM}{GUTTER}{DIM:#}{DIM}binary contents differ{DIM:#}"
-            )?;
-            return Ok(());
+            list.push(Text::new().muted(GUTTER).muted("binary contents differ"));
+            return;
         }
-        _ => return Ok(()),
+        _ => return,
     };
 
     let diff = TextDiff::from_lines(old, new);
     let mut lines = Vec::new();
 
     for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
-        lines.push((CYAN, hunk.header().to_string()));
+        lines.push((Some(Meaning::Muted), hunk.header().to_string()));
 
         for c in hunk.iter_changes() {
-            let (style, sign) = match c.tag() {
-                ChangeTag::Delete => (RED, '-'),
-                ChangeTag::Insert => (GREEN, '+'),
-                ChangeTag::Equal => (DIM, ' '),
+            let (meaning, sign) = match c.tag() {
+                ChangeTag::Delete => (Some(Meaning::Removed), '-'),
+                ChangeTag::Insert => (Some(Meaning::Added), '+'),
+                ChangeTag::Equal => (None, ' '),
             };
 
             let value = c.value();
@@ -525,7 +503,7 @@ fn write_content(out: &mut dyn Write, change: &Change, opts: &TextOptions) -> io
                 line.push_str(" (no newline at end of file)");
             }
 
-            lines.push((style, line));
+            lines.push((meaning, line));
         }
     }
 
@@ -535,18 +513,20 @@ fn write_content(out: &mut dyn Write, change: &Change, opts: &TextOptions) -> io
         DIFF_LINES
     };
 
-    for (style, line) in lines.iter().take(limit) {
-        writeln!(out, "{DIM}{GUTTER}{DIM:#}{style}{line}{style:#}")?;
+    for (meaning, line) in lines.iter().take(limit) {
+        let text = Text::new().muted(GUTTER);
+
+        list.push(match meaning {
+            Some(meaning) => text.mark(*meaning, line),
+            None => text.plain(line),
+        });
     }
 
     let rest = lines.len().saturating_sub(limit);
 
     if rest > 0 {
-        writeln!(
-            out,
-            "{DIM}{GUTTER}... {rest} more line(s), use --full-diff to show them{DIM:#}"
-        )?;
+        list.push(Text::new().muted(format!(
+            "{GUTTER}... {rest} more line(s), use --full-diff to show them"
+        )));
     }
-
-    Ok(())
 }

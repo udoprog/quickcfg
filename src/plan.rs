@@ -32,8 +32,8 @@ mod render;
 
 pub use self::check::{Check, Conflict, Reason};
 pub use self::execute::Execute;
-pub(crate) use self::render::write_file_diff;
-pub use self::render::{TextOptions, action_style};
+pub use self::render::TextOptions;
+pub(crate) use self::render::file_diff;
 
 /// Files larger than this are not read for checksums or content diffs.
 const MAX_CONTENT: u64 = 1 << 20;

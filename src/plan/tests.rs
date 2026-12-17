@@ -1,7 +1,9 @@
 use super::*;
 use crate::state::FileKind;
+use crate::testing::printed;
 use crate::{Config, Db, Dirs};
 use clap::Parser;
+use fanfare::Meaning;
 use fanfare::testing::{Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -132,10 +134,13 @@ fn try_run_in(
     assert!(plan.schedule.unscheduled.is_empty());
 
     let check = plan.check(&data, &state).unwrap();
-    let mut out = Vec::new();
-    let result = check.guard(args.contains(&"--force"), &mut out, &TextOptions::default());
-    let out = String::from_utf8(out).unwrap();
-    let out = anstream::adapter::strip_str(&out).to_string();
+    let recorder = Recorder::new();
+    let result = check.guard(
+        args.contains(&"--force"),
+        &recorder,
+        &TextOptions::default(),
+    );
+    let out = printed(&recorder.end());
 
     if let Err(error) = result {
         return Err(format!("{error:#}\n{out}"));
@@ -192,11 +197,11 @@ fn sha256(content: &str) -> Option<String> {
 }
 
 impl Planned {
+    /// The report as it is printed, with its warnings last.
     fn text(&self, options: TextOptions) -> String {
-        let mut text = Vec::new();
-        self.report.write_text(&mut text, &options).unwrap();
-        let text = String::from_utf8(text).unwrap();
-        anstream::adapter::strip_str(&text).to_string()
+        let recorder = Recorder::new();
+        self.report.print(&recorder, &options);
+        printed(&recorder.end())
     }
 
     fn change(&self, path: &Path) -> &Change {
@@ -340,6 +345,20 @@ fn template_diff() {
 
     let text = p.text(TextOptions::default());
     assert!(text.contains("│ -no\n      │ +yes\n"), "{text}");
+
+    // What the parts mean decides their colour.
+    let recorder = Recorder::new();
+    recorder.print(p.report.text(&TextOptions::default()));
+    let described = recorder.end();
+    let list = described.list();
+    assert!(list.marked(Meaning::Removed).contains(&"-no"));
+    assert!(list.marked(Meaning::Added).contains(&"+yes"));
+    assert!(list.marked(Meaning::Emphasis).contains(&"~ update     "));
+    assert!(
+        list.marked(Meaning::Path)
+            .iter()
+            .any(|p| p.ends_with("t.txt"))
+    );
 }
 
 #[test]
@@ -957,7 +976,7 @@ fn check_plan_report() {
         "{text}"
     );
     assert!(
-        text.contains("conflict: 1 path(s) marked `!` would be overwritten"),
+        text.contains("warning: 1 path(s) marked `!` would be overwritten"),
         "{text}"
     );
 

@@ -286,15 +286,11 @@ pub enum Message {
     RemovingReplaced(PathBuf),
     #[message("missing configuration directory: {0}")]
     MissingRoot(PathBuf),
-    #[message("writing the paths in conflict")]
-    WritingConflicts,
     #[message(
         "{0} path(s) were changed since qc wrote them or were not written by qc, \
          so nothing was applied (use `--force` to overwrite or remove them)"
     )]
     Conflicts(usize),
-    #[message("writing the paths which differ")]
-    WritingProblems,
     #[message("found {0} problem(s) with the files qc has written")]
     Differs(usize),
     #[message("opening state database {0}")]

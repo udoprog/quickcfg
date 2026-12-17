@@ -1,7 +1,7 @@
 use because::Context as _;
 use clap::Parser as _;
 use directories::BaseDirs;
-use fanfare::{App, Flags, Scope};
+use fanfare::{App, Flags, List, Scope};
 
 use quickcfg::{
     Config, Db, Dirs, DiskState, Error, FileSystem, Legacy, Message, State, Timestamp, config,
@@ -19,7 +19,6 @@ use quickcfg::{
 };
 use std::fmt;
 use std::fs;
-use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -94,11 +93,13 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
     }
 
     if opts.self_update {
-        self_update::run(self_update::SelfUpdate {
-            force: opts.force,
-            plan: opts.dry_run(),
-            live: !opts.non_interactive && std::io::stderr().is_terminal(),
-        })?;
+        self_update::run(
+            scope,
+            self_update::SelfUpdate {
+                force: opts.force,
+                plan: opts.dry_run(),
+            },
+        )?;
 
         return Ok(ExitCode::SUCCESS);
     }
@@ -111,16 +112,18 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
     let db_path = state_dir.join("qc.db");
 
     if opts.paths {
-        println!("OS: {}", std::env::consts::OS);
-        println!("Root: {}", root.display());
-        println!("Configuration File: {}", config_path.display());
-        println!("State Database: {}", db_path.display());
-        println!("State Dir: {}", state_dir.display());
+        scope.print(List::new([
+            format!("OS: {}", std::env::consts::OS),
+            format!("Root: {}", root.display()),
+            format!("Configuration File: {}", config_path.display()),
+            format!("State Database: {}", db_path.display()),
+            format!("State Dir: {}", state_dir.display()),
+        ]));
         return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
-        migrate::run(&root, m.dry_run || opts.dry_run())?;
+        migrate::run(scope, &root, m.dry_run || opts.dry_run())?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -138,16 +141,13 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let db = Db::snapshot(&db_path)?;
         let dirs = base_dirs.as_ref().map(Dirs::from);
 
-        verify::run(
-            verify::Verify {
-                root: &root,
-                dirs: dirs.as_ref(),
-                db: &db,
-                opts: &opts,
-                scope,
-            },
-            &mut anstream::AutoStream::auto(io::stdout().lock()),
-        )?;
+        verify::run(verify::Verify {
+            root: &root,
+            dirs: dirs.as_ref(),
+            db: &db,
+            opts: &opts,
+            scope,
+        })?;
 
         return Ok(ExitCode::SUCCESS);
     }
@@ -413,14 +413,14 @@ fn try_apply_config(
     }
 
     if opts.dry_run() {
-        return print_plan(&plan, opts, &data, state);
+        return print_plan(scope, &plan, opts, &data, state);
     }
 
     let check = plan.check(&data, state)?;
 
     check.guard(
         opts.force,
-        &mut anstream::AutoStream::auto(std::io::stderr().lock()),
+        scope,
         &TextOptions {
             full_diff: opts.full_diff,
         },
@@ -441,11 +441,14 @@ fn try_apply_config(
 }
 
 /// Print the plan in the requested format.
-fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Result<(), Error> {
-    use std::io::Write;
-
+fn print_plan(
+    scope: &Scope,
+    plan: &Plan,
+    opts: &Opts,
+    data: &Data,
+    state: &State<'_>,
+) -> Result<(), Error> {
     let report = plan.report(data, state)?;
-    let stdout = std::io::stdout();
 
     match opts.plan_format.unwrap_or_default() {
         PlanFormat::Text => {
@@ -453,18 +456,18 @@ fn print_plan(plan: &Plan, opts: &Opts, data: &Data, state: &State<'_>) -> Resul
                 full_diff: opts.full_diff,
             };
 
-            report
-                .write_text(&mut anstream::AutoStream::auto(stdout.lock()), &options)
-                .context(Message::WritingPlan)?;
+            report.print(scope, &options);
         }
         PlanFormat::Json => {
-            let mut out = stdout.lock();
-            serde_json::to_writer_pretty(&mut out, &report).context(Message::WritingPlan)?;
-            writeln!(out).context(Message::WritingPlan)?;
+            let mut out = serde_json::to_vec_pretty(&report).context(Message::WritingPlan)?;
+            out.push(b'\n');
+            scope.print(fanfare::Data::new(out));
         }
-        PlanFormat::Dot => report
-            .write_dot(&mut stdout.lock())
-            .context(Message::WritingPlan)?,
+        PlanFormat::Dot => {
+            let mut out = Vec::new();
+            report.write_dot(&mut out).context(Message::WritingPlan)?;
+            scope.print(fanfare::Data::new(out));
+        }
     }
 
     Ok(())
