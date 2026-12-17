@@ -1,16 +1,17 @@
 //! Planning the removal of recorded files which the plan no longer writes.
 
 use crate::{
-    FileSystem, UnitAllocator,
+    UnitAllocator,
     error::{Error, Message},
+    file_system,
     state::{FileKind, FileRecord},
     unit::{Dependency, Remove, SystemUnit, UnitId},
 };
 use because::Context as _;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
+use terrarium::{Filesystem, Kind};
 
 /// What to do about recorded files the plan no longer writes.
 #[derive(Default)]
@@ -28,6 +29,7 @@ pub(super) struct Removals {
 /// removed if everything in it is, and is kept while anything produced is
 /// inside of it.
 pub(super) fn plan(
+    fs: &dyn Filesystem,
     files: &BTreeMap<String, FileRecord>,
     produced: &HashSet<PathBuf>,
     uri: impl Fn(&Path) -> Option<String>,
@@ -58,7 +60,7 @@ pub(super) fn plan(
             continue;
         }
 
-        if FileSystem::try_open_meta(path)?.is_none() {
+        if file_system::try_open_meta(fs, path)?.is_none() {
             out.forget.push((key.clone(), file.path.clone()));
             continue;
         }
@@ -74,8 +76,8 @@ pub(super) fn plan(
     for (key, file) in dirs {
         let path = Path::new(&file.path);
 
-        let dependencies = match FileSystem::try_open_meta(path)? {
-            Some(meta) if meta.is_dir() => removed_entries(path, &removed)?,
+        let dependencies = match file_system::try_open_meta(fs, path)? {
+            Some(meta) if meta.kind() == Kind::Dir => removed_entries(fs, path, &removed)?,
             _ => None,
         };
 
@@ -104,13 +106,14 @@ fn remove(allocator: &UnitAllocator, uri: &str, file: &FileRecord) -> SystemUnit
 /// The units removing everything in `dir`, or `None` if something in it is not
 /// removed.
 fn removed_entries(
+    fs: &dyn Filesystem,
     dir: &Path,
     removed: &HashMap<PathBuf, UnitId>,
 ) -> Result<Option<Vec<Dependency>>, Error> {
     let reading = || Message::ReadingDirectory(dir.to_owned());
     let mut dependencies = Vec::new();
 
-    for entry in fs::read_dir(dir).with_context(reading)? {
+    for entry in fs.read_dir(dir).with_context(reading)? {
         let entry = entry.with_context(reading)?;
 
         let Some(id) = removed.get(&entry.path()) else {

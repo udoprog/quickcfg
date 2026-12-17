@@ -56,7 +56,7 @@ impl Link {
             None => return Ok(units),
         };
 
-        let m = FileSystem::try_open_meta(&path)?;
+        let m = file_system.try_open_meta(&path)?;
 
         // try to relativize link.
         let relative = if link.is_absolute() {

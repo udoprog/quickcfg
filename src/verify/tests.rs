@@ -7,6 +7,7 @@ use clap::Parser;
 use fanfare::testing::Recorder;
 use std::fs;
 use std::path::{Path, PathBuf};
+use terrarium::RealFs;
 
 /// A configuration root in a tempdir, with a database in memory.
 struct Fixture {
@@ -81,6 +82,7 @@ impl Fixture {
         let recorder = Recorder::new();
 
         let result = run(Verify {
+            fs: &RealFs,
             root: self.dir.path(),
             dirs: Some(&dirs),
             db: &self.db,

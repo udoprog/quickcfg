@@ -7,6 +7,8 @@ use fanfare::Meaning;
 use fanfare::testing::{DescribedResult, Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::fs;
+use terrarium::RealFs;
 
 #[derive(Deserialize)]
 struct Systems {
@@ -27,7 +29,7 @@ fn try_plan(root: &Path, args: &[&str], systems: &str, data: Data) -> Result<Pla
     let config = Config::default();
     let state = State::new(&config, Timestamp::now());
     let plan = build(root, args, systems, &data, &state)?;
-    let report = plan.report(&data, &state).unwrap();
+    let report = plan.report(&RealFs, &data, &state).unwrap();
     Ok(Planned { plan, report })
 }
 
@@ -53,7 +55,7 @@ fn build_in(
     let facts = Facts::new([]);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system = FileSystem::new(&root.join(".state"), &allocator, data);
+    let file_system = FileSystem::new(&RealFs, &root.join(".state"), &allocator, data);
     let git_system = git::setup().unwrap();
     let systems = toml::from_str::<Systems>(systems).unwrap().systems;
     let systems = systems.iter().collect::<Vec<_>>();
@@ -99,7 +101,7 @@ fn plan_with(root: &Path, args: &[&str], systems: &str, db: &Db) -> Planned {
     let state = db.load().unwrap().into_state(&config, Timestamp::now());
     let data = Data::new(None, []);
     let plan = build(root, args, systems, &data, &state).unwrap();
-    let report = plan.report(&data, &state).unwrap();
+    let report = plan.report(&RealFs, &data, &state).unwrap();
     Planned { plan, report }
 }
 
@@ -133,7 +135,7 @@ fn try_run_in(
     let plan = build_in(root, dirs, args, systems, &data, &state).unwrap();
     assert!(plan.schedule.unscheduled.is_empty());
 
-    let check = plan.check(&data, &state).unwrap();
+    let check = plan.check(&RealFs, &data, &state).unwrap();
     let recorder = Recorder::new();
     let result = check.guard(args.contains(&"--force"), &recorder);
     let out = printed(&recorder.end());
@@ -170,6 +172,7 @@ fn execute(
     let now = state.now;
 
     plan.execute(Execute {
+        fs: &RealFs,
         pool: &pool,
         config,
         now,

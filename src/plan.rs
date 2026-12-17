@@ -7,7 +7,7 @@
 use crate::{
     Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e,
     error::{Error, Message},
-    git,
+    file_system, git,
     hierarchy::HashTable,
     os, packages,
     stage::{self, Schedule},
@@ -21,9 +21,9 @@ use relative_path::RelativePathBuf;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use terrarium::Filesystem;
 
 mod check;
 mod execute;
@@ -233,6 +233,7 @@ impl Plan {
                 .collect::<HashSet<_>>();
 
             remove::plan(
+                input.file_system.fs(),
                 &input.state.files,
                 &produced,
                 |path| uri(path, input.dirs),
@@ -263,7 +264,12 @@ impl Plan {
 
     /// Describe what the plan would do, inspecting the filesystem without
     /// changing it.
-    pub fn report(&self, data: &Data, state: &State<'_>) -> Result<Report, Error> {
+    pub fn report(
+        &self,
+        fs: &dyn Filesystem,
+        data: &Data,
+        state: &State<'_>,
+    ) -> Result<Report, Error> {
         let mut providers = HashMap::<Dependency, BTreeSet<UnitId>>::new();
 
         for unit in self.units() {
@@ -296,7 +302,7 @@ impl Plan {
                 thread_local: unit.thread_local,
                 depends_on: depends_on.into_iter().collect(),
                 missing,
-                change: describe_change(unit.unit(), data, state)?,
+                change: describe_change(fs, unit.unit(), data, state)?,
             })
         };
 
@@ -344,7 +350,7 @@ impl Plan {
             summary.insert(Action::Unchanged, unchanged);
         }
 
-        let conflicts = self.check(data, state)?.conflicts;
+        let conflicts = self.check(fs, data, state)?.conflicts;
 
         Ok(Report {
             systems,
@@ -564,19 +570,24 @@ impl Report {
 }
 
 /// Describe what the given unit does to the filesystem, if anything.
-fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option<Change>, Error> {
+fn describe_change(
+    fs: &dyn Filesystem,
+    unit: &Unit,
+    data: &Data,
+    state: &State<'_>,
+) -> Result<Option<Change>, Error> {
     let change = match unit {
         Unit::CopyFile(u) => {
-            let (new, new_bytes) = inspect_source(&u.from)?;
-            let (old, old_bytes) = inspect(&u.to)?;
+            let (new, new_bytes) = inspect_source(fs, &u.from)?;
+            let (old, old_bytes) = inspect(fs, &u.to)?;
             let action = content_action(old.as_ref(), &new);
             let content = content(old_bytes.as_deref(), new_bytes.as_deref());
             file_change(&u.to, action, old, new, content)
         }
         Unit::CopyTemplate(u) => {
-            let (source, _) = inspect_source(&u.from)?;
-            let (old, old_bytes) = inspect(&u.to)?;
-            let (template, values) = unit::CopyTemplate::load(&u.from, data)?;
+            let (source, _) = inspect_source(fs, &u.from)?;
+            let (old, old_bytes) = inspect(fs, &u.to)?;
+            let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
 
             if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {
                 let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
@@ -599,8 +610,8 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             file_change(&u.to, action, old, new, content)
         }
         Unit::WriteTemplate(u) => {
-            let (source, _) = inspect_source(&u.from)?;
-            let (old, old_bytes) = inspect(&u.to)?;
+            let (source, _) = inspect_source(fs, &u.from)?;
+            let (old, old_bytes) = inspect(fs, &u.to)?;
 
             let new = Meta {
                 kind: Kind::File,
@@ -615,7 +626,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             file_change(&u.to, action, old, new, content)
         }
         Unit::WriteFile(u) => {
-            let (old, old_bytes) = inspect(&u.to)?;
+            let (old, old_bytes) = inspect(fs, &u.to)?;
 
             let new = Meta {
                 kind: Kind::File,
@@ -630,14 +641,14 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             file_change(&u.to, action, old, new, content)
         }
         Unit::CopyPermissions(u) => {
-            let (source, _) = inspect_source(&u.from)?;
-            let (old, _) = inspect(&u.to)?;
+            let (source, _) = inspect_source(fs, &u.from)?;
+            let (old, _) = inspect(fs, &u.to)?;
             let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
             new.mode = source.mode;
             file_change(&u.to, Action::Permissions, old, new, None)
         }
         Unit::Symlink(u) => {
-            let (old, _) = inspect(&u.path)?;
+            let (old, _) = inspect(fs, &u.path)?;
             let mut new = Meta::new(Kind::Symlink);
             new.link = Some(u.link.clone());
             let action = if u.remove {
@@ -649,7 +660,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
         }
         Unit::Remove(u) => {
             let path = u.path();
-            let (old, old_bytes) = inspect(path)?;
+            let (old, old_bytes) = inspect(fs, path)?;
             let content = old_bytes.and_then(|old| content(Some(&old), Some(&[])));
 
             Change {
@@ -668,7 +679,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             content: None,
         },
         Unit::Download(u) => {
-            let (old, _) = inspect(&u.path)?;
+            let (old, _) = inspect(fs, &u.path)?;
 
             let action = match &old {
                 Some(m) if m.kind == Kind::File => Action::Unchanged,
@@ -678,7 +689,7 @@ fn describe_change(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option
             file_change(&u.path, action, old, Meta::new(Kind::File), None)
         }
         Unit::AddMode(u) => {
-            let (old, _) = inspect(&u.path)?;
+            let (old, _) = inspect(fs, &u.path)?;
             let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
 
             if let Some(mode) = new.mode {
@@ -753,21 +764,16 @@ fn checksum(bytes: &[u8]) -> String {
 
 /// Inspect a path without following symlinks, reading the contents of small
 /// regular files.
-fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
-    let Some(m) = FileSystem::try_open_meta(path)? else {
+fn inspect(fs: &dyn Filesystem, path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
+    let Some(m) = file_system::try_open_meta(fs, path)? else {
         return Ok((None, None));
     };
 
-    let ty = m.file_type();
-
-    let kind = if ty.is_symlink() {
-        Kind::Symlink
-    } else if ty.is_dir() {
-        Kind::Dir
-    } else if ty.is_file() {
-        Kind::File
-    } else {
-        Kind::Other
+    let kind = match m.kind() {
+        terrarium::Kind::Symlink => Kind::Symlink,
+        terrarium::Kind::Dir => Kind::Dir,
+        terrarium::Kind::File => Kind::File,
+        _ => Kind::Other,
     };
 
     let mut meta = Meta::new(kind);
@@ -777,15 +783,19 @@ fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
 
     match kind {
         Kind::Symlink => {
-            meta.link =
-                Some(fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?);
+            meta.link = Some(
+                fs.read_link(path)
+                    .with_context(|| Message::ReadingLink(path.to_owned()))?,
+            );
             meta.mode = None;
         }
         Kind::File => {
             meta.size = Some(m.len());
 
             if m.len() <= MAX_CONTENT {
-                let content = fs::read(path).with_context(|| Message::Reading(path.to_owned()))?;
+                let content = fs
+                    .read(path)
+                    .with_context(|| Message::Reading(path.to_owned()))?;
                 meta.checksum = Some(checksum(&content));
                 bytes = Some(content);
             }
@@ -796,8 +806,8 @@ fn inspect(path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
     Ok((Some(meta), bytes))
 }
 
-fn inspect_source(path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
-    match inspect(path)? {
+fn inspect_source(fs: &dyn Filesystem, path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
+    match inspect(fs, path)? {
         (Some(meta), bytes) => Ok((meta, bytes)),
         (None, _) => Err(Message::MissingSource(path.to_owned()).into()),
     }

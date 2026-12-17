@@ -13,7 +13,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
+use terrarium::{Filesystem, Kind, Metadata, OpenOptions};
 
 /// Synchronized bits of FileSystem.
 #[derive(Default)]
@@ -25,6 +26,7 @@ pub struct FileSystemInner {
 
 /// Helper and tracker of any filesystem modifications.
 pub struct FileSystem<'a> {
+    fs: &'a dyn Filesystem,
     state_dir: PathBuf,
     allocator: &'a UnitAllocator,
     data: &'a Data,
@@ -52,14 +54,25 @@ macro_rules! dependency {
 
 impl<'a> FileSystem<'a> {
     /// Create new, thread-safe file utilities.
-    pub fn new(state_dir: &Path, allocator: &'a UnitAllocator, data: &'a Data) -> FileSystem<'a> {
+    pub fn new(
+        fs: &'a dyn Filesystem,
+        state_dir: &Path,
+        allocator: &'a UnitAllocator,
+        data: &'a Data,
+    ) -> FileSystem<'a> {
         FileSystem {
+            fs,
             state_dir: state_dir.to_owned(),
             allocator,
             data,
             ignore_modified: false,
             inner: Mutex::new(FileSystemInner::default()),
         }
+    }
+
+    /// The filesystem files are planned against.
+    pub fn fs(&self) -> &'a dyn Filesystem {
+        self.fs
     }
 
     /// Plan copying every file, even those which look up to date.
@@ -96,18 +109,18 @@ impl<'a> FileSystem<'a> {
         from: &Path,
         path: &Path,
         link: PathBuf,
-        meta: Option<&fs::Metadata>,
+        meta: Option<&Metadata>,
     ) -> Result<Option<SystemUnit>, Error> {
         let remove = match meta {
             Some(meta) => {
-                let ty = meta.file_type();
-
-                if !ty.is_symlink() {
+                if meta.kind() != Kind::Symlink {
                     return Err(Message::NotASymlink(path.to_owned()).into());
                 }
 
-                let actual_link =
-                    fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?;
+                let actual_link = self
+                    .fs
+                    .read_link(path)
+                    .with_context(|| Message::ReadingLink(path.to_owned()))?;
 
                 if actual_link == link {
                     return Ok(None);
@@ -126,7 +139,7 @@ impl<'a> FileSystem<'a> {
         });
 
         if let Some(parent) = path.parent()
-            && !parent.is_dir()
+            && !self.is_dir(parent)
         {
             unit.dependencies.push(self.dir_dependency(parent)?);
         }
@@ -144,15 +157,15 @@ impl<'a> FileSystem<'a> {
     pub fn copy_file(
         &self,
         from: &Path,
-        from_meta: fs::Metadata,
+        from_meta: &Metadata,
         to: &Path,
-        to_meta: Option<&fs::Metadata>,
+        to_meta: Option<&Metadata>,
         template: bool,
     ) -> Result<Option<SystemUnit>, Error> {
-        let from_modified = match self.should_copy_file(&from_meta, to, to_meta, template)? {
+        let from_modified = match self.should_copy_file(from_meta, to, to_meta, template)? {
             Some(modified) => modified,
             // The contents are up to date, but the permissions might still have drifted.
-            None => return self.copy_permissions(from, &from_meta, to, to_meta),
+            None => return self.copy_permissions(from, from_meta, to, to_meta),
         };
 
         let mut unit = if template {
@@ -172,7 +185,7 @@ impl<'a> FileSystem<'a> {
         };
 
         if let Some(parent) = to.parent()
-            && !parent.is_dir()
+            && !self.is_dir(parent)
         {
             unit.dependencies.push(self.dir_dependency(parent)?);
         }
@@ -186,17 +199,20 @@ impl<'a> FileSystem<'a> {
     pub fn write_template(
         &self,
         from: &Path,
-        from_meta: &fs::Metadata,
+        from_meta: &Metadata,
         to: &Path,
-        to_meta: Option<&fs::Metadata>,
+        to_meta: Option<&Metadata>,
         content: Vec<u8>,
     ) -> Result<Option<SystemUnit>, Error> {
         if let Some(to_meta) = to_meta {
-            if !to_meta.is_file() {
+            if to_meta.kind() != Kind::File {
                 return Err(Message::NotAFile(to.to_owned()).into());
             }
 
-            let existing = fs::read(to).with_context(|| Message::Reading(to.to_owned()))?;
+            let existing = self
+                .fs
+                .read(to)
+                .with_context(|| Message::Reading(to.to_owned()))?;
 
             if existing == content {
                 return self.copy_permissions(from, from_meta, to, Some(to_meta));
@@ -210,7 +226,7 @@ impl<'a> FileSystem<'a> {
         });
 
         if let Some(parent) = to.parent()
-            && !parent.is_dir()
+            && !self.is_dir(parent)
         {
             unit.dependencies.push(self.dir_dependency(parent)?);
         }
@@ -222,12 +238,15 @@ impl<'a> FileSystem<'a> {
     /// Set up writing generated contents to a file, creating its parent
     /// directories as needed, unless it already has the same contents.
     pub fn write_file(&self, to: &Path, content: Vec<u8>) -> Result<Vec<SystemUnit>, Error> {
-        if let Some(to_meta) = Self::try_open_meta(to)? {
-            if !to_meta.is_file() {
+        if let Some(to_meta) = self.try_open_meta(to)? {
+            if to_meta.kind() != Kind::File {
                 return Err(Message::NotAFile(to.to_owned()).into());
             }
 
-            let existing = fs::read(to).with_context(|| Message::Reading(to.to_owned()))?;
+            let existing = self
+                .fs
+                .read(to)
+                .with_context(|| Message::Reading(to.to_owned()))?;
 
             if existing == content {
                 return Ok(Vec::new());
@@ -242,7 +261,7 @@ impl<'a> FileSystem<'a> {
         });
 
         if let Some(parent) = to.parent()
-            && !parent.is_dir()
+            && !self.is_dir(parent)
         {
             units.extend(self.create_dir_all(parent)?);
             unit.dependencies.push(self.dir_dependency(parent)?);
@@ -258,9 +277,9 @@ impl<'a> FileSystem<'a> {
     fn copy_permissions(
         &self,
         from: &Path,
-        from_meta: &fs::Metadata,
+        from_meta: &Metadata,
         to: &Path,
-        to_meta: Option<&fs::Metadata>,
+        to_meta: Option<&Metadata>,
     ) -> Result<Option<SystemUnit>, Error> {
         // A missing destination is always copied wholesale.
         let Some(to_meta) = to_meta else {
@@ -290,7 +309,7 @@ impl<'a> FileSystem<'a> {
                 return Ok(vec![]);
             }
 
-            if dir.is_dir() {
+            if self.is_dir(dir) {
                 return Ok(vec![]);
             }
 
@@ -301,7 +320,7 @@ impl<'a> FileSystem<'a> {
 
             // Build up collection to create until we have found what we wanted.
             while let Some(parent) = c.parent() {
-                if parent.is_dir() {
+                if self.is_dir(parent) {
                     break;
                 }
 
@@ -356,26 +375,23 @@ impl<'a> FileSystem<'a> {
     /// Try to open metadata, unless the file does not exist.
     ///
     /// If the file does not exist, returns `None`.
-    pub fn try_open_meta(p: &Path) -> Result<Option<fs::Metadata>, Error> {
-        match p.symlink_metadata() {
-            Ok(m) => Ok(Some(m)),
-            Err(e) => match e.kind() {
-                io::ErrorKind::NotFound => Ok(None),
-                _ => Err(e).with_context(|| Message::ReadingMetadata(p.to_owned())),
-            },
-        }
+    pub fn try_open_meta(&self, p: &Path) -> Result<Option<Metadata>, Error> {
+        try_open_meta(self.fs, p)
+    }
+
+    /// Whether `path` is a directory, following symlinks.
+    pub(crate) fn is_dir(&self, path: &Path) -> bool {
+        self.fs.metadata(path).is_ok_and(|m| m.kind() == Kind::Dir)
     }
 
     /// Test if we should create the destination directory.
-    pub fn should_create_dir(path: &Path, meta: Option<&fs::Metadata>) -> Result<bool, Error> {
+    pub fn should_create_dir(path: &Path, meta: Option<&Metadata>) -> Result<bool, Error> {
         let meta = match meta {
             Some(meta) => meta,
             None => return Ok(true),
         };
 
-        let ty = meta.file_type();
-
-        if !ty.is_dir() {
+        if meta.kind() != Kind::Dir {
             return Err(Message::NotADirectory(path.to_owned()).into());
         }
 
@@ -460,27 +476,25 @@ impl<'a> FileSystem<'a> {
     /// * The destination file has a modified timestamp less than the source file.
     fn should_copy_file(
         &self,
-        from: &fs::Metadata,
+        from: &Metadata,
         to: &Path,
-        to_meta: Option<&fs::Metadata>,
+        to_meta: Option<&Metadata>,
         template: bool,
     ) -> Result<Option<SystemTime>, Error> {
-        let from_modified = from
-            .modified()
-            .with_context(|| Message::ComparingModified(to.to_owned()))?;
+        let from_modified =
+            modified(from).with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let to_meta = match to_meta {
             Some(to_meta) => to_meta,
             None => return Ok(Some(from_modified)),
         };
 
-        if !to_meta.is_file() {
+        if to_meta.kind() != Kind::File {
             return Err(Message::NotAFile(to.to_owned()).into());
         }
 
-        let to_modified = to_meta
-            .modified()
-            .with_context(|| Message::ComparingModified(to.to_owned()))?;
+        let to_modified =
+            modified(to_meta).with_context(|| Message::ComparingModified(to.to_owned()))?;
 
         let modified = if template {
             // use the modification time of the hierarchy if modified more recently.
@@ -498,4 +512,52 @@ impl<'a> FileSystem<'a> {
 
         Ok(None)
     }
+}
+
+/// Read the metadata of `path` without following a symlink there, or `None`
+/// if nothing is there.
+pub(crate) fn try_open_meta(fs: &dyn Filesystem, path: &Path) -> Result<Option<Metadata>, Error> {
+    match fs.symlink_metadata(path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) => match e.kind() {
+            io::ErrorKind::NotFound => Ok(None),
+            _ => Err(e).with_context(|| Message::ReadingMetadata(path.to_owned())),
+        },
+    }
+}
+
+/// When the contents of a file were last modified, or `None` if that is not a
+/// time which can be represented.
+fn modified(meta: &Metadata) -> Option<SystemTime> {
+    let nanos = meta.modified();
+    let since = Duration::from_nanos(nanos.unsigned_abs());
+
+    if nanos < 0 {
+        SystemTime::UNIX_EPOCH.checked_sub(since)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_add(since)
+    }
+}
+
+/// Write `contents` to `path`, replacing what a file there has, like
+/// [`std::fs::write`].
+pub(crate) fn write(fs: &dyn Filesystem, path: &Path, contents: &[u8]) -> io::Result<()> {
+    use std::io::Write as _;
+
+    fs.open_with(path, &write_options())?.write_all(contents)
+}
+
+/// Copy the contents of `from` to `to`, replacing what a file there has, like
+/// [`std::fs::copy`] without the permissions.
+pub(crate) fn copy(fs: &dyn Filesystem, from: &Path, to: &Path) -> io::Result<()> {
+    let mut from = fs.open(from)?;
+    let mut to = fs.open_with(to, &write_options())?;
+    io::copy(&mut from, &mut to)?;
+    Ok(())
+}
+
+fn write_options() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    options
 }

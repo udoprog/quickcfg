@@ -8,6 +8,7 @@ use crate::{
 };
 use because::Context as _;
 use std::fmt;
+use terrarium::Kind;
 
 system_struct! {
     #[doc = "Recursively creates directories and copies files."]
@@ -69,14 +70,15 @@ impl LinkDir {
                         })?,
                 );
 
-            let from = from_path
-                .symlink_metadata()
+            let from = file_system
+                .fs()
+                .symlink_metadata(from_path)
                 .with_context(|| Message::ReadingMetadata(from_path.to_owned()))?;
-            let to = FileSystem::try_open_meta(&to_path)?;
+            let to = file_system.try_open_meta(&to_path)?;
 
-            let source_type = from.file_type();
+            let source_type = from.kind();
 
-            if source_type.is_dir() {
+            if source_type == Kind::Dir {
                 if FileSystem::should_create_dir(&to_path, to.as_ref())? {
                     units.extend(file_system.create_dir_all(&to_path)?);
                 } else {

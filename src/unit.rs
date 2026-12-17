@@ -3,6 +3,7 @@
 use crate::{
     FileSystem, Timestamp,
     error::{Error, Message},
+    file_system,
     git::GitSystem,
     hierarchy::{Data, HashTable, Table},
     os, packages,
@@ -17,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
+use terrarium::{DirBuilder, Filesystem, Kind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dependency {
@@ -52,6 +54,8 @@ impl UnitAllocator {
 
 /// All inputs for a system.
 pub struct UnitInput<'a, 's> {
+    /// The filesystem files are written to.
+    pub fs: &'a dyn Filesystem,
     /// Primary package manager.
     pub packages: &'a packages::Provider,
     /// Data loaded from the hierarchy.
@@ -204,6 +208,7 @@ impl SystemUnit {
     /// Apply the unit of work, recording what it wrote.
     pub fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let UnitInput {
+            fs,
             packages,
             data,
             read_state,
@@ -214,6 +219,7 @@ impl SystemUnit {
         } = input;
 
         let written = self.unit.apply(UnitInput {
+            fs,
             packages,
             data,
             read_state,
@@ -226,7 +232,7 @@ impl SystemUnit {
         if let Some((uri, file)) = self.record.as_deref().filter(|_| written) {
             let path = Path::new(&file.path);
 
-            let checksum = checksum(file.kind, path)
+            let checksum = checksum(fs, file.kind, path)
                 .with_context(|| Message::Checksumming(path.to_owned()))?;
 
             let file = FileRecord {
@@ -243,10 +249,14 @@ impl SystemUnit {
 }
 
 /// The SHA-256 in hex of the contents of a file or the target of a symlink.
-pub(crate) fn checksum(kind: FileKind, path: &Path) -> std::io::Result<Option<String>> {
+pub(crate) fn checksum(
+    fs: &dyn Filesystem,
+    kind: FileKind,
+    path: &Path,
+) -> std::io::Result<Option<String>> {
     let checksum = match kind {
-        FileKind::File => sha256(&std::fs::read(path)?),
-        FileKind::Symlink => sha256(std::fs::read_link(path)?.as_os_str().as_encoded_bytes()),
+        FileKind::File => sha256(&fs.read(path)?),
+        FileKind::Symlink => sha256(fs.read_link(path)?.as_os_str().as_encoded_bytes()),
         FileKind::Directory => return Ok(None),
     };
 
@@ -335,11 +345,13 @@ impl fmt::Display for CreateDir {
 }
 
 impl CreateDir {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        use std::fs;
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let CreateDir(dir) = self;
         log::debug!("creating dir: {}", dir.display());
-        fs::create_dir(dir).with_context(|| Message::CreatingDirectory(dir.clone()))?;
+        input
+            .fs
+            .create_dir_with(dir, &DirBuilder::new())
+            .with_context(|| Message::CreatingDirectory(dir.clone()))?;
         Ok(())
     }
 }
@@ -366,18 +378,19 @@ impl Remove {
     }
 
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
-        use std::{fs, io};
+        use std::io;
 
+        let fs = input.fs;
         let path = self.path();
         log::debug!("removing {}", path.display());
 
         let result = match self.file.kind {
-            FileKind::Directory => fs::remove_dir(path),
-            FileKind::File | FileKind::Symlink => match FileSystem::try_open_meta(path)? {
-                Some(meta) if meta.is_dir() => {
+            FileKind::Directory => fs.remove_dir(path),
+            FileKind::File | FileKind::Symlink => match file_system::try_open_meta(fs, path)? {
+                Some(meta) if meta.kind() == Kind::Dir => {
                     return Err(Message::NotAFile(path.to_owned()).into());
                 }
-                _ => fs::remove_file(path),
+                _ => fs.remove_file(path),
             },
         };
 
@@ -436,9 +449,7 @@ impl fmt::Display for CopyFile {
 }
 
 impl CopyFile {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        use std::fs;
-
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let CopyFile {
             ref from,
             ref from_modified,
@@ -447,11 +458,11 @@ impl CopyFile {
         } = *self;
 
         log::debug!("{} -> {}", from.display(), to.display());
-        // NB: copies the permission bits along with the contents.
-        fs::copy(from, to).with_context(|| Message::Copying {
+        file_system::copy(input.fs, from, to).with_context(|| Message::Copying {
             from: from.clone(),
             to: to.clone(),
         })?;
+        os::copy_permissions(input.fs, from, to)?;
         // make sure timestamp is in sync.
         FileSystem::touch(to, from_modified)
     }
@@ -499,9 +510,14 @@ impl CopyTemplate {
     }
 
     /// Read the template source and the hierarchy data it asks for.
-    pub(crate) fn load(from: &Path, data: &Data) -> Result<(String, Table), Error> {
-        let content =
-            std::fs::read_to_string(from).with_context(|| Message::Reading(from.to_owned()))?;
+    pub(crate) fn load(
+        fs: &dyn Filesystem,
+        from: &Path,
+        data: &Data,
+    ) -> Result<(String, Table), Error> {
+        let content = fs
+            .read_to_string(from)
+            .with_context(|| Message::Reading(from.to_owned()))?;
 
         let data = data
             .load_from_spec(&content)
@@ -550,8 +566,8 @@ impl CopyTemplate {
     }
 
     /// Load and render the template at `from`, failing if it cannot be.
-    pub(crate) fn check(from: &Path, data: &Data) -> Result<(), Error> {
-        let (content, values) = Self::load(from, data)?;
+    pub(crate) fn check(fs: &dyn Filesystem, from: &Path, data: &Data) -> Result<(), Error> {
+        let (content, values) = Self::load(fs, from, data)?;
         Self::render(from, &content, &values)?;
         Ok(())
     }
@@ -559,9 +575,6 @@ impl CopyTemplate {
     /// Returns `false` if the template would render the same, and the
     /// destination is only touched.
     fn apply(&self, input: UnitInput) -> Result<bool, Error> {
-        use std::fs::File;
-        use std::io::Write;
-
         let CopyTemplate {
             ref from,
             ref from_modified,
@@ -570,6 +583,7 @@ impl CopyTemplate {
         } = *self;
 
         let UnitInput {
+            fs,
             data,
             read_state,
             state,
@@ -578,7 +592,7 @@ impl CopyTemplate {
 
         // Reading the template up front tells us which hierarchy variables it
         // uses, and so whether rendering can be skipped.
-        let (content, data) = Self::load(from, data)?;
+        let (content, data) = Self::load(fs, from, data)?;
 
         let id = self.id();
         let hash = (HashTable(&data), &content);
@@ -587,7 +601,7 @@ impl CopyTemplate {
             // Nothing about the template would change, only update the modified time of the file.
             log::debug!("touching {}", to.display());
             // permissions might still have drifted, so re-sync them.
-            os::copy_permissions(from, to)?;
+            os::copy_permissions(fs, from, to)?;
             FileSystem::touch(to, from_modified)?;
             return Ok(false);
         }
@@ -595,10 +609,8 @@ impl CopyTemplate {
         let out = Self::render(from, &content, &data)?;
 
         log::debug!("{} -> {} (template)", from.display(), to.display());
-        File::create(to)
-            .and_then(|mut file| file.write_all(&out))
-            .with_context(|| Message::Writing(to.clone()))?;
-        os::copy_permissions(from, to)?;
+        file_system::write(fs, to, &out).with_context(|| Message::Writing(to.clone()))?;
+        os::copy_permissions(fs, from, to)?;
         state.touch_hash(&id, hash)?;
         FileSystem::touch(to, from_modified)?;
         Ok(true)
@@ -634,15 +646,15 @@ impl fmt::Display for WriteTemplate {
 }
 
 impl WriteTemplate {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
         log::debug!(
             "{} -> {} (template)",
             self.from.display(),
             self.to.display()
         );
-        std::fs::write(&self.to, &self.content)
+        file_system::write(input.fs, &self.to, &self.content)
             .with_context(|| Message::Writing(self.to.clone()))?;
-        os::copy_permissions(&self.from, &self.to)
+        os::copy_permissions(input.fs, &self.from, &self.to)
     }
 }
 
@@ -668,9 +680,10 @@ impl fmt::Display for WriteFile {
 }
 
 impl WriteFile {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
         log::debug!("write {}", self.to.display());
-        std::fs::write(&self.to, &self.content).with_context(|| Message::Writing(self.to.clone()))
+        file_system::write(input.fs, &self.to, &self.content)
+            .with_context(|| Message::Writing(self.to.clone()))
     }
 }
 
@@ -704,11 +717,11 @@ impl fmt::Display for CopyPermissions {
 }
 
 impl CopyPermissions {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let CopyPermissions { ref from, ref to } = *self;
 
         log::debug!("{} -> {} (permissions)", from.display(), to.display());
-        os::copy_permissions(from, to)
+        os::copy_permissions(input.fs, from, to)
     }
 }
 
@@ -743,8 +756,33 @@ impl fmt::Display for Symlink {
 }
 
 impl Symlink {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        os::create_symlink(self)
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+        let Symlink {
+            remove,
+            ref path,
+            ref link,
+            ..
+        } = *self;
+
+        if remove {
+            log::debug!("re-linking {} to {}", path.display(), link.display());
+            input
+                .fs
+                .remove_file(path)
+                .with_context(|| Message::Removing(path.clone()))?;
+        } else {
+            log::debug!("linking {} to {}", path.display(), link.display());
+        }
+
+        input
+            .fs
+            .symlink(link, path)
+            .with_context(|| Message::Linking {
+                path: path.clone(),
+                link: link.clone(),
+            })?;
+
+        Ok(())
     }
 }
 
@@ -948,8 +986,8 @@ impl fmt::Display for AddMode {
 }
 
 impl AddMode {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        os::add_mode(self)
+    fn apply(&self, input: UnitInput) -> Result<(), Error> {
+        os::add_mode(input.fs, self)
     }
 }
 

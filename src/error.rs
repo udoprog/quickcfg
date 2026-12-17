@@ -61,9 +61,6 @@ pub enum Message {
     Removing(PathBuf),
     #[message("linking {path} to {link}")]
     Linking { path: PathBuf, link: PathBuf },
-    #[cfg(windows)]
-    #[message("{0} can't be linked, it is neither a file nor a directory")]
-    NotLinkable(PathBuf),
     #[message("checking for a newer release of qc")]
     CheckingRelease,
     #[message("installing qc {0}")]

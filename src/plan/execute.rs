@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use fanfare::{Group, Scope};
+use terrarium::Filesystem;
 
 use crate::error::{Error, Message};
 use crate::git::GitSystem;
@@ -16,6 +17,8 @@ use super::Plan;
 
 /// What [`Plan::execute`] needs.
 pub struct Execute<'a, 's> {
+    /// The filesystem units write to.
+    pub fs: &'a dyn Filesystem,
     /// The pool parallel stages run on.
     pub pool: &'a rayon::ThreadPool,
     pub config: &'a Config,
@@ -38,6 +41,7 @@ impl Plan {
         use rayon::prelude::*;
 
         let Execute {
+            fs,
             pool,
             config,
             now,
@@ -97,6 +101,7 @@ impl Plan {
 
                 let result = run(scope, &group, unit, |scope| {
                     unit.apply(UnitInput {
+                        fs,
                         data,
                         packages,
                         read_state,

@@ -53,7 +53,7 @@ impl Paths {
                 continue;
             };
 
-            if path.is_dir() {
+            if file_system.is_dir(&path) {
                 entries.push(entry(&path, &dirs.home)?);
             }
         }

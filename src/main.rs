@@ -21,6 +21,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use terrarium::{Filesystem, RealFs};
 
 fn main() -> ExitCode {
     let opts = Opts::parse();
@@ -144,6 +145,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let dirs = base_dirs.as_ref().map(Dirs::from);
 
         verify::run(verify::Verify {
+            fs: &RealFs,
             root: &root,
             dirs: dirs.as_ref(),
             db: &db,
@@ -382,7 +384,8 @@ fn try_apply_config(
 
     let allocator = UnitAllocator::default();
 
-    let file_system = FileSystem::new(state_dir, &allocator, &data);
+    let fs: &dyn Filesystem = &RealFs;
+    let file_system = FileSystem::new(fs, state_dir, &allocator, &data);
 
     let systems = system::translate(&config.systems);
 
@@ -415,16 +418,17 @@ fn try_apply_config(
     }
 
     if opts.dry_run() {
-        return print_plan(scope, &plan, opts, &data, state);
+        return print_plan(scope, fs, &plan, opts, &data, state);
     }
 
-    let check = plan.check(&data, state)?;
+    let check = plan.check(fs, &data, state)?;
 
     check.guard(opts.force, scope)?;
 
     check.record(state);
 
     plan.execute(Execute {
+        fs,
         pool: &pool,
         config,
         now,
@@ -439,12 +443,13 @@ fn try_apply_config(
 /// Print the plan in the requested format.
 fn print_plan(
     scope: &Scope,
+    fs: &dyn Filesystem,
     plan: &Plan,
     opts: &Opts,
     data: &Data,
     state: &State<'_>,
 ) -> Result<(), Error> {
-    let report = plan.report(data, state)?;
+    let report = plan.report(fs, data, state)?;
 
     match opts.plan_format.unwrap_or_default() {
         PlanFormat::Text => report.print(scope),

@@ -1,12 +1,11 @@
 //! Windows-specific implementations.
 
 use crate::error::{Error, Message};
-use crate::unit::{AddMode, Symlink};
-use because::Context as _;
+use crate::unit::AddMode;
 use std::borrow::Cow;
 use std::env::consts;
-use std::fs::Metadata;
 use std::path::Path;
+use terrarium::{Filesystem, Metadata};
 
 /// Convert into an executable path.
 pub fn exe_path<P>(path: &P) -> Cow<'_, Path>
@@ -35,7 +34,7 @@ where
 }
 
 /// Add the given modes (on top of the existing ones).
-pub fn add_mode(mode: &AddMode) -> Result<(), Error> {
+pub fn add_mode(_: &dyn Filesystem, mode: &AddMode) -> Result<(), Error> {
     if mode.is_executable() {
         // NB: windows files are executable if they have the .exe extension.
         if mode.path.extension() != Some(consts::EXE_EXTENSION.as_ref()) {
@@ -60,47 +59,9 @@ pub fn mode(_: &Metadata) -> Option<u32> {
 
 /// Copy the permissions of `from` onto `to`.
 ///
-/// NB: the only permission windows exposes through `fs::Permissions` is the
-/// readonly flag. Propagating it would mark the destination readonly and cause
-/// the next copy over it to fail, so this is deliberately a no-op.
-pub fn copy_permissions(_: &Path, _: &Path) -> Result<(), Error> {
+/// NB: the only permission windows has is the readonly flag. Propagating it
+/// would mark the destination readonly and cause the next copy over it to
+/// fail, so this is deliberately a no-op.
+pub fn copy_permissions(_: &dyn Filesystem, _: &Path, _: &Path) -> Result<(), Error> {
     Ok(())
-}
-
-/// Create a symlink.
-pub fn create_symlink(symlink: &Symlink) -> Result<(), Error> {
-    use std::fs;
-    use std::os::windows::fs::{symlink_dir, symlink_file};
-
-    let Symlink {
-        remove,
-        ref path,
-        ref link,
-        ..
-    } = *symlink;
-
-    if remove {
-        log::debug!("re-linking {} to {}", path.display(), link.display());
-        fs::remove_file(path).with_context(|| Message::Removing(path.clone()))?;
-    } else {
-        log::debug!("linking {} to {}", path.display(), link.display());
-    }
-
-    if path.is_file() {
-        symlink_file(path, path.join(link)).with_context(|| Message::Linking {
-            path: path.clone(),
-            link: link.clone(),
-        })?;
-        return Ok(());
-    }
-
-    if path.is_dir() {
-        symlink_dir(path, path.join(link)).with_context(|| Message::Linking {
-            path: path.clone(),
-            link: link.clone(),
-        })?;
-        return Ok(());
-    }
-
-    Err(Message::NotLinkable(path.clone()).into())
 }

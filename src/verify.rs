@@ -13,12 +13,14 @@ use because::Context as _;
 use fanfare::{Scope, Text};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use terrarium::{Filesystem, Kind};
 
 /// What [run] works with.
 pub struct Verify<'a> {
+    /// The filesystem the recorded files are compared against.
+    pub fs: &'a dyn Filesystem,
     /// The configuration root.
     pub root: &'a Path,
     pub dirs: Option<&'a Dirs>,
@@ -74,7 +76,7 @@ impl fmt::Display for Issue {
 /// Fails if anything differs.
 pub fn run(verify: Verify<'_>) -> Result<(), Error> {
     let state = verify.db.load()?;
-    let problems = inspect(&state.files, verify.dirs)?;
+    let problems = inspect(verify.fs, &state.files, verify.dirs)?;
 
     if problems.is_empty() {
         return Ok(());
@@ -94,7 +96,7 @@ pub fn run(verify: Verify<'_>) -> Result<(), Error> {
 
     let listed = problems
         .iter()
-        .try_for_each(|problem| push_problem(&mut list, problem, contents));
+        .try_for_each(|problem| push_problem(verify.fs, &mut list, problem, contents));
 
     // What was listed before a failure is still shown.
     list.print(verify.scope);
@@ -105,6 +107,7 @@ pub fn run(verify: Verify<'_>) -> Result<(), Error> {
 }
 
 fn inspect(
+    fs: &dyn Filesystem,
     files: &BTreeMap<String, FileRecord>,
     dirs: Option<&Dirs>,
 ) -> Result<Vec<Problem>, Error> {
@@ -146,7 +149,7 @@ fn inspect(
         if latest
             .get(file.path.as_str())
             .is_some_and(|l| std::ptr::eq(*l, file))
-            && let Some(issue) = compare(path, file)?
+            && let Some(issue) = compare(fs, path, file)?
         {
             problem(issue);
         }
@@ -156,8 +159,8 @@ fn inspect(
 }
 
 /// Compare what is at `path` with what was written there.
-fn compare(path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
-    let meta = match path.symlink_metadata() {
+fn compare(fs: &dyn Filesystem, path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
+    let meta = match fs.symlink_metadata(path) {
         Ok(meta) => meta,
         // Also when a directory above it has been replaced by a file.
         Err(e)
@@ -171,27 +174,27 @@ fn compare(path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
         Err(e) => return Err(e).with_context(|| Message::ReadingMetadata(path.to_owned())),
     };
 
-    let ty = meta.file_type();
-
     let same_kind = match file.kind {
-        FileKind::File => ty.is_file(),
-        FileKind::Symlink => ty.is_symlink(),
-        FileKind::Directory => ty.is_dir(),
+        FileKind::File => meta.kind() == Kind::File,
+        FileKind::Symlink => meta.kind() == Kind::Symlink,
+        FileKind::Directory => meta.kind() == Kind::Dir,
     };
 
     if !same_kind {
         return Ok(Some(Issue::Kind(file.kind)));
     }
 
-    let checksum =
-        unit::checksum(file.kind, path).with_context(|| Message::Checksumming(path.to_owned()))?;
+    let checksum = unit::checksum(fs, file.kind, path)
+        .with_context(|| Message::Checksumming(path.to_owned()))?;
 
     if checksum == file.checksum {
         return Ok(None);
     }
 
     if file.kind == FileKind::Symlink {
-        let target = fs::read_link(path).with_context(|| Message::ReadingLink(path.to_owned()))?;
+        let target = fs
+            .read_link(path)
+            .with_context(|| Message::ReadingLink(path.to_owned()))?;
         return Ok(Some(Issue::Target(target)));
     }
 
@@ -228,8 +231,8 @@ fn expected(
 
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system =
-        FileSystem::new(&root.join(".state"), &allocator, &data).ignoring_modified_times();
+    let file_system = FileSystem::new(verify.fs, &root.join(".state"), &allocator, &data)
+        .ignoring_modified_times();
     let git_system = git::setup()?;
 
     let (plan, errors) = Plan::build(
@@ -260,12 +263,14 @@ fn expected(
     for unit in plan.units() {
         let (path, content) = match unit.unit() {
             Unit::CopyFile(u) => {
-                let content =
-                    fs::read(&u.from).with_context(|| Message::Reading(u.from.clone()))?;
+                let content = verify
+                    .fs
+                    .read(&u.from)
+                    .with_context(|| Message::Reading(u.from.clone()))?;
                 (&u.to, content)
             }
             Unit::CopyTemplate(u) => {
-                let (template, values) = unit::CopyTemplate::load(&u.from, &data)?;
+                let (template, values) = unit::CopyTemplate::load(verify.fs, &u.from, &data)?;
                 let content = unit::CopyTemplate::render(&u.from, &template, &values)?;
                 (&u.to, content)
             }
@@ -281,6 +286,7 @@ fn expected(
 }
 
 fn push_problem(
+    fs: &dyn Filesystem,
     list: &mut Output,
     problem: &Problem,
     contents: &HashMap<PathBuf, Vec<u8>>,
@@ -304,7 +310,9 @@ fn push_problem(
         return Ok(());
     };
 
-    let old = fs::read(path).with_context(|| Message::Reading(path.clone()))?;
+    let old = fs
+        .read(path)
+        .with_context(|| Message::Reading(path.clone()))?;
     plan::file_diff(list, path, &old, new);
     Ok(())
 }

@@ -3,8 +3,9 @@
 
 use super::{Change, Plan, describe_change};
 use crate::{
-    Data, FileSystem, UnitId,
+    Data, UnitId,
     error::{Error, Message},
+    file_system,
     hierarchy::HashTable,
     state::{FileKind, FileRecord, State},
     unit::{self, Unit},
@@ -14,6 +15,7 @@ use fanfare::Scope;
 use serde::Serialize;
 use std::fmt;
 use std::path::{Path, PathBuf};
+use terrarium::{Filesystem, Kind};
 
 /// Why a path stops a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -107,7 +109,12 @@ impl Plan {
     ///
     /// A path which was recorded and is still as written, or is already what
     /// would be written, is fine. Otherwise it is a conflict.
-    pub fn check(&self, data: &Data, state: &State<'_>) -> Result<Check, Error> {
+    pub fn check(
+        &self,
+        fs: &dyn Filesystem,
+        data: &Data,
+        state: &State<'_>,
+    ) -> Result<Check, Error> {
         let mut check = Check {
             forget: self.forget.clone(),
             ..Check::default()
@@ -115,11 +122,11 @@ impl Plan {
 
         for unit in self.units() {
             if let Unit::Remove(u) = unit.unit() {
-                if !removal_conflicts(u)? {
+                if !removal_conflicts(fs, u)? {
                     continue;
                 }
 
-                let Some(change) = describe_change(unit.unit(), data, state)? else {
+                let Some(change) = describe_change(fs, unit.unit(), data, state)? else {
                     continue;
                 };
 
@@ -142,11 +149,11 @@ impl Plan {
                 continue;
             }
 
-            let Some(disk) = on_disk(path)? else {
+            let Some(disk) = on_disk(fs, path)? else {
                 continue;
             };
 
-            let Some(expected) = expected(unit.unit(), data, state)? else {
+            let Some(expected) = expected(fs, unit.unit(), data, state)? else {
                 continue;
             };
 
@@ -165,7 +172,7 @@ impl Plan {
                 None => Reason::Untracked,
             };
 
-            let Some(change) = describe_change(unit.unit(), data, state)? else {
+            let Some(change) = describe_change(fs, unit.unit(), data, state)? else {
                 continue;
             };
 
@@ -185,7 +192,7 @@ impl Plan {
 
                 let path = Path::new(&file.path);
 
-                let Some(disk) = on_disk(path)? else {
+                let Some(disk) = on_disk(fs, path)? else {
                     continue;
                 };
 
@@ -208,13 +215,13 @@ impl Plan {
 }
 
 /// Whether what is at a path to remove differs from what was recorded.
-fn removal_conflicts(u: &unit::Remove) -> Result<bool, Error> {
+fn removal_conflicts(fs: &dyn Filesystem, u: &unit::Remove) -> Result<bool, Error> {
     // Only empty directories are removed.
     if u.file.kind == FileKind::Directory {
         return Ok(false);
     }
 
-    let Some(disk) = on_disk(u.path())? else {
+    let Some(disk) = on_disk(fs, u.path())? else {
         return Ok(false);
     };
 
@@ -228,27 +235,21 @@ struct Disk {
     checksum: Option<String>,
 }
 
-fn on_disk(path: &Path) -> Result<Option<Disk>, Error> {
-    let Some(meta) = FileSystem::try_open_meta(path)? else {
+fn on_disk(fs: &dyn Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
+    let Some(meta) = file_system::try_open_meta(fs, path)? else {
         return Ok(None);
     };
 
-    let ty = meta.file_type();
-
-    let kind = if ty.is_symlink() {
-        Some(FileKind::Symlink)
-    } else if ty.is_file() {
-        Some(FileKind::File)
-    } else if ty.is_dir() {
-        Some(FileKind::Directory)
-    } else {
-        None
+    let kind = match meta.kind() {
+        Kind::Symlink => Some(FileKind::Symlink),
+        Kind::File => Some(FileKind::File),
+        Kind::Dir => Some(FileKind::Directory),
+        _ => None,
     };
 
     let checksum = match kind {
-        Some(kind) => {
-            unit::checksum(kind, path).with_context(|| Message::Checksumming(path.to_owned()))?
-        }
+        Some(kind) => unit::checksum(fs, kind, path)
+            .with_context(|| Message::Checksumming(path.to_owned()))?,
         None => None,
     };
 
@@ -257,15 +258,21 @@ fn on_disk(path: &Path) -> Result<Option<Disk>, Error> {
 
 /// The checksum of what a unit writes, or `None` if it leaves the contents as
 /// they are.
-fn expected(unit: &Unit, data: &Data, state: &State<'_>) -> Result<Option<String>, Error> {
+fn expected(
+    fs: &dyn Filesystem,
+    unit: &Unit,
+    data: &Data,
+    state: &State<'_>,
+) -> Result<Option<String>, Error> {
     let checksum = match unit {
         Unit::CopyFile(u) => {
-            let content =
-                std::fs::read(&u.from).with_context(|| Message::Reading(u.from.clone()))?;
+            let content = fs
+                .read(&u.from)
+                .with_context(|| Message::Reading(u.from.clone()))?;
             unit::sha256(&content)
         }
         Unit::CopyTemplate(u) => {
-            let (template, values) = unit::CopyTemplate::load(&u.from, data)?;
+            let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
 
             // Only touched, see `CopyTemplate::apply`.
             if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {

@@ -9,7 +9,7 @@ use crate::{
 use because::Context as _;
 use serde::{Deserialize, Deserializer, de};
 use std::fmt;
-use std::fs;
+use terrarium::Kind;
 
 /// How a copy-dir treats the files it copies.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -114,15 +114,18 @@ impl CopyDir {
                         })?,
                 );
 
-            let from = from_path
-                .symlink_metadata()
+            let from = file_system
+                .fs()
+                .symlink_metadata(from_path)
                 .with_context(|| Message::ReadingMetadata(from_path.to_owned()))?;
-            let to = FileSystem::try_open_meta(&to_path)?;
+            let to = file_system.try_open_meta(&to_path)?;
 
-            let source_type = from.file_type();
+            let source_type = from.kind();
 
-            if source_type.is_symlink() {
-                let link = fs::read_link(from_path)
+            if source_type == Kind::Symlink {
+                let link = file_system
+                    .fs()
+                    .read_link(from_path)
                     .with_context(|| Message::ReadingLink(from_path.to_owned()))?;
 
                 match file_system.symlink(from_path, &to_path, link, to.as_ref())? {
@@ -133,7 +136,7 @@ impl CopyDir {
                 continue;
             }
 
-            if source_type.is_dir() {
+            if source_type == Kind::Dir {
                 if FileSystem::should_create_dir(&to_path, to.as_ref())? {
                     units.extend(file_system.create_dir_all(&to_path)?);
                 } else {
@@ -143,19 +146,21 @@ impl CopyDir {
                 continue;
             }
 
-            if source_type.is_file() {
+            if source_type == Kind::File {
                 let unit = match self.templates {
                     Templates::None => {
-                        file_system.copy_file(from_path, from, &to_path, to.as_ref(), false)?
+                        file_system.copy_file(from_path, &from, &to_path, to.as_ref(), false)?
                     }
                     Templates::Handlebars => {
                         // Checked even when it would not be rendered, so a broken
                         // template fails the plan.
-                        CopyTemplate::check(from_path, data)?;
-                        file_system.copy_file(from_path, from, &to_path, to.as_ref(), true)?
+                        CopyTemplate::check(file_system.fs(), from_path, data)?;
+                        file_system.copy_file(from_path, &from, &to_path, to.as_ref(), true)?
                     }
                     Templates::Jinja => {
-                        let source = fs::read_to_string(from_path)
+                        let source = file_system
+                            .fs()
+                            .read_to_string(from_path)
                             .with_context(|| Message::Reading(from_path.to_owned()))?;
                         let name = from_path.display().to_string();
                         let content = jinja::render(&name, &source, data, environment)

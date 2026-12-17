@@ -44,6 +44,7 @@ nondestructive = "0.2.2"
 sha2 = "0.11.3"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 fanfare = "0.3.2"
+terrarium = "0.7.2"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"
