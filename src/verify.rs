@@ -4,13 +4,13 @@
 use crate::environment as e;
 use crate::error::{Error, Message};
 use crate::facts::Facts;
-use crate::plan::{self, Plan, PlanInput, TextOptions};
+use crate::plan::{self, Output, Plan, PlanInput};
 use crate::state::{FileKind, FileRecord, State};
 use crate::system::{self, System};
 use crate::unit::{self, Unit, UnitAllocator};
 use crate::{Config, Db, Dirs, FileSystem, Opts, Timestamp, git, hierarchy, packages};
 use because::Context as _;
-use fanfare::{List, Scope, Text};
+use fanfare::{Scope, Text};
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
@@ -90,18 +90,14 @@ pub fn run(verify: Verify<'_>) -> Result<(), Error> {
     // The problems are listed even if there is nothing to compare them with.
     let none = HashMap::new();
     let contents = expected.as_ref().unwrap_or(&none);
-    let options = TextOptions {
-        full_diff: verify.opts.full_diff,
-    };
-
-    let mut list = List::default();
+    let mut list = Output::default();
 
     let listed = problems
         .iter()
-        .try_for_each(|problem| push_problem(&mut list, problem, contents, &options));
+        .try_for_each(|problem| push_problem(&mut list, problem, contents));
 
     // What was listed before a failure is still shown.
-    verify.scope.print(list);
+    list.print(verify.scope);
     listed?;
 
     expected?;
@@ -285,10 +281,9 @@ fn expected(
 }
 
 fn push_problem(
-    list: &mut List,
+    list: &mut Output,
     problem: &Problem,
     contents: &HashMap<PathBuf, Vec<u8>>,
-    options: &TextOptions,
 ) -> Result<(), Error> {
     let Problem { uri, path, issue } = problem;
 
@@ -310,7 +305,7 @@ fn push_problem(
     };
 
     let old = fs::read(path).with_context(|| Message::Reading(path.clone()))?;
-    plan::file_diff(list, path, &old, new, options);
+    plan::file_diff(list, path, &old, new);
     Ok(())
 }
 

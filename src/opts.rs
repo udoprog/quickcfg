@@ -48,7 +48,8 @@ pub struct Opts {
     /// Format of the printed plan. Implies `--plan`.
     #[arg(long, value_enum, name = "format")]
     pub plan_format: Option<PlanFormat>,
-    /// Show content diffs in the plan in full, rather than truncated.
+    /// Show content diffs in full, rather than cut in a terminal. Also shows
+    /// every step and what the programs which are run print.
     #[arg(long, global = true)]
     pub full_diff: bool,
 }

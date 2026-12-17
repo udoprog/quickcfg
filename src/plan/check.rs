@@ -1,7 +1,7 @@
 //! Checking what a plan would overwrite against what was last written, before
 //! anything runs.
 
-use super::{Change, Plan, TextOptions, describe_change};
+use super::{Change, Plan, describe_change};
 use crate::{
     Data, FileSystem, UnitId,
     error::{Error, Message},
@@ -71,12 +71,12 @@ pub struct Check {
 
 impl Check {
     /// Print each conflict with a diff, then fail unless `force`.
-    pub fn guard(&self, force: bool, scope: &Scope, options: &TextOptions) -> Result<(), Error> {
+    pub fn guard(&self, force: bool, scope: &Scope) -> Result<(), Error> {
         if self.conflicts.is_empty() {
             return Ok(());
         }
 
-        scope.print(super::render::conflicts(&self.conflicts, options));
+        super::render::conflicts(&self.conflicts).print(scope);
 
         if force {
             scope.warning(format_args!(

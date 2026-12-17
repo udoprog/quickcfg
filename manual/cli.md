@@ -96,8 +96,10 @@ managers. Of the options below, use it with `--root`, `--full-diff` and
   anything. See [Plans, diffs and the unit graph](plan.md).
 * `--plan-format <format>`: print the plan as `text` (default), `json` or
   `dot`. Implies `--plan`.
-* `--full-diff`: show full content diffs in the plan and in conflicts instead
-  of truncating them after 40 lines.
+* `--full-diff`: show content diffs in the plan, in conflicts and from
+  `qc verify` in full, instead of cutting them after 40 lines in a terminal.
+  It also shows every step and what the programs which are run print, as
+  verbose output does. Diffs are never cut when stdout is not a terminal.
 
 ## Running
 

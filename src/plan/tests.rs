@@ -4,7 +4,7 @@ use crate::testing::printed;
 use crate::{Config, Db, Dirs};
 use clap::Parser;
 use fanfare::Meaning;
-use fanfare::testing::{Outcome, Recorder};
+use fanfare::testing::{DescribedResult, Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -135,11 +135,7 @@ fn try_run_in(
 
     let check = plan.check(&data, &state).unwrap();
     let recorder = Recorder::new();
-    let result = check.guard(
-        args.contains(&"--force"),
-        &recorder,
-        &TextOptions::default(),
-    );
+    let result = check.guard(args.contains(&"--force"), &recorder);
     let out = printed(&recorder.end());
 
     if let Err(error) = result {
@@ -198,9 +194,9 @@ fn sha256(content: &str) -> Option<String> {
 
 impl Planned {
     /// The report as it is printed, with its warnings last.
-    fn text(&self, options: TextOptions) -> String {
+    fn text(&self) -> String {
         let recorder = Recorder::new();
-        self.report.print(&recorder, &options);
+        self.report.print(&recorder);
         printed(&recorder.end())
     }
 
@@ -343,16 +339,30 @@ fn template_diff() {
         })
     );
 
-    let text = p.text(TextOptions::default());
-    assert!(text.contains("│ -no\n      │ +yes\n"), "{text}");
+    // The diff follows the line which names the file.
+    let text = p.text();
+    let path = root.join("dst/t.txt").display().to_string();
+    assert!(
+        text.contains(&format!(
+            "(not written by qc)\ndiff {path}\n-a\n-no\n+a\n+yes\n"
+        )),
+        "{text}"
+    );
 
     // What the parts mean decides their colour.
     let recorder = Recorder::new();
-    recorder.print(p.report.text(&TextOptions::default()));
+    p.report.text().print(&recorder);
     let described = recorder.end();
-    let list = described.list();
-    assert!(list.marked(Meaning::Removed).contains(&"-no"));
-    assert!(list.marked(Meaning::Added).contains(&"+yes"));
+    let diff = described.diff();
+    assert_eq!(diff.path(), path);
+    assert_eq!(diff.old_text(), Some("a\nno\n"));
+    assert_eq!(diff.new_text(), Some("a\nyes\n"));
+
+    // The lines before the diff name the file.
+    let [DescribedResult::List(list), DescribedResult::Diff(_), ..] = &described.results()[..]
+    else {
+        panic!("a list and then the diff");
+    };
     assert!(list.marked(Meaning::Emphasis).contains(&"~ update     "));
     assert!(
         list.marked(Meaning::Path)
@@ -437,7 +447,7 @@ fn jinja_templates() {
 }
 
 #[test]
-fn text_truncates_diffs() {
+fn text_shows_whole_diffs() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
 
@@ -450,18 +460,17 @@ fn text_truncates_diffs() {
         "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n",
     );
 
-    let short = p.text(TextOptions::default());
+    // fanfare cuts a long diff in a terminal, so it is given all of it.
+    let short = p.text();
     assert!(short.contains("+ create"), "{short}");
-    assert!(short.contains("│ +38\n"), "{short}");
-    assert!(!short.contains("│ +39\n"), "{short}");
     assert!(
-        short.contains("61 more line(s), use --full-diff"),
+        short.contains(&format!(
+            "diff {}\n+0\n",
+            root.join("dst/long.txt").display()
+        )),
         "{short}"
     );
-
-    let full = p.text(TextOptions { full_diff: true });
-    assert!(full.contains("│ +99\n"), "{full}");
-    assert!(!full.contains("more line(s)"), "{full}");
+    assert!(short.contains("\n+99\n"), "{short}");
 
     assert!(
         short.contains("stages\n├─ 1 parallel (1 unit(s))\n"),
@@ -829,7 +838,7 @@ fn check_modified() {
         error.contains(&format!("! modified    {}", a.display())),
         "{error}"
     );
-    assert!(error.contains("│ -mine\n      │ +two\n"), "{error}");
+    assert!(error.contains("-mine\n+two\n"), "{error}");
 
     // Nothing is applied.
     assert_eq!(fs::read_to_string(&a).unwrap(), "mine\n");
@@ -856,7 +865,7 @@ fn check_force() {
     age(&a);
 
     let out = try_run(root, &["--force"], COPY, Data::new(None, []), &db).unwrap();
-    assert!(out.contains("│ -mine\n      │ +two\n"), "{out}");
+    assert!(out.contains("-mine\n+two\n"), "{out}");
     assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
     assert_eq!(fs::read_to_string(&a).unwrap(), "two\n");
 
@@ -967,7 +976,7 @@ fn check_plan_report() {
         }])
     );
 
-    let text = p.text(TextOptions::default());
+    let text = p.text();
     assert!(
         text.contains(&format!(
             "~ update      {} (5 -> 4 bytes) ! modified (changed since qc wrote it)\n",

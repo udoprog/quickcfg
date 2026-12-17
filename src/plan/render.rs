@@ -2,19 +2,57 @@
 //! they mean) and for graphviz (dot).
 
 use super::{Action, Change, Conflict, Content, Report, UnitReport};
-use fanfare::{List, Meaning, Scope, Text};
-use similar::{ChangeTag, TextDiff};
+use fanfare::{Diff, List, Meaning, Scope, Text};
 use std::io::{self, Write};
+use std::mem;
 use std::path::Path;
 
-/// Number of diff lines shown per file unless full diffs are requested.
-const DIFF_LINES: usize = 40;
+/// Lines for people, with the diff of a file's contents after the line which
+/// names it.
+///
+/// fanfare decides how much of a diff is shown: in a terminal a long one is cut
+/// unless run with `--verbose` (which `--full-diff` sets), and elsewhere it is a
+/// patch which is never cut.
+#[derive(Default)]
+pub struct Output {
+    parts: Vec<Part>,
+    list: List,
+}
 
-/// Options for [Report::text].
-#[derive(Debug, Default, Clone, Copy)]
-pub struct TextOptions {
-    /// Show content diffs in full rather than truncated.
-    pub full_diff: bool,
+enum Part {
+    List(List),
+    Diff(Diff),
+}
+
+impl Output {
+    /// Add a line.
+    pub(crate) fn push(&mut self, item: impl Into<Text>) {
+        self.list.push(item);
+    }
+
+    /// Add a diff after the lines so far.
+    fn diff(&mut self, diff: Diff) {
+        self.end_list();
+        self.parts.push(Part::Diff(diff));
+    }
+
+    fn end_list(&mut self) {
+        if self.list != List::default() {
+            self.parts.push(Part::List(mem::take(&mut self.list)));
+        }
+    }
+
+    /// Print the lines and diffs in order.
+    pub fn print(mut self, scope: &Scope) {
+        self.end_list();
+
+        for part in self.parts {
+            match part {
+                Part::List(list) => scope.print(list),
+                Part::Diff(diff) => scope.print(diff),
+            }
+        }
+    }
 }
 
 /// What an action means, and its marker.
@@ -39,8 +77,8 @@ impl UnitReport {
 
 impl Report {
     /// Print the report, with a warning for what would stop a run.
-    pub fn print(&self, scope: &Scope, opts: &TextOptions) {
-        scope.print(self.text(opts));
+    pub fn print(&self, scope: &Scope) {
+        self.text().print(scope);
 
         if !self.unscheduled.is_empty() {
             scope.warning(format_args!(
@@ -60,8 +98,8 @@ impl Report {
     }
 
     /// The report as lines for people.
-    pub fn text(&self, opts: &TextOptions) -> List {
-        let mut list = List::default();
+    pub fn text(&self) -> Output {
+        let mut list = Output::default();
 
         for (index, system) in self.systems.iter().enumerate() {
             let mut line = Text::new()
@@ -85,7 +123,7 @@ impl Report {
 
             for unit in self.units().filter(|u| u.system == Some(index)) {
                 match &unit.change {
-                    Some(change) => self.change(&mut list, unit, change, opts),
+                    Some(change) => self.change(&mut list, unit, change),
                     None if !unit.is_system() => {
                         list.push(
                             Text::new()
@@ -131,7 +169,7 @@ impl Report {
             );
 
             for (unit, change) in removals {
-                self.change(&mut list, unit, change, opts);
+                self.change(&mut list, unit, change);
             }
         }
 
@@ -142,7 +180,7 @@ impl Report {
         list
     }
 
-    fn change(&self, list: &mut List, unit: &UnitReport, change: &Change, opts: &TextOptions) {
+    fn change(&self, list: &mut Output, unit: &UnitReport, change: &Change) {
         let (meaning, marker) = action_mark(change.action);
 
         let mut line = Text::new()
@@ -160,11 +198,11 @@ impl Report {
         }
 
         list.push(line);
-        content(list, change, opts);
+        content(list, change);
     }
 
     /// The stages as a tree, each unit with what it waits for.
-    fn graph(&self, list: &mut List) {
+    fn graph(&self, list: &mut Output) {
         list.push(Text::new().emphasis("stages"));
 
         let total = self.stages.len();
@@ -204,7 +242,7 @@ impl Report {
         }
     }
 
-    fn stage_units(&self, list: &mut List, indent: &str, units: &[UnitReport]) {
+    fn stage_units(&self, list: &mut Output, indent: &str, units: &[UnitReport]) {
         let total = units.len();
 
         for (n, unit) in (1usize..).zip(units) {
@@ -252,7 +290,7 @@ impl Report {
         }
     }
 
-    fn summary(&self, list: &mut List) {
+    fn summary(&self, list: &mut Output) {
         let units = self.units().filter(|u| !u.is_system()).count();
 
         let mut line = Text::new().emphasis("summary:").plain(format!(
@@ -366,8 +404,8 @@ fn escape(s: &str) -> String {
 
 /// The paths in conflict, each with a diff from what is there to what would be
 /// written.
-pub(super) fn conflicts(conflicts: &[Conflict], opts: &TextOptions) -> List {
-    let mut list = List::default();
+pub(super) fn conflicts(conflicts: &[Conflict]) -> Output {
+    let mut list = Output::default();
 
     list.push(
         Text::new()
@@ -389,14 +427,14 @@ pub(super) fn conflicts(conflicts: &[Conflict], opts: &TextOptions) -> List {
                 .muted(c.reason.describe()),
         );
 
-        content(&mut list, &c.change, opts);
+        content(&mut list, &c.change);
     }
 
     list
 }
 
 /// Add a diff from `old` to `new`, as the contents of the file at `path`.
-pub(crate) fn file_diff(list: &mut List, path: &Path, old: &[u8], new: &[u8], opts: &TextOptions) {
+pub(crate) fn file_diff(list: &mut Output, path: &Path, old: &[u8], new: &[u8]) {
     let change = Change {
         path: path.to_owned(),
         action: Action::Update,
@@ -405,7 +443,7 @@ pub(crate) fn file_diff(list: &mut List, path: &Path, old: &[u8], new: &[u8], op
         content: super::content(Some(old), Some(new)),
     };
 
-    content(list, &change, opts);
+    content(list, &change);
 }
 
 /// Characters for a tree branch, and the indentation of its children.
@@ -470,63 +508,24 @@ fn meta_change(line: Text, change: &Change) -> Text {
     line.plain(" ").muted(format!("({})", parts.join(", ")))
 }
 
-/// Add a unified diff of the change's contents, indented under its path.
-fn content(list: &mut List, change: &Change, opts: &TextOptions) {
-    const GUTTER: &str = "      │ ";
+/// Add the diff of the change's contents.
+fn content(list: &mut Output, change: &Change) {
+    let path = change.path.display().to_string();
 
-    let (old, new) = match &change.content {
-        Some(Content::Text { old, new }) => (old.as_deref().unwrap_or(""), new.as_str()),
+    match &change.content {
+        Some(Content::Text { old: Some(old), .. }) if change.action == Action::Remove => {
+            list.diff(Diff::removed(path, old.as_str()));
+        }
+        Some(Content::Text {
+            old: Some(old),
+            new,
+        }) => {
+            list.diff(Diff::changed(path, old.as_str(), new.as_str()));
+        }
+        Some(Content::Text { old: None, new }) => list.diff(Diff::created(path, new.as_str())),
         Some(Content::Binary) if change.action != Action::Touch => {
-            list.push(Text::new().muted(GUTTER).muted("binary contents differ"));
-            return;
+            list.push(Text::new().plain("      ").muted("binary contents differ"));
         }
-        _ => return,
-    };
-
-    let diff = TextDiff::from_lines(old, new);
-    let mut lines = Vec::new();
-
-    for hunk in diff.unified_diff().context_radius(3).iter_hunks() {
-        lines.push((Some(Meaning::Muted), hunk.header().to_string()));
-
-        for c in hunk.iter_changes() {
-            let (meaning, sign) = match c.tag() {
-                ChangeTag::Delete => (Some(Meaning::Removed), '-'),
-                ChangeTag::Insert => (Some(Meaning::Added), '+'),
-                ChangeTag::Equal => (None, ' '),
-            };
-
-            let value = c.value();
-            let mut line = format!("{sign}{}", value.strip_suffix('\n').unwrap_or(value));
-
-            if c.missing_newline() {
-                line.push_str(" (no newline at end of file)");
-            }
-
-            lines.push((meaning, line));
-        }
-    }
-
-    let limit = if opts.full_diff {
-        usize::MAX
-    } else {
-        DIFF_LINES
-    };
-
-    for (meaning, line) in lines.iter().take(limit) {
-        let text = Text::new().muted(GUTTER);
-
-        list.push(match meaning {
-            Some(meaning) => text.mark(*meaning, line),
-            None => text.plain(line),
-        });
-    }
-
-    let rest = lines.len().saturating_sub(limit);
-
-    if rest > 0 {
-        list.push(Text::new().muted(format!(
-            "{GUTTER}... {rest} more line(s), use --full-diff to show them"
-        )));
+        _ => {}
     }
 }

@@ -39,11 +39,11 @@ fn removed_at_the_source() {
     assert_eq!(unit.depends_on, [p.unit_for(&b).id]);
     assert!(p.stage_of(unit.id) > p.stage_of(p.unit_for(&b).id));
 
-    let text = p.text(TextOptions::default());
+    let text = p.text();
     assert!(
         text.contains(&format!(
-            "removed (written by qc, but no longer by any system)\n  - remove      {} (2 bytes)\n      │ @@ -1 +0,0 @@\n      │ -b\n",
-            b.display()
+            "removed (written by qc, but no longer by any system)\n  - remove      {b} (2 bytes)\ndiff {b}\n-b\n",
+            b = b.display()
         )),
         "{text}"
     );
@@ -115,7 +115,7 @@ fn removing_modified() {
     write(&root.join("src/c.txt"), "c\n");
 
     let p = plan_with(root, &["--plan"], DOTS, &db);
-    let text = p.text(TextOptions::default());
+    let text = p.text();
     assert!(
         text.contains(&format!(
             "- remove      {} (5 bytes) ! modified (changed since qc wrote it)\n",
@@ -134,7 +134,7 @@ fn removing_modified() {
         error.contains(&format!("! modified    {} (5 bytes)", b.display())),
         "{error}"
     );
-    assert!(error.contains("│ -mine\n"), "{error}");
+    assert!(error.contains("-mine\n"), "{error}");
 
     // Nothing is applied.
     assert_eq!(fs::read_to_string(&b).unwrap(), "mine\n");
@@ -194,7 +194,7 @@ fn removed_links() {
     assert!(l.is_symlink());
 
     let p = plan_with(root, &["--plan"], "systems = []\n", &db);
-    let text = p.text(TextOptions::default());
+    let text = p.text();
     assert!(
         text.contains(&format!("- remove      {} (-> ../dots/a)\n", l.display())),
         "{text}"

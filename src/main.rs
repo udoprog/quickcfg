@@ -12,7 +12,7 @@ use quickcfg::{
     migrate,
     opts::{Action, Opts, PlanFormat},
     packages,
-    plan::{Execute, Plan, PlanInput, TextOptions},
+    plan::{Execute, Plan, PlanInput},
     self_update, sync, system,
     unit::UnitAllocator,
     verify,
@@ -29,6 +29,8 @@ fn main() -> ExitCode {
     let mut flags = Flags::default();
     flags.trace = opts.debug;
     flags.plain = opts.non_interactive;
+    // fanfare cuts long diffs in a terminal unless it is verbose.
+    flags.verbose = opts.full_diff;
 
     let app = App::builder("qc").crates(["quickcfg"]).flags(flags).start();
 
@@ -418,13 +420,7 @@ fn try_apply_config(
 
     let check = plan.check(&data, state)?;
 
-    check.guard(
-        opts.force,
-        scope,
-        &TextOptions {
-            full_diff: opts.full_diff,
-        },
-    )?;
+    check.guard(opts.force, scope)?;
 
     check.record(state);
 
@@ -451,13 +447,7 @@ fn print_plan(
     let report = plan.report(data, state)?;
 
     match opts.plan_format.unwrap_or_default() {
-        PlanFormat::Text => {
-            let options = TextOptions {
-                full_diff: opts.full_diff,
-            };
-
-            report.print(scope, &options);
-        }
+        PlanFormat::Text => report.print(scope),
         PlanFormat::Json => {
             let mut out = serde_json::to_vec_pretty(&report).context(Message::WritingPlan)?;
             out.push(b'\n');

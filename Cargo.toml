@@ -35,7 +35,6 @@ fxhash = "0.2.1"
 humantime = "2.1.0"
 reqwest = { version = "0.13.3", features = ["blocking"] }
 serde_json = "1.0.154"
-similar = "3.2.1"
 minijinja = { version = "3.1.0", features = ["serde"] }
 reinstallme = { version = "0.1.1", features = ["reinstall"] }
 sqll = { version = "0.16.0", features = ["bundled"] }
@@ -44,7 +43,7 @@ because = "0.2.2"
 nondestructive = "0.2.2"
 sha2 = "0.11.3"
 toml = { version = "1.2.3", features = ["preserve_order"] }
-fanfare = "0.3.0"
+fanfare = "0.3.2"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"

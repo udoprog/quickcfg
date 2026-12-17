@@ -46,16 +46,16 @@ system #0 link `qc://home/.vimrc` to `qc://home/.config/nvim/init.vim` (requires
   > link        /home/john/.vimrc -> .config/nvim/init.vim
 system #1 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
-      │ @@ -2,4 +2,4 @@
-      │  [user]
-      │      name = John Doe
-      │  [core]
-      │ -    editor = vim
-      │ +    editor = nvim
+/home/john/.gitconfig
+   1   [user]
+   2       name = John Doe
+   3   [core]
+   4 -     editor = vim
+   4 +     editor = nvim
   + create      /home/john/.config/nvim
   + create      /home/john/.config/nvim/init.vim (11 bytes, mode 644)
-      │ @@ -0,0 +1 @@
-      │ +set number
+/home/john/.config/nvim/init.vim · new file
+   1 + set number
 
 stages
 ├─ 1 parallel (2 unit(s))
@@ -93,8 +93,8 @@ longer written](state.md#removing-what-is-no-longer-written)):
 ```text
 removed (written by qc, but no longer by any system)
   - remove      /home/john/.config/nvim/init.vim (11 bytes)
-      │ @@ -1 +0,0 @@
-      │ -set number
+/home/john/.config/nvim/init.vim · removed
+   1 - set number
   - remove      /home/john/.config/nvim
 ```
 
@@ -105,9 +105,11 @@ thread) or `system boundary`. In the stage tree, `<- #4` lists the unit ids
 that must finish first. Any units that could never run because a dependency is
 never provided are listed as unscheduled.
 
-Text files show a content diff truncated after 40 lines; pass `--full-diff` to
-see the full diff. Binary files and files over 1 MiB are listed without a
-diff.
+Text files show a content diff after the line which names them. In a terminal
+a diff is cut after 40 lines, ending with how many more lines there are; pass
+`--full-diff` to see all of it. When stdout is not a terminal, such as when it
+is piped to a file, each diff is printed whole as a patch instead. Binary files
+and files over 1 MiB are listed without a diff.
 
 ## Conflicts
 
@@ -119,12 +121,12 @@ counts them:
 ```text
 system #0 copy directory from `home` to `qc://home`
   ~ update      /home/john/.gitconfig (76 -> 77 bytes) ! modified (changed since qc wrote it)
-      │ @@ -2,4 +2,4 @@
-      │  [user]
-      │      name = John Doe
-      │  [core]
-      │ -    editor = emacs
-      │ +    editor = nvim
+/home/john/.gitconfig
+   1   [user]
+   2       name = John Doe
+   3   [core]
+   4 -     editor = emacs
+   4 +     editor = nvim
 ...
 summary: 1 unit(s) in 1 stage(s); 1 update
 ```

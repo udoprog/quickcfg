@@ -32,7 +32,7 @@ mod render;
 
 pub use self::check::{Check, Conflict, Reason};
 pub use self::execute::Execute;
-pub use self::render::TextOptions;
+pub use self::render::Output;
 pub(crate) use self::render::file_diff;
 
 /// Files larger than this are not read for checksums or content diffs.
