@@ -200,6 +200,26 @@ impl External {
             .collect())
     }
 
+    fn try_commit(&self, path: &str, message: &str) -> Result<()> {
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args(["add", "--", path]);
+        command.run_checked()?;
+
+        let mut command = self.command.clone();
+        command.working_directory(&self.path);
+        command.args([
+            "commit",
+            "--quiet",
+            "--only",
+            "--message",
+            message,
+            "--",
+            path,
+        ]);
+        command.run_checked()
+    }
+
     fn try_fetch_upstream(&self) -> Result<super::Upstream> {
         let head = self.head_branch()?;
 
@@ -286,6 +306,14 @@ impl super::Git for External {
     fn changes(&self) -> Result<Vec<String>> {
         self.try_changes()
             .with_context(|| Message::CheckingChanges(self.path.clone()))
+    }
+
+    fn commit(&self, path: &str, message: &str) -> Result<()> {
+        self.try_commit(path, message)
+            .with_context(|| Message::Committing {
+                path: path.to_owned(),
+                repo: self.path.clone(),
+            })
     }
 
     fn fetch_upstream(&self) -> Result<super::Upstream> {

@@ -322,6 +322,25 @@ pub enum Message {
          or --updates-only"
     )]
     VerifyOptions,
+    #[message(
+        "`qc path add` cannot be combined with --init, --paths, --self-update, --plan, --force \
+         or --updates-only"
+    )]
+    PathOptions,
+    #[message("{0} has uncommitted changes, commit or discard them first")]
+    UncommittedConfiguration(PathBuf),
+    #[message("`{0}` cannot be added to PATH, since it would be read as a path template")]
+    PathTemplate(String),
+    #[message("editing {0}")]
+    Editing(PathBuf),
+    #[message("`{0}` in quickcfg.toml is not a list")]
+    NotAList(String),
+    #[message("expected a table in quickcfg.toml")]
+    NotATable,
+    #[message("committing {path} in {repo}")]
+    Committing { path: String, repo: PathBuf },
+    #[message("no git author is configured, set `user.name` and `user.email`")]
+    MissingAuthor,
     #[message("--init cannot be used with --plan")]
     InitWithPlan,
     #[message("getting the current directory")]

@@ -4,13 +4,13 @@ use directories::BaseDirs;
 use fanfare::{App, Flags, List, Scope};
 
 use quickcfg::{
-    Config, Db, Dirs, DiskState, Error, FileSystem, Legacy, Message, State, Timestamp, config,
-    edit, environment as e,
+    Config, Db, Dirs, DiskState, Error, FileSystem, Legacy, Message, State, Timestamp, add_path,
+    config, edit, environment as e,
     facts::Facts,
     git,
     hierarchy::{self, Data},
     migrate,
-    opts::{Action, Opts, PlanFormat},
+    opts::{Action, Opts, PathAction, PlanFormat},
     packages,
     plan::{Execute, Plan, PlanInput},
     self_update, sync, system,
@@ -82,6 +82,45 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             || opts.updates_only)
     {
         return Err(Message::SyncOptions.into());
+    }
+
+    if let Some(Action::Path(PathAction::Add(add))) = &opts.action {
+        if opts.init.is_some()
+            || opts.paths
+            || opts.self_update
+            || opts.dry_run()
+            || opts.force
+            || opts.updates_only
+        {
+            return Err(Message::PathOptions.into());
+        }
+
+        let root = opts.root(base_dirs.as_ref())?;
+
+        if !root.is_dir() {
+            return Err(Message::MissingRoot(root).into());
+        }
+
+        let base_dirs = base_dirs.as_ref().context(Message::MissingBaseDirs)?;
+        let git_system = git::setup()?;
+
+        if !git_system.test()? {
+            return Err(Message::MissingGit.into());
+        }
+
+        let git = git_system.open(&root)?;
+
+        add_path::run(add_path::AddPath {
+            fs: &RealFs,
+            git: &*git,
+            root: &root,
+            home: base_dirs.home_dir(),
+            os: add.os,
+            dirs: &add.dirs,
+            scope,
+        })?;
+
+        return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Verify) = &opts.action

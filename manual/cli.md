@@ -4,6 +4,7 @@
 qc [OPTIONS]
 qc edit [--root <dir>] [<path>]
 qc sync [--root <dir>]
+qc path add [--root <dir>] [--os <os>] <dir>...
 qc verify [--root <dir>] [--full-diff]
 qc [OPTIONS] migrate [--dry-run]
 ```
@@ -60,6 +61,42 @@ named with its extension (`code.cmd -w`).
 commits onto them, and pushes what you have committed. It refuses to run with
 uncommitted changes and applies nothing. See [Synchronizing both
 ways](updates.md#synchronizing-both-ways).
+
+Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
+`--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the
+planning options are rejected.
+
+## Adding directories to PATH
+
+`qc path add <dir>...` adds directories to the [`path`](systems.md#path)
+system in `quickcfg.toml` and commits that file alone, with a message such as
+`Add ~/.cargo/bin to PATH`. Push the commit with `qc sync`, and run `qc` to
+apply it.
+
+```sh
+qc path add ~/.cargo/bin ~/go/bin
+qc path add --os windows ~/scoop/shims
+```
+
+* A directory is added to the first top-level `path` system, which is created
+  at the end of `quickcfg.toml` if there is none.
+* `--os <os>`, one of `linux`, `macos`, `windows` or `unix`, adds it to the
+  first `path` system in the first top-level [`only-for`](systems.md#only-for)
+  system for that operating system instead, creating either one if it is
+  missing.
+* A directory in your home directory is written as `qc://home/<path>`, and
+  others as they are. A relative directory is taken from the current one, and a
+  leading `~` is your home directory even if the shell left it alone.
+* The directory does not have to exist: like every entry of a `path` system,
+  it is only added to `PATH` where it exists when `qc` runs.
+* A directory already listed in that system is skipped. If all of them are,
+  nothing is written or committed.
+
+The rest of `quickcfg.toml` is kept as it is, comments and formatting
+included. It refuses to run if `quickcfg.toml` has uncommitted changes, and a
+directory containing `$` or `{` is refused, since it would be read as a
+[path](configuration.md#paths) template. A commit needs a git author, from
+`user.name` and `user.email`.
 
 Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
 `--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the

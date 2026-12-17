@@ -71,6 +71,10 @@ pub trait Git: Send + fmt::Debug {
     /// ignored.
     fn changes(&self) -> Result<Vec<String>>;
 
+    /// Commit the file at `path`, relative to the repository, as it is in the
+    /// working tree, leaving any other changes uncommitted.
+    fn commit(&self, path: &str, message: &str) -> Result<()>;
+
     /// Fetch the upstream of the current branch, updating its tracking branch.
     fn fetch_upstream(&self) -> Result<Upstream>;
 

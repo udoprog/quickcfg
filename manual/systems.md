@@ -261,6 +261,9 @@ paths = [
   absolute Windows path such as `C:\tools\bin`, is used as it is; others
   follow [Paths](configuration.md#paths).
 
+`qc path add <dir>` adds a directory here and commits it (see [Adding
+directories to PATH](cli.md#adding-directories-to-path)).
+
 ### On Linux
 
 With `~/.local/bin` and `~/.cargo/bin` present, this writes two files:

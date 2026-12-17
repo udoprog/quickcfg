@@ -6,6 +6,7 @@ use fanfare::Scope;
 use gix::ObjectId;
 use gix::bstr::{BStr, BString, ByteSlice};
 use gix::index::entry::{Flags, Mode};
+use gix::object::tree::EntryKind;
 use gix::progress::Discard;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix::remote::Direction;
@@ -342,6 +343,55 @@ impl Gix {
             .collect())
     }
 
+    fn try_commit(&self, path: &str, message: &str) -> Result<(), Cause> {
+        let workdir = self.repo.workdir().context(Message::MissingWorktree)?;
+        let file = worktree_path(workdir, path.into())?;
+
+        let blob = self.repo.write_blob(std::fs::read(&file)?)?.detach();
+        let parent = self.repo.head()?.id().map(|id| id.detach());
+
+        let tree = match parent {
+            Some(id) => self.repo.find_commit(id)?.tree_id()?.detach(),
+            None => ObjectId::empty_tree(self.repo.object_hash()),
+        };
+
+        let mut editor = self.repo.edit_tree(tree)?;
+        editor.upsert(path, EntryKind::Blob, blob)?;
+        let tree = editor.write()?.detach();
+
+        // The committer falls back to a made up identity for reflogs, which
+        // the commit must not get.
+        let author = self.repo.author().context(Message::MissingAuthor)??;
+        let committer = self.repo.committer().context(Message::MissingAuthor)??;
+
+        self.repo
+            .commit_as(committer, author, "HEAD", message, tree, parent)?;
+
+        // Record the committed file in the index, so that it is not seen as
+        // changed.
+        let mut index = self.repo.index_or_empty()?.as_ref().clone();
+        let metadata = gix::index::fs::Metadata::from_path_no_follow(&file)?;
+        let stat = gix::index::entry::Stat::from_fs(&metadata)?;
+
+        match index.entry_index_by_path(path.into()) {
+            Ok(n) => {
+                let entry = index
+                    .entries_mut()
+                    .get_mut(n)
+                    .context(Message::IllegalPath(path.to_owned()))?;
+                entry.id = blob;
+                entry.stat = stat;
+            }
+            Err(_) => {
+                index.dangerously_push_entry(stat, blob, Flags::empty(), Mode::FILE, path.into());
+                index.sort_entries();
+            }
+        }
+
+        index.write(Default::default(), Default::default())?;
+        Ok(())
+    }
+
     fn try_fetch_upstream(&self) -> Result<super::Upstream, Cause> {
         let head = self.repo.head_name()?.context(Message::DetachedHead)?;
 
@@ -431,6 +481,14 @@ impl super::Git for Gix {
             .with_context(|| Message::CheckingChanges(self.path.clone()))
     }
 
+    fn commit(&self, path: &str, message: &str) -> Result<()> {
+        self.try_commit(path, message)
+            .with_context(|| Message::Committing {
+                path: path.to_owned(),
+                repo: self.path.clone(),
+            })
+    }
+
     fn fetch_upstream(&self) -> Result<super::Upstream> {
         self.try_fetch_upstream()
             .with_context(|| Message::FetchingUpstream(self.path.clone()))
@@ -515,7 +573,6 @@ mod tests {
     use super::super::GitSystem as _;
     use super::*;
     use fanfare::testing::Recorder;
-    use gix::object::tree::EntryKind;
 
     /// A bare repository standing in for `origin`.
     struct Remote {
@@ -703,6 +760,68 @@ mod tests {
             warnings[0].hints(),
             ["use --force to reset it to the remote"]
         );
+    }
+
+    /// Give the repository at `path` an author.
+    fn identity(path: &Path) {
+        use std::io::Write as _;
+
+        let mut config = std::fs::OpenOptions::new()
+            .append(true)
+            .open(path.join(".git/config"))
+            .unwrap();
+
+        config
+            .write_all(b"[user]\n\tname = Test\n\temail = test@example.com\n")
+            .unwrap();
+    }
+
+    #[test]
+    fn commit_only_the_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        let first = remote.commit(&[("quickcfg.toml", "a"), ("other.txt", "o")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+        identity(&local);
+
+        std::fs::write(local.join("quickcfg.toml"), "b").unwrap();
+        std::fs::write(local.join("other.txt"), "changed").unwrap();
+        std::fs::write(local.join("new.toml"), "n").unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        git.commit("quickcfg.toml", "Add ~/bin to PATH").unwrap();
+
+        let repo = gix::open(&local).unwrap();
+        let head = repo.head_commit().unwrap();
+        assert_eq!(
+            head.parent_ids().map(|id| id.detach()).collect::<Vec<_>>(),
+            [first]
+        );
+        assert_eq!(head.message_raw().unwrap(), "Add ~/bin to PATH");
+        assert_eq!(head.author().unwrap().name, "Test");
+
+        let blob = |path: &str| {
+            let tree = head.tree().unwrap();
+            let entry = tree.lookup_entry_by_path(path).unwrap().unwrap();
+            String::from_utf8(entry.object().unwrap().data.clone()).unwrap()
+        };
+
+        assert_eq!(blob("quickcfg.toml"), "b");
+        assert_eq!(blob("other.txt"), "o");
+
+        let mut changes = git.changes().unwrap();
+        changes.sort();
+        assert_eq!(changes, ["new.toml", "other.txt"]);
+
+        // A file which was not tracked before.
+        git.commit("new.toml", "Add new.toml").unwrap();
+        assert_eq!(git.changes().unwrap(), ["other.txt"]);
+
+        let repo = gix::open(&local).unwrap();
+        let tree = repo.head_commit().unwrap().tree().unwrap();
+        assert!(tree.lookup_entry_by_path("new.toml").unwrap().is_some());
     }
 
     #[test]

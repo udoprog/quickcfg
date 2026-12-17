@@ -6,6 +6,7 @@ use directories::BaseDirs;
 use fanfare::Scope;
 use std::path::PathBuf;
 
+use crate::add_path::Os;
 use crate::error::{Message, Result};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -76,6 +77,27 @@ pub enum Action {
     /// Pull the configuration repository, rebasing local commits, then push
     /// them.
     Sync,
+    /// Change the directories added to `PATH`.
+    #[command(subcommand)]
+    Path(PathAction),
+}
+
+/// What `qc path` does.
+#[derive(Subcommand)]
+pub enum PathAction {
+    /// Add directories to the `path` system in quickcfg.toml and commit it.
+    /// Each is only added to `PATH` where it exists.
+    Add(PathAdd),
+}
+
+#[derive(clap::Args)]
+pub struct PathAdd {
+    /// Only add them on this operating system, in an `only-for` system.
+    #[arg(long, value_enum)]
+    pub os: Option<Os>,
+    /// The directories to add.
+    #[arg(required = true, value_name = "DIR")]
+    pub dirs: Vec<PathBuf>,
 }
 
 /// Output format for `--plan`.
@@ -169,8 +191,9 @@ impl Opts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Opts};
+    use super::{Action, Opts, Os, PathAction};
     use clap::{CommandFactory, Parser};
+    use std::path::PathBuf;
 
     #[test]
     fn parse_migrate() {
@@ -183,6 +206,24 @@ mod tests {
 
         let opts = Opts::try_parse_from(["qc", "--plan"]).expect("parses");
         assert!(opts.action.is_none());
+    }
+
+    #[test]
+    fn parse_path_add() {
+        let opts = Opts::try_parse_from([
+            "qc", "--root", "cfg", "path", "add", "--os", "linux", "a", "~/b",
+        ])
+        .expect("parses");
+
+        let Some(Action::Path(PathAction::Add(add))) = &opts.action else {
+            panic!("not `path add`");
+        };
+
+        assert_eq!(add.os, Some(Os::Linux));
+        assert_eq!(add.dirs, [PathBuf::from("a"), PathBuf::from("~/b")]);
+        assert_eq!(opts.root, Some(PathBuf::from("cfg")));
+
+        assert!(Opts::try_parse_from(["qc", "path", "add"]).is_err());
     }
 
     #[test]

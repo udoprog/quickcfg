@@ -11,7 +11,7 @@ use std::time::Duration;
 /// The configuration file in the configuration root.
 pub const CONFIG: &str = "quickcfg.toml";
 /// The YAML configuration file `qc migrate` converts.
-const YAML_CONFIG: &str = "quickcfg.yml";
+pub(crate) const YAML_CONFIG: &str = "quickcfg.yml";
 
 /// Default git refresh in seconds.
 const DEFAULT_GIT_REFRESH_SECONDS: u64 = 3600 * 24 * 3;
