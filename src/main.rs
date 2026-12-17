@@ -464,6 +464,7 @@ fn try_apply_config(
                 opts,
                 git_system,
                 scope,
+                select: |_| true,
             },
         )
     })?;

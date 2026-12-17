@@ -166,17 +166,21 @@ impl System {
     }
 }
 
-/// The systems to apply, with those which stand for others expanded.
+/// The systems to apply in configuration order, with those which stand for
+/// others expanded in their place.
 pub fn translate(systems: &[System]) -> Vec<&System> {
     let mut out = Vec::with_capacity(systems.len());
-    let mut queue = VecDeque::new();
-    queue.extend(systems);
+    let mut queue = VecDeque::from_iter(systems);
 
-    while let Some(system) = queue.pop_back() {
+    while let Some(system) = queue.pop_front() {
         match system.translate() {
             Translation::Discard => {}
             Translation::Keep => out.push(system),
-            Translation::Expand(systems) => queue.extend(systems),
+            Translation::Expand(systems) => {
+                for system in systems.iter().rev() {
+                    queue.push_front(system);
+                }
+            }
         }
     }
 
@@ -286,5 +290,55 @@ impl<'a> Dependency<'a> {
         }
 
         ids
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{System, translate};
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Systems {
+        systems: Vec<System>,
+    }
+
+    #[test]
+    fn translated_in_configuration_order() {
+        let config = r#"
+[[systems]]
+type = "path"
+id = "a"
+paths = []
+
+[[systems]]
+type = "only-for"
+
+[[systems.systems]]
+type = "only-for"
+
+[[systems.systems.systems]]
+type = "path"
+id = "b"
+paths = []
+
+[[systems.systems]]
+type = "path"
+id = "c"
+paths = []
+
+[[systems]]
+type = "path"
+id = "d"
+paths = []
+"#;
+
+        let config = toml::from_str::<Systems>(config).unwrap();
+        let ids = translate(&config.systems)
+            .into_iter()
+            .map(System::id)
+            .collect::<Vec<_>>();
+
+        assert_eq!(ids, [Some("a"), Some("b"), Some("c"), Some("d")]);
     }
 }

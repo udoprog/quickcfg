@@ -59,6 +59,8 @@ where
     pub git_system: &'a dyn git::GitSystem,
     /// Where warnings are reported.
     pub scope: &'a Scope,
+    /// Which systems to plan. The others keep their number.
+    pub select: fn(&System) -> bool,
 }
 
 /// A system as planned.
@@ -106,6 +108,10 @@ impl Plan {
         let results = systems
             .par_iter()
             .map(|system| {
+                if !(input.select)(system) {
+                    return Ok((Vec::new(), Vec::new()));
+                }
+
                 let unchanged = Mutex::new(Vec::new());
 
                 let units = system.apply(SystemInput {

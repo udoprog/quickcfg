@@ -208,6 +208,7 @@ impl Fixture {
                 opts: &opts,
                 git_system: &*git_system,
                 scope: &recorder,
+                select: |_| true,
             },
         );
 

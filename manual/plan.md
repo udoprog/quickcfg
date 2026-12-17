@@ -39,12 +39,12 @@ running, and `qc` exits with an error listing what failed.
 qc --plan
 ```
 
-prints what would change, grouped by system, followed by the execution stages:
+prints what would change, grouped by system, followed by the execution stages.
+Systems are numbered from `#0` in the order they are configured, with those
+inside an `only-for` taking its place:
 
 ```text
-system #0 link `qc://home/.vimrc` to `qc://home/.config/nvim/init.vim` (requires: dotfiles)
-  > link        /home/john/.vimrc -> .config/nvim/init.vim
-system #1 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]
+system #0 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
 /home/john/.gitconfig
    1   [user]
@@ -56,6 +56,8 @@ system #1 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]
   + create      /home/john/.config/nvim/init.vim (11 bytes, mode 644)
 /home/john/.config/nvim/init.vim · new file
    1 + set number
+system #1 link `qc://home/.vimrc` to `qc://home/.config/nvim/init.vim` (requires: dotfiles)
+  > link        /home/john/.vimrc -> .config/nvim/init.vim
 
 stages
 ├─ 1 parallel (2 unit(s))

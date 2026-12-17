@@ -234,15 +234,7 @@ fn expected(
 
     // Only systems which write files are planned, which need no package
     // manager.
-    let systems = system::translate(&config.systems)
-        .into_iter()
-        .filter(|s| {
-            matches!(
-                s,
-                System::CopyDir(..) | System::LinkDir(..) | System::Link(..) | System::Paths(..)
-            )
-        })
-        .collect::<Vec<_>>();
+    let systems = system::translate(&config.systems);
 
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
@@ -271,6 +263,15 @@ fn expected(
             opts: verify.opts,
             git_system: &*git_system,
             scope: verify.scope,
+            select: |system| {
+                matches!(
+                    system,
+                    System::CopyDir(..)
+                        | System::LinkDir(..)
+                        | System::Link(..)
+                        | System::Paths(..)
+                )
+            },
         },
     )?;
 
