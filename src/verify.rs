@@ -11,6 +11,7 @@ use crate::unit::{self, Unit, UnitAllocator};
 use crate::{Config, Db, Dirs, FileSystem, Opts, Timestamp, git, hierarchy, packages};
 use because::Context as _;
 use fanfare::{Scope, Text};
+use relative_path::RelativePathBuf;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
@@ -46,8 +47,8 @@ struct Problem {
 #[derive(Debug, PartialEq, Eq)]
 enum Issue {
     Missing,
-    /// The contents of a file differ.
-    Contents,
+    /// The contents of a file differ from those with the recorded checksum.
+    Contents(Option<String>),
     /// A symlink points to the given target instead.
     Target(PathBuf),
     /// Something else is where the given kind of entry was written.
@@ -60,7 +61,7 @@ impl fmt::Display for Issue {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Issue::Missing => f.write_str("missing"),
-            Issue::Contents => f.write_str("contents changed"),
+            Issue::Contents(..) => f.write_str("contents changed"),
             Issue::Target(target) => {
                 write!(f, "link target changed, now {}", target.display())
             }
@@ -73,8 +74,16 @@ impl fmt::Display for Issue {
     }
 }
 
+/// What the configuration would write to a file now.
+struct Expected {
+    content: Vec<u8>,
+    /// What it is rendered from, relative to the configuration root when in
+    /// it. Unset for generated contents.
+    source: Option<String>,
+}
+
 /// Print a line for each recorded path which differs, with a diff from a
-/// changed text file to what would be written to it.
+/// changed text file to what would be written to it now.
 ///
 /// Fails if anything differs.
 pub fn run(verify: Verify<'_>) -> Result<(), Error> {
@@ -86,7 +95,10 @@ pub fn run(verify: Verify<'_>) -> Result<(), Error> {
     }
 
     // Only a changed file needs the configuration, to tell what it should be.
-    let expected = if problems.iter().any(|p| p.issue == Issue::Contents) {
+    let expected = if problems
+        .iter()
+        .any(|p| matches!(p.issue, Issue::Contents(..)))
+    {
         expected(&verify, state)
     } else {
         Ok(HashMap::new())
@@ -201,7 +213,7 @@ fn compare(fs: &dyn Filesystem, path: &Path, file: &FileRecord) -> Result<Option
         return Ok(Some(Issue::Target(target)));
     }
 
-    Ok(Some(Issue::Contents))
+    Ok(Some(Issue::Contents(file.checksum.clone())))
 }
 
 /// What the configuration would write to each file, by path.
@@ -210,7 +222,7 @@ fn compare(fs: &dyn Filesystem, path: &Path, file: &FileRecord) -> Result<Option
 fn expected(
     verify: &Verify<'_>,
     state: crate::DiskState,
-) -> Result<HashMap<PathBuf, Vec<u8>>, Error> {
+) -> Result<HashMap<PathBuf, Expected>, Error> {
     let root = verify.root;
     let config = Config::load_from(verify.fs, root)?.unwrap_or_default();
     let now = Timestamp::now();
@@ -287,17 +299,32 @@ fn expected(
             _ => continue,
         };
 
-        out.insert(path.clone(), content);
+        let source = unit
+            .unit()
+            .writes()
+            .and_then(|(.., from)| from)
+            .map(|from| source_name(from, root));
+
+        out.insert(path.clone(), Expected { content, source });
     }
 
     Ok(out)
+}
+
+/// Name a source relative to the configuration root, when it is in it.
+fn source_name(from: &Path, root: &Path) -> String {
+    from.strip_prefix(root)
+        .ok()
+        .and_then(|rest| RelativePathBuf::from_path(rest).ok())
+        .map(RelativePathBuf::into_string)
+        .unwrap_or_else(|| from.display().to_string())
 }
 
 fn push_problem(
     fs: &dyn Filesystem,
     list: &mut Output,
     problem: &Problem,
-    contents: &HashMap<PathBuf, Vec<u8>>,
+    contents: &HashMap<PathBuf, Expected>,
 ) -> Result<(), Error> {
     let Problem { uri, path, issue } = problem;
 
@@ -310,9 +337,9 @@ fn push_problem(
             .removed(issue.to_string()),
     );
 
-    if *issue != Issue::Contents {
+    let Issue::Contents(recorded) = issue else {
         return Ok(());
-    }
+    };
 
     let Some(new) = contents.get(path) else {
         return Ok(());
@@ -321,7 +348,31 @@ fn push_problem(
     let old = fs
         .read(path)
         .with_context(|| Message::Reading(path.clone()))?;
-    plan::file_diff(list, path, &old, new);
+
+    // The source may have become what is on disk since the problem was found.
+    if old == new.content {
+        return Ok(());
+    }
+
+    let now = match &new.source {
+        Some(source) => format!("what {source} renders now"),
+        None => String::from("what qc generates now"),
+    };
+
+    list.push(
+        Text::new()
+            .plain("  ")
+            .muted(format!("(- on disk, + {now})")),
+    );
+
+    // Only the checksum of what was written is kept.
+    if recorded.as_deref() != Some(unit::sha256(&new.content).as_str()) {
+        list.push(Text::new().plain("  ").muted(
+            "qc does not know what it wrote: the recorded checksum does not match + either",
+        ));
+    }
+
+    plan::file_diff(list, path, &old, &new.content);
     Ok(())
 }
 

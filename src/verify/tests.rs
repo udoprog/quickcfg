@@ -161,8 +161,29 @@ fn changed_with_a_diff() {
     assert!(out.contains(": contents changed\n"), "{out}");
     assert!(out.contains("-edited"), "{out}");
     assert!(out.contains("+one"), "{out}");
+    assert!(
+        out.contains("(- on disk, + what src/a renders now)\n"),
+        "{out}"
+    );
+    assert!(!out.contains("does not know"), "{out}");
     assert_eq!(f.read(&a), "edited\n");
     assert!(f.fs.symlink_metadata(&f.path(".state")).is_err());
+}
+
+#[test]
+fn source_changed_since_it_was_written() {
+    let f = Fixture::new("false");
+    f.write("src/a", "new\n");
+    let a = f.write("home/a", "edited\n");
+    f.record(&a, FileKind::File, "old\n");
+
+    let out = f.problems(1);
+    assert!(
+        out.contains("(- on disk, + what src/a renders now)\n"),
+        "{out}"
+    );
+    assert!(out.contains("qc does not know what it wrote"), "{out}");
+    assert!(out.contains("+new"), "{out}");
 }
 
 #[test]
@@ -180,6 +201,8 @@ fn changed_templates_are_rendered() {
 
         let out = f.problems(1);
         assert!(out.contains("+rendered"), "{templates}: {out}");
+        assert!(out.contains("what src/a renders now"), "{templates}: {out}");
+        assert!(!out.contains("does not know"), "{templates}: {out}");
     }
 }
 

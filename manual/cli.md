@@ -125,10 +125,12 @@ wrong, and exits with status 1:
 * `moved`: the URI now resolves to another path, such as when
   `XDG_CONFIG_HOME` has changed. The recorded path is still the one compared.
 
-A changed text file is followed by a diff from what is there to what `qc`
-would write with the current configuration, which also includes any changes to
-the configuration not yet applied. There is no diff if the two are the same,
-for binary files or if the system which writes the file cannot be planned.
+A changed text file is followed by a diff from what is on disk (`-`) to what
+its source renders now (`+`), which also includes any changes to the
+configuration not yet applied. `qc` keeps only the checksum of what it wrote;
+if that does not match the `+` side either, the output says that `qc` does not
+know what it wrote. There is no diff if the two sides are the same, for binary
+files or if the system which writes the file cannot be planned.
 
 It does not check for updates, apply anything, write state or run package
 managers. Of the options below, use it with `--root`, `--full-diff` and
