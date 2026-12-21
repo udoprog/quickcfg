@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use terrarium::{Filesystem, RealFs};
+use terrarium::{Filesystem, Real};
 
 /// The configuration file in the configuration root.
 pub const CONFIG: &str = "quickcfg.toml";
@@ -53,12 +53,12 @@ impl Config {
 
     /// Load the configuration in `root`, `None` if it has none.
     pub fn load(root: &Path) -> Result<Option<Config>> {
-        Self::load_from(&RealFs, root)
+        Self::load_from(&Real.into(), root)
     }
 
     /// Load the configuration in `root` of `fs`, `None` if it has none.
-    pub(crate) fn load_from(fs: &dyn Filesystem, root: &Path) -> Result<Option<Config>> {
-        Self::load_with(|name| match fs.read_to_string(&root.join(name)) {
+    pub(crate) fn load_from(fs: &Filesystem, root: &Path) -> Result<Option<Config>> {
+        Self::load_with(|name| match fs.read_to_string(root.join(name)) {
             Ok(s) => Ok(Some(s)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),

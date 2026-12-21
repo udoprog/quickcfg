@@ -297,12 +297,7 @@ impl Plan {
 
     /// Describe what the plan would do, inspecting the filesystem without
     /// changing it.
-    pub fn report(
-        &self,
-        fs: &dyn Filesystem,
-        data: &Data,
-        state: &State<'_>,
-    ) -> Result<Report, Error> {
+    pub fn report(&self, fs: &Filesystem, data: &Data, state: &State<'_>) -> Result<Report, Error> {
         let mut providers = HashMap::<Dependency, BTreeSet<UnitId>>::new();
 
         for unit in self.units() {
@@ -604,7 +599,7 @@ impl Report {
 
 /// Describe what the given unit does to the filesystem, if anything.
 fn describe_change(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     unit: &Unit,
     data: &Data,
     state: &State<'_>,
@@ -797,7 +792,7 @@ fn checksum(bytes: &[u8]) -> String {
 
 /// Inspect a path without following symlinks, reading the contents of small
 /// regular files.
-fn inspect(fs: &dyn Filesystem, path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
+fn inspect(fs: &Filesystem, path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>>), Error> {
     let Some(m) = file_system::try_open_meta(fs, path)? else {
         return Ok((None, None));
     };
@@ -839,7 +834,7 @@ fn inspect(fs: &dyn Filesystem, path: &Path) -> Result<(Option<Meta>, Option<Vec
     Ok((Some(meta), bytes))
 }
 
-fn inspect_source(fs: &dyn Filesystem, path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
+fn inspect_source(fs: &Filesystem, path: &Path) -> Result<(Meta, Option<Vec<u8>>), Error> {
     match inspect(fs, path)? {
         (Some(meta), bytes) => Ok((meta, bytes)),
         (None, _) => Err(Message::MissingSource(path.to_owned()).into()),

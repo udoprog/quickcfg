@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use terrarium::RealFs;
+use terrarium::Real;
 
 /// A user `Path` in memory.
 #[derive(Debug, Default)]
@@ -185,7 +185,8 @@ fn plan_and_apply<'a>(
     let data = Data::new(None, []);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let file_system = FileSystem::new(&RealFs, &root.join(".state"), &allocator, &data);
+    let fs = Real.into();
+    let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator, &data);
     let git_system = git::setup().unwrap();
     let environment = HashMap::from([("HOME".to_string(), "/home/me".to_string())]);
     let scope = Recorder::new();
@@ -224,7 +225,7 @@ fn plan_and_apply<'a>(
         let mut local = State::new(config, now);
 
         unit.apply(UnitInput {
-            fs: &RealFs,
+            fs: &Real.into(),
             packages: &packages,
             data: &data,
             read_state: &*state,

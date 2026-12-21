@@ -46,11 +46,7 @@ pub(crate) fn global_excludes() -> Gitignore {
 }
 
 /// List `root` and everything below it which isn't ignored.
-pub(crate) fn walk(
-    fs: &dyn Filesystem,
-    root: &Path,
-    global: &Gitignore,
-) -> Result<Vec<Entry>, Error> {
+pub(crate) fn walk(fs: &Filesystem, root: &Path, global: &Gitignore) -> Result<Vec<Entry>, Error> {
     let metadata = fs
         .symlink_metadata(root)
         .with_context(|| Message::Walking(root.to_owned()))?;
@@ -99,7 +95,7 @@ pub(crate) fn walk(
 }
 
 struct Walker<'a> {
-    fs: &'a dyn Filesystem,
+    fs: &'a Filesystem,
     root: &'a Path,
     /// The canonical path of the root, which the ignore files above the root
     /// are matched against.
@@ -215,10 +211,10 @@ struct Layer {
 }
 
 impl Layer {
-    fn read(fs: &dyn Filesystem, dir: &Path) -> Result<Self, Error> {
+    fn read(fs: &Filesystem, dir: &Path) -> Result<Self, Error> {
         let git = dir.join(".git");
         let git_kind = fs.metadata(&git).ok().map(|m| m.kind());
-        let has_git = git_kind.is_some() || fs.metadata(&dir.join(".jj")).is_ok();
+        let has_git = git_kind.is_some() || fs.metadata(dir.join(".jj")).is_ok();
 
         let exclude = match git_kind {
             Some(Kind::File) => common_git_dir(fs, &git)?.map(|d| d.join("info").join("exclude")),
@@ -236,7 +232,7 @@ impl Layer {
 
 /// Build a matcher for the ignore file at `path`, whose patterns are relative
 /// to `dir`. It matches nothing if there is no such file.
-fn matcher(fs: &dyn Filesystem, dir: &Path, path: Option<&Path>) -> Result<Gitignore, Error> {
+fn matcher(fs: &Filesystem, dir: &Path, path: Option<&Path>) -> Result<Gitignore, Error> {
     let mut builder = GitignoreBuilder::new(dir);
 
     if let Some(path) = path
@@ -267,7 +263,7 @@ fn matcher(fs: &dyn Filesystem, dir: &Path, path: Option<&Path>) -> Result<Gitig
 
 /// The common git directory of a worktree whose `.git` is the file at `git`,
 /// or `None` if it isn't one.
-fn common_git_dir(fs: &dyn Filesystem, git: &Path) -> Result<Option<PathBuf>, Error> {
+fn common_git_dir(fs: &Filesystem, git: &Path) -> Result<Option<PathBuf>, Error> {
     let Some(contents) = read(fs, git)? else {
         return Ok(None);
     };
@@ -301,7 +297,7 @@ fn common_git_dir(fs: &dyn Filesystem, git: &Path) -> Result<Option<PathBuf>, Er
 }
 
 /// Read the file at `path`, or `None` if there is none.
-fn read(fs: &dyn Filesystem, path: &Path) -> Result<Option<Vec<u8>>, Error> {
+fn read(fs: &Filesystem, path: &Path) -> Result<Option<Vec<u8>>, Error> {
     match fs.read(path) {
         Ok(contents) => Ok(Some(contents)),
         // A directory with the name of an ignore file has no rules in it.

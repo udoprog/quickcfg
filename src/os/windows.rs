@@ -34,7 +34,7 @@ where
 }
 
 /// Add the given modes (on top of the existing ones).
-pub fn add_mode(_: &dyn Filesystem, mode: &AddMode) -> Result<(), Error> {
+pub fn add_mode(_: &Filesystem, mode: &AddMode) -> Result<(), Error> {
     if mode.is_executable() {
         // NB: windows files are executable if they have the .exe extension.
         if mode.path.extension() != Some(consts::EXE_EXTENSION.as_ref()) {
@@ -62,6 +62,6 @@ pub fn mode(_: &Metadata) -> Option<u32> {
 /// NB: the only permission windows has is the readonly flag. Propagating it
 /// would mark the destination readonly and cause the next copy over it to
 /// fail, so this is deliberately a no-op.
-pub fn copy_permissions(_: &dyn Filesystem, _: &Path, _: &Path) -> Result<(), Error> {
+pub fn copy_permissions(_: &Filesystem, _: &Path, _: &Path) -> Result<(), Error> {
     Ok(())
 }

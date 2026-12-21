@@ -6,18 +6,18 @@ use crate::{Db, Dirs, DiskState, Opts, Timestamp};
 use clap::Parser;
 use fanfare::testing::Recorder;
 use std::path::{Path, PathBuf};
-use terrarium::{Filesystem, MemoryFs};
+use terrarium::Memory;
 
 /// A configuration root on a filesystem in memory, with a database in memory.
 struct Fixture {
-    fs: MemoryFs,
+    fs: Memory,
     root: PathBuf,
     db: Db,
 }
 
 impl Fixture {
     fn new(templates: &str) -> Self {
-        let fs = MemoryFs::new();
+        let fs = Memory::new();
         let root = fs.current_dir().unwrap().join("qc");
         fs.create_dir_all(&root).unwrap();
         let f = Self {
@@ -46,7 +46,7 @@ impl Fixture {
     }
 
     fn read(&self, path: &Path) -> String {
-        (&self.fs as &dyn Filesystem).read_to_string(path).unwrap()
+        self.fs.read_to_string(path).unwrap()
     }
 
     fn dirs(&self) -> Dirs {
@@ -90,7 +90,7 @@ impl Fixture {
         let recorder = Recorder::new();
 
         let result = run(Verify {
-            fs: &self.fs,
+            fs: &self.fs.clone().into(),
             root: &self.root,
             dirs: Some(&dirs),
             db: &self.db,
@@ -155,7 +155,7 @@ fn changed_with_a_diff() {
 
     // An edit which kept the modification time is still compared.
     let modified = f.fs.metadata(&source).unwrap().modified().unwrap();
-    crate::FileSystem::touch(&f.fs, &a, &modified).unwrap();
+    crate::FileSystem::touch(&f.fs.clone().into(), &a, &modified).unwrap();
 
     let out = f.problems(1);
     assert!(out.contains(": contents changed\n"), "{out}");
@@ -167,7 +167,7 @@ fn changed_with_a_diff() {
     );
     assert!(!out.contains("does not know"), "{out}");
     assert_eq!(f.read(&a), "edited\n");
-    assert!(f.fs.symlink_metadata(&f.path(".state")).is_err());
+    assert!(f.fs.symlink_metadata(f.path(".state")).is_err());
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn files_are_listed_without_a_configuration_to_compare_with() {
 #[test]
 fn kind_changed() {
     let f = Fixture::new("false");
-    f.fs.create_dir_all(&f.path("home/a")).unwrap();
+    f.fs.create_dir_all(f.path("home/a")).unwrap();
     f.record(&f.path("home/a"), FileKind::File, "one\n");
     let b = f.write("home/b", "");
     f.record(&b, FileKind::Directory, "");

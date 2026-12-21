@@ -21,7 +21,7 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use terrarium::{Filesystem, RealFs};
+use terrarium::{Filesystem, Real};
 
 fn main() -> ExitCode {
     let opts = Opts::parse();
@@ -125,7 +125,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let git = git_system.open(&root)?;
 
         add_path::run(add_path::AddPath {
-            fs: &RealFs,
+            fs: &Real.into(),
             git: &*git,
             root: &root,
             home: base_dirs.home_dir(),
@@ -198,7 +198,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let dirs = base_dirs.as_ref().map(Dirs::from);
 
         verify::run(verify::Verify {
-            fs: &RealFs,
+            fs: &Real.into(),
             root: &root,
             dirs: dirs.as_ref(),
             db: &db,
@@ -442,7 +442,7 @@ fn try_apply_config(
 
     let allocator = UnitAllocator::default();
 
-    let fs: &dyn Filesystem = &RealFs;
+    let fs: &Filesystem = &Real.into();
     let file_system = FileSystem::new(fs, state_dir, &allocator, &data).with_global_excludes();
 
     let systems = system::translate(&config.systems);
@@ -502,7 +502,7 @@ fn try_apply_config(
 /// Print the plan in the requested format.
 fn print_plan(
     scope: &Scope,
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     plan: &Plan,
     opts: &Opts,
     data: &Data,

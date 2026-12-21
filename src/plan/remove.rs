@@ -29,7 +29,7 @@ pub(super) struct Removals {
 /// removed if everything in it is, and is kept while anything produced is
 /// inside of it.
 pub(super) fn plan(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     files: &BTreeMap<String, FileRecord>,
     produced: &HashSet<PathBuf>,
     uri: impl Fn(&Path) -> Option<String>,
@@ -106,7 +106,7 @@ fn remove(allocator: &UnitAllocator, uri: &str, file: &FileRecord) -> SystemUnit
 /// The units removing everything in `dir`, or `None` if something in it is not
 /// removed.
 fn removed_entries(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     dir: &Path,
     removed: &HashMap<PathBuf, UnitId>,
 ) -> Result<Option<Vec<Dependency>>, Error> {

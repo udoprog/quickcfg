@@ -21,7 +21,7 @@ use terrarium::{Filesystem, Kind};
 /// What [run] works with.
 pub struct Verify<'a> {
     /// The filesystem the recorded files are compared against.
-    pub fs: &'a dyn Filesystem,
+    pub fs: &'a Filesystem,
     /// The configuration root.
     pub root: &'a Path,
     pub dirs: Option<&'a Dirs>,
@@ -122,7 +122,7 @@ pub fn run(verify: Verify<'_>) -> Result<(), Error> {
 }
 
 fn inspect(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     files: &BTreeMap<String, FileRecord>,
     dirs: Option<&Dirs>,
 ) -> Result<Vec<Problem>, Error> {
@@ -174,7 +174,7 @@ fn inspect(
 }
 
 /// Compare what is at `path` with what was written there.
-fn compare(fs: &dyn Filesystem, path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
+fn compare(fs: &Filesystem, path: &Path, file: &FileRecord) -> Result<Option<Issue>, Error> {
     let meta = match fs.symlink_metadata(path) {
         Ok(meta) => meta,
         // Also when a directory above it has been replaced by a file.
@@ -322,7 +322,7 @@ fn source_name(from: &Path, root: &Path) -> String {
 }
 
 fn push_problem(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     list: &mut Output,
     problem: &Problem,
     contents: &HashMap<PathBuf, Expected>,

@@ -39,7 +39,7 @@ impl Os {
 
 /// What [`run`] is asked to do.
 pub struct AddPath<'a> {
-    pub fs: &'a dyn Filesystem,
+    pub fs: &'a Filesystem,
     pub git: &'a dyn Git,
     pub root: &'a Path,
     pub home: &'a Path,
@@ -81,7 +81,7 @@ pub fn run(add: AddPath<'_>) -> Result<()> {
         Ok(source) => source,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             // Never start a new quickcfg.toml beside one still in YAML.
-            if fs.metadata(&root.join(YAML_CONFIG)).is_ok() {
+            if fs.metadata(root.join(YAML_CONFIG)).is_ok() {
                 return Err(Message::YamlConfiguration.into());
             }
 

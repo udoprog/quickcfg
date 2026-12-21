@@ -18,7 +18,7 @@ use super::Plan;
 /// What [`Plan::execute`] needs.
 pub struct Execute<'a, 's> {
     /// The filesystem units write to.
-    pub fs: &'a dyn Filesystem,
+    pub fs: &'a Filesystem,
     /// The pool parallel stages run on.
     pub pool: &'a rayon::ThreadPool,
     pub config: &'a Config,

@@ -27,7 +27,7 @@ pub fn detect_git() -> Result<PathBuf> {
 }
 
 /// Add the given modes (on top of the existing ones).
-pub fn add_mode(fs: &dyn Filesystem, add_mode: &AddMode) -> Result<()> {
+pub fn add_mode(fs: &Filesystem, add_mode: &AddMode) -> Result<()> {
     let mode = fs
         .metadata(&add_mode.path)
         .with_context(|| Message::ReadingMetadata(add_mode.path.clone()))?
@@ -50,7 +50,7 @@ pub fn mode(meta: &Metadata) -> Option<u32> {
 }
 
 /// Copy the permissions of `from` onto `to`.
-pub fn copy_permissions(fs: &dyn Filesystem, from: &Path, to: &Path) -> Result<()> {
+pub fn copy_permissions(fs: &Filesystem, from: &Path, to: &Path) -> Result<()> {
     let mode = fs
         .metadata(from)
         .with_context(|| Message::ReadingMetadata(from.to_owned()))?

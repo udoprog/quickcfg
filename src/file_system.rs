@@ -27,7 +27,7 @@ pub struct FileSystemInner {
 
 /// Helper and tracker of any filesystem modifications.
 pub struct FileSystem<'a> {
-    fs: &'a dyn Filesystem,
+    fs: &'a Filesystem,
     state_dir: PathBuf,
     allocator: &'a UnitAllocator,
     data: &'a Data,
@@ -57,7 +57,7 @@ macro_rules! dependency {
 impl<'a> FileSystem<'a> {
     /// Create new, thread-safe file utilities.
     pub fn new(
-        fs: &'a dyn Filesystem,
+        fs: &'a Filesystem,
         state_dir: &Path,
         allocator: &'a UnitAllocator,
         data: &'a Data,
@@ -74,7 +74,7 @@ impl<'a> FileSystem<'a> {
     }
 
     /// The filesystem files are planned against.
-    pub fn fs(&self) -> &'a dyn Filesystem {
+    pub fn fs(&self) -> &'a Filesystem {
         self.fs
     }
 
@@ -474,7 +474,7 @@ impl<'a> FileSystem<'a> {
     }
 
     /// Update timestamps for the given path.
-    pub fn touch(fs: &dyn Filesystem, path: &Path, timestamp: &SystemTime) -> Result<(), Error> {
+    pub fn touch(fs: &Filesystem, path: &Path, timestamp: &SystemTime) -> Result<(), Error> {
         fs.set_times(path, FileTimes::new().set_modified(*timestamp))
             .with_context(|| Message::UpdatingTimestamps(path.to_owned()))?;
         Ok(())
@@ -530,7 +530,7 @@ impl<'a> FileSystem<'a> {
 
 /// Read the metadata of `path` without following a symlink there, or `None`
 /// if nothing is there.
-pub(crate) fn try_open_meta(fs: &dyn Filesystem, path: &Path) -> Result<Option<Metadata>, Error> {
+pub(crate) fn try_open_meta(fs: &Filesystem, path: &Path) -> Result<Option<Metadata>, Error> {
     match fs.symlink_metadata(path) {
         Ok(m) => Ok(Some(m)),
         Err(e) => match e.kind() {
@@ -542,7 +542,7 @@ pub(crate) fn try_open_meta(fs: &dyn Filesystem, path: &Path) -> Result<Option<M
 
 /// Write `contents` to `path`, replacing what a file there has, like
 /// [`std::fs::write`].
-pub(crate) fn write(fs: &dyn Filesystem, path: &Path, contents: &[u8]) -> io::Result<()> {
+pub(crate) fn write(fs: &Filesystem, path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
 
     fs.open_with(path, &write_options())?.write_all(contents)
@@ -550,7 +550,7 @@ pub(crate) fn write(fs: &dyn Filesystem, path: &Path, contents: &[u8]) -> io::Re
 
 /// Copy the contents of `from` to `to`, replacing what a file there has, like
 /// [`std::fs::copy`] without the permissions.
-pub(crate) fn copy(fs: &dyn Filesystem, from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn copy(fs: &Filesystem, from: &Path, to: &Path) -> io::Result<()> {
     let mut from = fs.open(from)?;
     let mut to = fs.open_with(to, &write_options())?;
     io::copy(&mut from, &mut to)?;

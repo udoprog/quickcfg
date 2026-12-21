@@ -3,7 +3,7 @@ use crate::error::Result;
 use crate::testing::FakeGit;
 use fanfare::testing::Recorder;
 use std::path::{Path, PathBuf};
-use terrarium::{Filesystem, MemoryFs};
+use terrarium::Memory;
 
 fn add(source: &str, os: Option<Os>, entries: &[&str]) -> (String, Vec<String>, Vec<String>) {
     let entries = entries.iter().map(|e| e.to_string()).collect::<Vec<_>>();
@@ -296,7 +296,7 @@ fn messages() {
 }
 
 struct Fixture {
-    fs: MemoryFs,
+    fs: Memory,
     git: FakeGit,
     root: PathBuf,
     home: PathBuf,
@@ -305,7 +305,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let fs = MemoryFs::new();
+        let fs = Memory::new();
         let base = fs.current_dir().unwrap();
         let root = base.join("cfg");
         let home = base.join("home");
@@ -324,20 +324,19 @@ impl Fixture {
 
     fn write(&self, name: &str, text: &str) {
         use std::io::Write as _;
-        let mut file = self.fs.create(&self.root.join(name)).unwrap();
+        let mut file = self.fs.create(self.root.join(name)).unwrap();
         file.write_all(text.as_bytes()).unwrap();
     }
 
     fn config(&self) -> Option<String> {
-        let fs: &dyn Filesystem = &self.fs;
-        fs.read_to_string(&self.root.join("quickcfg.toml")).ok()
+        self.fs.read_to_string(self.root.join("quickcfg.toml")).ok()
     }
 
     fn run(&self, os: Option<Os>, dirs: &[&str]) -> Result<()> {
         let dirs = dirs.iter().map(PathBuf::from).collect::<Vec<_>>();
 
         run(AddPath {
-            fs: &self.fs,
+            fs: &self.fs.clone().into(),
             git: &self.git,
             root: &self.root,
             home: &self.home,

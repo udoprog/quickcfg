@@ -56,7 +56,7 @@ impl UnitAllocator {
 /// All inputs for a system.
 pub struct UnitInput<'a, 's> {
     /// The filesystem files are written to.
-    pub fs: &'a dyn Filesystem,
+    pub fs: &'a Filesystem,
     /// Primary package manager.
     pub packages: &'a packages::Provider,
     /// Data loaded from the hierarchy.
@@ -252,7 +252,7 @@ impl SystemUnit {
 
 /// The SHA-256 in hex of the contents of a file or the target of a symlink.
 pub(crate) fn checksum(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     kind: FileKind,
     path: &Path,
 ) -> std::io::Result<Option<String>> {
@@ -513,7 +513,7 @@ impl CopyTemplate {
 
     /// Read the template source and the hierarchy data it asks for.
     pub(crate) fn load(
-        fs: &dyn Filesystem,
+        fs: &Filesystem,
         from: &Path,
         data: &Data,
     ) -> Result<(String, Table), Error> {
@@ -568,7 +568,7 @@ impl CopyTemplate {
     }
 
     /// Load and render the template at `from`, failing if it cannot be.
-    pub(crate) fn check(fs: &dyn Filesystem, from: &Path, data: &Data) -> Result<(), Error> {
+    pub(crate) fn check(fs: &Filesystem, from: &Path, data: &Data) -> Result<(), Error> {
         let (content, values) = Self::load(fs, from, data)?;
         Self::render(from, &content, &values)?;
         Ok(())

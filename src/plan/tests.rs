@@ -9,7 +9,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::io;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terrarium::{Kind, MemoryFs};
+use terrarium::{Kind, Memory};
 
 #[derive(Deserialize)]
 struct Systems {
@@ -24,14 +24,14 @@ struct Planned {
 /// A configuration root on a filesystem in memory, with the state database in
 /// memory beside it.
 struct Fixture {
-    fs: MemoryFs,
+    fs: Memory,
     root: PathBuf,
     db: Db,
 }
 
 impl Fixture {
     fn new() -> Self {
-        let fs = MemoryFs::new();
+        let fs = Memory::new();
         let root = fs.current_dir().unwrap().join("qc");
         fs.create_dir_all(&root).unwrap();
 
@@ -46,8 +46,8 @@ impl Fixture {
         &self.root
     }
 
-    fn fs(&self) -> &dyn Filesystem {
-        &self.fs
+    fn fs(&self) -> Filesystem {
+        self.fs.clone().into()
     }
 
     /// The user's directories, under `<root>/home`.
@@ -72,7 +72,7 @@ impl Fixture {
     }
 
     fn read(&self, path: impl AsRef<Path>) -> String {
-        self.fs().read_to_string(path.as_ref()).unwrap()
+        self.fs.read_to_string(path).unwrap()
     }
 
     fn kind(&self, path: &Path) -> Option<Kind> {
@@ -110,7 +110,7 @@ impl Fixture {
 
     #[cfg(unix)]
     fn symlink(&self, target: &str, path: &Path) {
-        self.fs.symlink(Path::new(target), path).unwrap();
+        self.fs.symlink(target, path).unwrap();
     }
 
     #[cfg(unix)]
@@ -123,12 +123,12 @@ impl Fixture {
     }
 
     fn sync_mtime(&self, from: &Path, to: &Path) {
-        FileSystem::touch(self.fs(), to, &self.modified(from)).unwrap();
+        FileSystem::touch(&self.fs(), to, &self.modified(from)).unwrap();
     }
 
     fn age(&self, path: &Path) {
         let old = UNIX_EPOCH + Duration::from_secs(1_000_000);
-        FileSystem::touch(self.fs(), path, &old).unwrap();
+        FileSystem::touch(&self.fs(), path, &old).unwrap();
     }
 
     fn files(&self) -> BTreeMap<String, FileRecord> {
@@ -144,7 +144,7 @@ impl Fixture {
         let config = Config::default();
         let state = State::new(&config, Timestamp::now());
         let plan = self.build(args, systems, &data, &state)?;
-        let report = plan.report(self.fs(), &data, &state).unwrap();
+        let report = plan.report(&self.fs(), &data, &state).unwrap();
         Ok(Planned { plan, report })
     }
 
@@ -158,7 +158,7 @@ impl Fixture {
             .into_state(&config, Timestamp::now());
         let data = Data::new(None, []);
         let plan = self.build(args, systems, &data, &state).unwrap();
-        let report = plan.report(self.fs(), &data, &state).unwrap();
+        let report = plan.report(&self.fs(), &data, &state).unwrap();
         Planned { plan, report }
     }
 
@@ -185,7 +185,8 @@ impl Fixture {
         let facts = Facts::new([]);
         let packages = <packages::Provider as Default>::default();
         let allocator = UnitAllocator::default();
-        let file_system = FileSystem::new(self.fs(), &root.join(".state"), &allocator, data);
+        let fs = self.fs();
+        let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator, data);
         let git_system = git::setup().unwrap();
         let systems = toml::from_str::<Systems>(systems).unwrap().systems;
         let systems = systems.iter().collect::<Vec<_>>();
@@ -253,7 +254,7 @@ impl Fixture {
         let plan = self.build_in(dirs, args, systems, &data, &state)?;
         assert!(plan.schedule.unscheduled.is_empty());
 
-        let check = plan.check(self.fs(), &data, &state).unwrap();
+        let check = plan.check(&self.fs(), &data, &state).unwrap();
         let recorder = Recorder::new();
         let result = check.guard(args.contains(&"--force"), &recorder);
         let out = printed(&recorder.end());
@@ -292,7 +293,7 @@ impl Fixture {
         let now = state.now;
 
         plan.execute(Execute {
-            fs: self.fs(),
+            fs: &self.fs(),
             pool: &pool,
             config,
             now,

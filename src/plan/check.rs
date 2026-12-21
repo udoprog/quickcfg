@@ -112,12 +112,7 @@ impl Plan {
     ///
     /// A path which was recorded and is still as written, or is already what
     /// would be written, is fine. Otherwise it is a conflict.
-    pub fn check(
-        &self,
-        fs: &dyn Filesystem,
-        data: &Data,
-        state: &State<'_>,
-    ) -> Result<Check, Error> {
+    pub fn check(&self, fs: &Filesystem, data: &Data, state: &State<'_>) -> Result<Check, Error> {
         let mut check = Check {
             forget: self.forget.clone(),
             ..Check::default()
@@ -256,7 +251,7 @@ fn listed_by(dir: &FileRecord, file: &FileRecord) -> FileRecord {
 /// What to record for an up to date path, given what each system listing it
 /// would record, or `None` to leave the state as it is.
 fn adopt(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     state: &State<'_>,
     uri: &str,
     files: &[&FileRecord],
@@ -309,7 +304,7 @@ fn same_owner(a: &FileRecord, b: &FileRecord) -> bool {
 }
 
 /// Whether what is at a path to remove differs from what was recorded.
-fn removal_conflicts(fs: &dyn Filesystem, u: &unit::Remove) -> Result<bool, Error> {
+fn removal_conflicts(fs: &Filesystem, u: &unit::Remove) -> Result<bool, Error> {
     // Only empty directories are removed.
     if u.file.kind == FileKind::Directory {
         return Ok(false);
@@ -329,7 +324,7 @@ struct Disk {
     checksum: Option<String>,
 }
 
-fn on_disk(fs: &dyn Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
+fn on_disk(fs: &Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
     let Some(meta) = file_system::try_open_meta(fs, path)? else {
         return Ok(None);
     };
@@ -353,7 +348,7 @@ fn on_disk(fs: &dyn Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
 /// The checksum of what a unit writes, or `None` if it leaves the contents as
 /// they are.
 fn expected(
-    fs: &dyn Filesystem,
+    fs: &Filesystem,
     unit: &Unit,
     data: &Data,
     state: &State<'_>,
