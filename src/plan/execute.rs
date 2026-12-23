@@ -8,6 +8,7 @@ use terrarium::Filesystem;
 use crate::error::{Error, Message};
 use crate::git::GitSystem;
 use crate::hierarchy::Data;
+use crate::http::Http;
 use crate::packages;
 use crate::stage;
 use crate::unit::{SystemUnit, UnitInput};
@@ -28,6 +29,8 @@ pub struct Execute<'a, 's> {
     /// The state, which every unit adds to once it has run.
     pub state: &'a mut State<'s>,
     pub git_system: &'a dyn GitSystem,
+    /// What files are downloaded with.
+    pub http: &'a dyn Http,
     pub scope: &'a Scope,
 }
 
@@ -49,6 +52,7 @@ impl Plan {
             packages,
             state,
             git_system,
+            http,
             scope,
         } = input;
 
@@ -108,6 +112,7 @@ impl Plan {
                         state: &mut s,
                         now,
                         git_system,
+                        http,
                         scope,
                     })
                 });

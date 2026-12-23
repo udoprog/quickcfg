@@ -147,6 +147,8 @@ pub enum Message {
     ApplyingOnlyFor,
     #[message("downloading {0}")]
     Downloading(String),
+    #[message("the server responded with {0}")]
+    HttpStatus(reqwest::StatusCode),
     #[message("running `{command}`: exited with status {status}")]
     ExitedWith { command: PathBuf, status: i32 },
     #[message("running `{command}`: {status}")]

@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
-    Config, Data, FileSystem, Opts, State, Timestamp, UnitAllocator, git, packages, unit::UnitInput,
+    Config, Data, FileSystem, Opts, State, Timestamp, UnitAllocator, git, http, packages,
+    unit::UnitInput,
 };
 use clap::Parser;
 use fanfare::testing::Recorder;
@@ -232,6 +233,7 @@ fn plan_and_apply<'a>(
             state: &mut local,
             now,
             git_system: &*git_system,
+            http: &http::Network,
             scope: &scope,
         })
         .unwrap();

@@ -6,6 +6,7 @@ use crate::{
     file_system::{self, Place},
     git::GitSystem,
     hierarchy::{Data, HashTable, Table},
+    http::Http,
     os, packages,
     packages::PackageManager,
     state::{FileKind, FileRecord, State},
@@ -15,6 +16,7 @@ use because::Context as _;
 use fanfare::Scope;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -70,6 +72,8 @@ pub struct UnitInput<'a, 's> {
     pub now: Timestamp,
     /// Current git system.
     pub git_system: &'a dyn GitSystem,
+    /// What files are downloaded with.
+    pub http: &'a dyn Http,
     /// Where warnings are reported.
     pub scope: &'a Scope,
 }
@@ -217,6 +221,7 @@ impl SystemUnit {
             state,
             now,
             git_system,
+            http,
             scope,
         } = input;
 
@@ -228,6 +233,7 @@ impl SystemUnit {
             state: &mut *state,
             now,
             git_system,
+            http,
             scope,
         })?;
 
@@ -382,8 +388,6 @@ impl Remove {
     }
 
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
-        use std::io;
-
         let fs = input.fs;
         let path = self.path();
         log::debug!("removing {}", path.display());
@@ -541,7 +545,7 @@ impl CopyTemplate {
     /// Render the template source with the given data.
     pub(crate) fn render(from: &Path, content: &str, data: &Table) -> Result<Vec<u8>, Error> {
         use handlebars::{Context, Handlebars, Output, RenderContext, Renderable, Template};
-        use std::io::{self, Cursor, Write};
+        use std::io::{Cursor, Write};
 
         let reg = Handlebars::new();
 
@@ -864,12 +868,11 @@ impl From<Install> for Unit {
     }
 }
 
-/// Download the given URL as an executable and write to the given path.
+/// Download the given URL to the given path, unless there is a file there.
 #[derive(Debug)]
 pub struct Download {
     pub url: reqwest::Url,
     pub path: PathBuf,
-    pub id: Option<Box<str>>,
 }
 
 impl fmt::Display for Download {
@@ -880,25 +883,29 @@ impl fmt::Display for Download {
 
 impl Download {
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
-        use std::fs::File;
-        let UnitInput { state, .. } = input;
-        let Download { url, path, id } = self;
+        let UnitInput { fs, http, .. } = input;
+        let Download { url, path } = self;
 
-        if !path.is_file() {
-            let mut out = File::create(path).with_context(|| Message::Creating(path.clone()))?;
-
-            let downloading = || Message::Downloading(url.to_string());
-
-            let mut response = reqwest::blocking::get(url.clone()).with_context(downloading)?;
-
-            response.copy_to(&mut out).with_context(downloading)?;
+        if file_system::is_file(fs, path) {
+            return Ok(());
         }
 
-        if let Some(id) = id {
-            state.touch_once(id);
+        let mut response = http.get(url)?;
+        let downloading = || Message::Downloading(url.to_string());
+
+        if !response.status.is_success() {
+            return Err(Error::from(Message::HttpStatus(response.status)))
+                .with_context(downloading);
         }
 
-        Ok(())
+        file_system::replace(fs, path, |file| {
+            io::copy(&mut response.body, file).with_context(downloading)?;
+
+            // A file which is there counts as complete from now on, so it has
+            // to be, even if the machine loses power.
+            file.sync_all()
+                .with_context(|| Message::Writing(path.clone()))
+        })
     }
 }
 

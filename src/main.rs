@@ -9,7 +9,7 @@ use quickcfg::{
     facts::Facts,
     git,
     hierarchy::{self, Data},
-    migrate,
+    http, migrate,
     opts::{Action, Opts, PathAction, PlanFormat},
     packages,
     plan::{Execute, Plan, PlanInput},
@@ -495,6 +495,7 @@ fn try_apply_config(
         packages: &packages,
         state,
         git_system,
+        http: &http::Network,
         scope,
     })
 }

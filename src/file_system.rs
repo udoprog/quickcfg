@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
-use terrarium::{FileId, FileTimes, Filesystem, Kind, Metadata, OpenOptions};
+use terrarium::{File, FileId, FileTimes, Filesystem, Kind, Metadata, OpenOptions};
 
 /// Synchronized bits of FileSystem.
 #[derive(Default)]
@@ -404,6 +404,11 @@ impl<'a> FileSystem<'a> {
         self.fs.metadata(path).is_ok_and(|m| m.kind() == Kind::Dir)
     }
 
+    /// Whether `path` is a file, following symlinks.
+    pub(crate) fn is_file(&self, path: &Path) -> bool {
+        is_file(self.fs, path)
+    }
+
     /// Test if we should create the destination directory.
     pub fn should_create_dir(path: &Path, meta: Option<&Metadata>) -> Result<bool, Error> {
         let meta = match meta {
@@ -577,6 +582,71 @@ impl Place {
             parent,
         })
     }
+}
+
+/// Whether `path` is a file, following symlinks.
+pub(crate) fn is_file(fs: &Filesystem, path: &Path) -> bool {
+    fs.metadata(path).is_ok_and(|m| m.kind() == Kind::File)
+}
+
+/// Put a new file at `path`, replacing any there, once `fill` has written all
+/// of it. If anything fails, what is at `path` stays as it was.
+///
+/// It is written to a temporary file beside `path`, whose name only depends on
+/// that of `path`, so that one left by a run which was killed is replaced by
+/// the next.
+pub(crate) fn replace(
+    fs: &Filesystem,
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let temporary = temporary_path(path);
+
+    match fs.remove_file(&temporary) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| Message::Removing(temporary));
+        }
+        _ => {}
+    }
+
+    let result = write_temporary(fs, &temporary, fill).and_then(|()| {
+        fs.rename(&temporary, path)
+            .with_context(|| Message::Writing(path.to_owned()))
+    });
+
+    if result.is_err() {
+        // What went wrong first says more than failing to clean up after it.
+        let _ = fs.remove_file(&temporary);
+    }
+
+    result
+}
+
+/// Write a new file at `path`, closing it before returning, since Windows does
+/// not move or remove an open one.
+fn write_temporary(
+    fs: &Filesystem,
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+
+    let mut file = fs
+        .open_with(path, &options)
+        .with_context(|| Message::Creating(path.to_owned()))?;
+
+    fill(&mut file)
+}
+
+/// The name is hashed to not go over the length limit when that of `path` is
+/// near it.
+pub(crate) fn temporary_path(path: &Path) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+
+    let mut state = fxhash::FxHasher64::default();
+    path.file_name().hash(&mut state);
+    path.with_file_name(format!(".qc-{:016x}.tmp", state.finish()))
 }
 
 /// Write `contents` to `path`, replacing what a file there has, like

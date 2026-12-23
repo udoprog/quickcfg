@@ -1,6 +1,6 @@
 use super::*;
 use crate::state::FileKind;
-use crate::testing::{native, printed};
+use crate::testing::{FakeHttp, native, printed};
 use crate::{Config, Db, Dirs};
 use clap::Parser;
 use fanfare::Meaning;
@@ -27,6 +27,7 @@ struct Fixture {
     fs: Memory,
     root: PathBuf,
     db: Db,
+    http: FakeHttp,
 }
 
 impl Fixture {
@@ -39,6 +40,7 @@ impl Fixture {
             fs,
             root,
             db: Db::memory(),
+            http: FakeHttp::default(),
         }
     }
 
@@ -301,6 +303,7 @@ impl Fixture {
             packages: &packages,
             state,
             git_system: &*git_system,
+            http: &self.http,
             scope,
         })
     }
@@ -1588,6 +1591,7 @@ paths = [
     }
 }
 
+mod downloads;
 mod removals;
 mod resolved;
 

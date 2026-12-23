@@ -1,7 +1,10 @@
 use crate::error::Result;
 use crate::git::{Divergence, Git, Upstream};
+use crate::http::{Http, Response};
 use fanfare::Scope;
 use fanfare::testing::{Described, DescribedResult};
+use reqwest::{StatusCode, Url};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -102,5 +105,38 @@ impl Git for FakeGit {
 
     fn divergence(&self) -> Result<Divergence> {
         unimplemented!()
+    }
+}
+
+/// Responds to every request with the same status and body.
+#[derive(Debug, Default)]
+pub(crate) struct FakeHttp {
+    pub(crate) status: StatusCode,
+    pub(crate) body: &'static str,
+    /// Whether the connection is cut after the body.
+    pub(crate) cut: bool,
+}
+
+impl Http for FakeHttp {
+    fn get(&self, _: &Url) -> Result<Response> {
+        let body = self.body.as_bytes();
+
+        Ok(Response {
+            status: self.status,
+            body: if self.cut {
+                Box::new(body.chain(Cut))
+            } else {
+                Box::new(body)
+            },
+        })
+    }
+}
+
+/// The end of a body whose connection was cut.
+struct Cut;
+
+impl Read for Cut {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("connection cut"))
     }
 }

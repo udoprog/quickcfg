@@ -82,12 +82,11 @@ impl DownloadAndRun {
 
         let mut units = Vec::new();
 
-        let download = if !path.is_file() {
+        let download = if !file_system.is_file(&path) {
             // Download the file.
             Some(allocator.unit(Download {
                 url,
                 path: path.clone().into_owned(),
-                id: None,
             }))
         } else {
             None

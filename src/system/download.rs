@@ -9,7 +9,7 @@ use because::Context as _;
 use std::fmt;
 
 system_struct! {
-    #[doc = "Builds one unit for every directory and file that needs to be copied."]
+    #[doc = "Downloads a file, unless it exists."]
     Download {
         #[doc="URL to download."]
         pub url: String,
@@ -21,7 +21,7 @@ system_struct! {
 impl Download {
     system_defaults!(translate);
 
-    /// Copy one directory to another.
+    /// Download the file, creating the directories it is in.
     pub fn apply<E>(&self, input: SystemInput<E>) -> Result<Vec<unit::SystemUnit>, Error>
     where
         E: Copy + e::Environment,
@@ -30,7 +30,6 @@ impl Download {
             root,
             dirs,
             allocator,
-            state,
             facts,
             environment,
             file_system,
@@ -38,23 +37,6 @@ impl Download {
         } = input;
 
         let url = parse_url(&self.url)?;
-        let base = url_base_name(&url);
-
-        let generated_id;
-
-        let id = {
-            if let Some(base) = base {
-                generated_id = format!("{id}-{base}", id = id_from_url(&self.url), base = base);
-            } else {
-                generated_id = id_from_url(&self.url);
-            }
-
-            generated_id.as_str()
-        };
-
-        if state.has_run_once(id) {
-            return Ok(vec![]);
-        }
 
         let path = self
             .path
@@ -69,11 +51,7 @@ impl Download {
             create_dirs.extend(file_system.create_dir_all(parent)?);
         }
 
-        let mut download = allocator.unit(unit::Download {
-            url,
-            path,
-            id: None,
-        });
+        let mut download = allocator.unit(unit::Download { url, path });
 
         download
             .dependencies
@@ -90,25 +68,4 @@ impl fmt::Display for Download {
     fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
         write!(fmt, "download `{}`", self.url)
     }
-}
-
-/// Generate a unique ID from the URL provided.
-fn id_from_url(url: &str) -> String {
-    use std::hash::{Hash, Hasher};
-
-    let mut state = fxhash::FxHasher64::default();
-    url.hash(&mut state);
-
-    format!("{:x}", state.finish())
-}
-
-/// Extract a reasonable URL base name.
-fn url_base_name(url: &reqwest::Url) -> Option<&str> {
-    let base = url.path().rsplit('/').next()?;
-
-    if base.is_empty() {
-        return None;
-    }
-
-    Some(base)
 }

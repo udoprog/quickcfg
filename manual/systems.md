@@ -204,7 +204,9 @@ path = "qc://home/.local/share/nvim/site/autoload/plug.vim"
 * `path` (required): where to save it. Missing parent directories are created.
 
 The file is downloaded only if `path` doesn't exist; delete it to download it
-again. Unlike other systems, a `path` containing an unset [fact or environment
+again. Nothing is saved at `path` unless the whole file was downloaded, so if
+the server responds with an error or the connection is cut, `qc` tries again on
+the next run. Unlike other systems, a `path` containing an unset [fact or environment
 variable](configuration.md#paths) is an error.
 
 ## `download-and-run`
@@ -238,7 +240,8 @@ args = ["-y", "--no-modify-path"]
 The downloaded file is saved in `.state/` and marked executable. When it exits
 successfully, its id is recorded in the state database so it won't run again (see
 [Doing something again](state.md#doing-something-again)). If it fails, `qc`
-will try again on the next run.
+will try again on the next run. A program which could not be downloaded in full
+is neither saved nor run.
 
 ## `path`
 
