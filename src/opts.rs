@@ -31,10 +31,14 @@ pub struct Opts {
     /// when up to date.
     #[arg(long)]
     pub self_update: bool,
-    /// Reset repositories to what was fetched, discarding local commits and
-    /// edits, and overwrite or remove files changed since `qc` wrote them.
+    /// Overwrite and remove files even if they were changed outside of qc.
     #[arg(long)]
     pub force: bool,
+    /// Reset the configuration repository and `git-sync` checkouts which are
+    /// behind `origin` to it, discarding their local commits and changes.
+    /// Checks all of them, even if that is not due.
+    #[arg(long)]
+    pub reset_repos: bool,
     /// Enable debug logging.
     #[arg(long)]
     pub debug: bool,

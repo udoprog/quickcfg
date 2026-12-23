@@ -120,8 +120,9 @@ refresh = "1d"
 If `path` doesn't exist, `qc` clones the repository there. Once `refresh` has
 elapsed, it fetches from `origin` without prompting and updates the checkout
 using the same fast-forward rules as the configuration repository (see
-[Keeping up to date](updates.md)), with `--force` resetting to the fetched
-commit.
+[Keeping up to date](updates.md)). With `--reset-repos` it does so whether or
+not `refresh` has elapsed, and resets the checkout to the fetched commit,
+discarding local commits and edits.
 
 ## `install`
 

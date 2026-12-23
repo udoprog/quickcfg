@@ -1210,8 +1210,8 @@ pub struct GitUpdate {
     pub id: String,
     /// Git repository.
     pub path: PathBuf,
-    /// If the update should be forced.
-    pub force: bool,
+    /// Reset it to what is fetched, discarding local commits and changes.
+    pub reset: bool,
 }
 
 impl fmt::Display for GitUpdate {
@@ -1233,14 +1233,14 @@ impl GitUpdate {
         let GitUpdate {
             ref id,
             ref path,
-            force,
+            reset,
         } = *self;
 
         let git = git_system.open(path)?;
 
         if git.needs_update(scope)? {
-            if force {
-                log::debug!("Force updating `{}`", git.path().display());
+            if reset {
+                log::debug!("Resetting `{}`", git.path().display());
                 git.force_update()?;
             } else {
                 log::debug!("Updating `{}`", git.path().display());

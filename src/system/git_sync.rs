@@ -7,7 +7,9 @@ use crate::{
 };
 use because::Context as _;
 use std::fmt;
+use std::path::Path;
 use std::time::Duration;
+use terrarium::Kind;
 
 const DEFAULT_REFRESH: u64 = 3600 * 24;
 
@@ -67,17 +69,23 @@ impl GitSync {
             None => return Ok(units),
         };
 
-        if let Some(last_update) = state.last_update(&id)
+        if !opts.reset_repos
+            && let Some(last_update) = state.last_update(&id)
             && !last_update.is_older_than(now, self.refresh)
         {
             return Ok(units);
         }
 
-        if path.is_dir() {
+        let is_dir = |path: &Path| {
+            let meta = file_system.fs().metadata(path);
+            meta.is_ok_and(|meta| meta.kind() == Kind::Dir)
+        };
+
+        if is_dir(&path) {
             let git_update = allocator.unit(GitUpdate {
                 id,
                 path,
-                force: opts.force,
+                reset: opts.reset_repos,
             });
 
             units.push(git_update);
@@ -86,7 +94,7 @@ impl GitSync {
 
         // Initial clone.
         let parent_dir = match path.parent() {
-            Some(parent) if !parent.is_dir() => {
+            Some(parent) if !is_dir(parent) => {
                 units.extend(file_system.create_dir_all(parent)?);
                 Some(file_system.dir_dependency(parent)?)
             }

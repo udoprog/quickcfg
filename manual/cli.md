@@ -71,8 +71,8 @@ uncommitted changes and applies nothing. See [Synchronizing both
 ways](updates.md#synchronizing-both-ways).
 
 Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
-`--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the
-planning options are rejected.
+`--init`, `--paths`, `--self-update`, `--force`, `--reset-repos`,
+`--updates-only` and the planning options are rejected.
 
 ## Adding directories to PATH
 
@@ -107,8 +107,8 @@ directory containing `$` or `{` is refused, since it would be read as a
 `user.name` and `user.email`.
 
 Of the options below, use it with `--root`, `--non-interactive` and `--debug`;
-`--init`, `--paths`, `--self-update`, `--force`, `--updates-only` and the
-planning options are rejected.
+`--init`, `--paths`, `--self-update`, `--force`, `--reset-repos`,
+`--updates-only` and the planning options are rejected.
 
 ## Verifying
 
@@ -134,8 +134,8 @@ files or if the system which writes the file cannot be planned.
 
 It does not check for updates, apply anything, write state or run package
 managers. Of the options below, use it with `--root`, `--full-diff` and
-`--debug`; `--init`, `--paths`, `--self-update`, `--force`, `--updates-only`,
-`--plan` and `--plan-format` are rejected.
+`--debug`; `--init`, `--paths`, `--self-update`, `--force`, `--reset-repos`,
+`--updates-only`, `--plan` and `--plan-format` are rejected.
 
 ## Planning
 
@@ -157,13 +157,17 @@ managers. Of the options below, use it with `--root`, `--full-diff` and
   print progress as plain lines instead of the live terminal view (see [While
   it runs](plan.md#while-it-runs)). External
   programs `qc` invokes, such as `sudo`, may still prompt for input.
-* `--force`: reset repositories to the fetched commit during updates
-  (discarding local commits and edits), overwrite files and symlinks that
-  were changed since `qc` wrote them or that `qc` did not write, and remove
-  ones no system writes any more even though they were changed, still
-  printing their diffs (see [Files changed outside
-  qc](state.md#files-changed-outside-qc)). Combined with `--self-update`,
+* `--force`: overwrite files and symlinks that were changed since `qc` wrote
+  them or that `qc` did not write, and remove ones no system writes any more
+  even though they were changed, still printing their diffs (see [Files
+  changed outside qc](state.md#files-changed-outside-qc)). It never touches
+  local commits or edits in a repository. Combined with `--self-update`,
   reinstalls the latest release even when already up to date.
+* `--reset-repos`: check the configuration repository and every
+  [`git-sync`](systems.md#git-sync) checkout for updates, even if that isn't
+  due, and reset those that are behind to the fetched commit, discarding their
+  local commits and edits (see [Keeping up to
+  date](updates.md#how-the-update-check-works)).
 * `--debug`: enable detailed log output.
 * `-h`, `--help`: print help.
 * `-V`, `--version`: print the version.

@@ -344,7 +344,10 @@ impl Gix {
                     "{}: local branch has diverged from `origin`, not updating",
                     self.path.display()
                 ))
-                .hint("use --force to reset it to the remote");
+                .hint(
+                    "use --reset-repos to reset it to the remote, \
+                     discarding local commits and changes",
+                );
             return Ok(false);
         }
 
@@ -1301,7 +1304,7 @@ mod tests {
         assert!(warnings[0].message().contains("diverged"));
         assert_eq!(
             warnings[0].hints(),
-            ["use --force to reset it to the remote"]
+            ["use --reset-repos to reset it to the remote, discarding local commits and changes"]
         );
     }
 

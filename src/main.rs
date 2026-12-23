@@ -78,6 +78,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             || opts.self_update
             || opts.dry_run()
             || opts.force
+            || opts.reset_repos
             || opts.updates_only)
     {
         return Err(Message::SyncOptions.into());
@@ -89,6 +90,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             || opts.self_update
             || opts.dry_run()
             || opts.force
+            || opts.reset_repos
             || opts.updates_only
         {
             return Err(Message::PathOptions.into());
@@ -124,6 +126,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
             || opts.self_update
             || opts.dry_run()
             || opts.force
+            || opts.reset_repos
             || opts.updates_only)
     {
         return Err(Message::VerifyOptions.into());

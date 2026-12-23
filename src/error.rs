@@ -316,18 +316,18 @@ pub enum Message {
     #[message("`qc edit` cannot be combined with --init, --paths, --self-update or --plan")]
     EditOptions,
     #[message(
-        "`qc sync` cannot be combined with --init, --paths, --self-update, --plan, --force \
-         or --updates-only"
+        "`qc sync` cannot be combined with --init, --paths, --self-update, --plan, --force, \
+         --reset-repos or --updates-only"
     )]
     SyncOptions,
     #[message(
-        "`qc verify` cannot be combined with --init, --paths, --self-update, --plan, --force \
-         or --updates-only"
+        "`qc verify` cannot be combined with --init, --paths, --self-update, --plan, --force, \
+         --reset-repos or --updates-only"
     )]
     VerifyOptions,
     #[message(
-        "`qc path add` cannot be combined with --init, --paths, --self-update, --plan, --force \
-         or --updates-only"
+        "`qc path add` cannot be combined with --init, --paths, --self-update, --plan, --force, \
+         --reset-repos or --updates-only"
     )]
     PathOptions,
     #[message("{0} has uncommitted changes, commit or discard them first")]

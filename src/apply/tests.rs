@@ -9,6 +9,7 @@ use fanfare::Scope;
 use fanfare::testing::{Described, Outcome, Recorder};
 use std::fmt;
 use std::io;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use terrarium::Memory;
@@ -43,13 +44,20 @@ struct Origin {
     /// How many times it was checked, whether or not that failed.
     checks: usize,
     fail: Option<Fail>,
+    /// The local branches have commits which `origin` does not.
+    diverged: bool,
+    /// The repositories which were reset.
+    resets: Vec<PathBuf>,
 }
 
-/// Git with a single repository, whose files are on a filesystem in memory.
+/// The configuration repository, whose files are on a filesystem in memory, or
+/// the checkout of a `git-sync` system, which `origin` always has commits for.
 #[derive(Clone)]
 struct Repo {
     fs: Memory,
     root: PathBuf,
+    /// The path it was opened at.
+    path: PathBuf,
     origin: Arc<Mutex<Origin>>,
 }
 
@@ -85,7 +93,14 @@ impl GitSystem for Repo {
     }
 
     fn open(&self, path: &Path) -> Result<Box<dyn Git>> {
-        assert_eq!(path, self.root);
+        let repo = Repo {
+            path: path.to_owned(),
+            ..Clone::clone(self)
+        };
+
+        if path != self.root {
+            return Ok(Box::new(repo));
+        }
 
         let mut origin = self.origin.lock().unwrap();
         origin.checks += 1;
@@ -94,16 +109,20 @@ impl GitSystem for Repo {
             return Err(Message::OpeningRepository(path.to_owned()).into());
         }
 
-        Ok(Box::new(Clone::clone(self)))
+        Ok(Box::new(repo))
     }
 }
 
 impl Git for Repo {
     fn path(&self) -> &Path {
-        &self.root
+        &self.path
     }
 
     fn needs_update(&self, _: &Scope) -> Result<bool> {
+        if self.path != self.root {
+            return Ok(true);
+        }
+
         let origin = self.origin.lock().unwrap();
 
         if origin.fail == Some(Fail::Fetch) {
@@ -118,16 +137,29 @@ impl Git for Repo {
     }
 
     fn force_update(&self) -> Result<()> {
-        self.pull();
+        let path = self.path.clone();
+        self.origin.lock().unwrap().resets.push(path);
+
+        if self.path == self.root {
+            self.pull();
+        }
+
         Ok(())
     }
 
     fn update(&self, _: &Scope) -> Result<bool> {
-        if self.origin.lock().unwrap().fail == Some(Fail::Update) {
+        let origin = self.origin.lock().unwrap();
+
+        if origin.fail == Some(Fail::Update) {
             return Err(Message::LocalChanges("home/a".to_owned()).into());
         }
 
-        Ok(self.pull())
+        if origin.diverged {
+            return Ok(false);
+        }
+
+        drop(origin);
+        Ok(self.path == self.root && self.pull())
     }
 
     fn changes(&self) -> Result<Vec<String>> {
@@ -167,6 +199,7 @@ impl Fixture {
             repo: Repo {
                 fs,
                 root: cwd.join("qc"),
+                path: cwd.join("qc"),
                 origin: Arc::default(),
             },
             user,
@@ -193,6 +226,11 @@ impl Fixture {
     /// Make every update from now on fail, or none.
     fn fail(&self, fail: Option<Fail>) {
         self.repo.origin.lock().unwrap().fail = fail;
+    }
+
+    /// The repositories which were reset, once each.
+    fn resets(&self) -> Vec<PathBuf> {
+        mem::take(&mut self.repo.origin.lock().unwrap().resets)
     }
 
     /// How many times `origin` was checked.
@@ -469,6 +507,46 @@ fn a_refused_update_applies_nothing() {
         assert!(f.user().is_empty());
         assert_eq!(f.checks(), checks);
     }
+}
+
+#[test]
+fn only_reset_repos_resets_repositories() {
+    const CONFIG: &str = "hierarchy = []\n\n[[systems]]\ntype = \"copy-dir\"\n\
+                          from = \"home\"\nto = \"qc://home\"\n\n[[systems]]\n\
+                          type = \"git-sync\"\nid = \"repo\"\npath = \"qc://home/repo\"\n\
+                          remote = \"https://example.com/repo.git\"\n";
+
+    let f = Fixture::new(CONFIG);
+    let checkout = f.user.join("repo");
+    f.repo.fs.create_dir_all(&checkout).unwrap();
+    f.repo.fs.put(f.user.join("a"), b"mine\n").unwrap();
+    f.repo.origin.lock().unwrap().diverged = true;
+    f.publish(&[("home/c", Some("c\n"))]);
+
+    // Overwrites the file which was changed, and leaves the local commits.
+    let error = f.fails(&[]);
+    assert!(error.contains("--force"), "{error}");
+    f.run_at(4, &["--force"]).1.unwrap();
+    assert_eq!(f.user(), ["a", "b", "repo"]);
+    assert_eq!(f.repo.fs.read_to_string(f.user.join("a")).unwrap(), "a\n");
+    assert!(f.resets().is_empty());
+
+    // Files changed outside of qc are left, and so nothing is applied.
+    f.repo.fs.put(f.user.join("a"), b"mine\n").unwrap();
+    f.publish(&[("home/a", Some("a2\n"))]);
+    f.fails(&["--reset-repos"]);
+    assert_eq!(
+        f.repo.fs.read_to_string(f.user.join("a")).unwrap(),
+        "mine\n"
+    );
+    assert_eq!(f.resets(), [f.repo.root.clone()]);
+
+    // Neither is due, but the hint to use it must not lead nowhere.
+    f.repo.fs.put(f.user.join("a"), b"a2\n").unwrap();
+    f.publish(&[("home/c", Some("c\n"))]);
+    f.ok(&["--reset-repos"]);
+    assert_eq!(f.user(), ["a", "b", "c", "repo"]);
+    assert_eq!(f.resets(), [f.repo.root.clone(), checkout]);
 }
 
 #[test]

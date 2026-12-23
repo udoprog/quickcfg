@@ -26,8 +26,10 @@ as `12h`, `1d` or `1week`. When a check is due, `qc`:
      checkout untouched and continues applying.
    * **Uncommitted changes:** refuses to overwrite modified files, failing the
      run before changing anything.
-   * **With `--force`:** resets the checkout hard to the fetched commit
-     (`git reset --hard`), discarding local commits and edits.
+   * **With `--reset-repos`:** resets the checkout hard to the fetched commit
+     (`git reset --hard`), discarding local commits and edits. This checks for
+     updates even if that isn't due, and also resets every
+     [`git-sync`](systems.md#git-sync) checkout that is behind its `origin`.
 
 After the check, `qc` applies the configuration as usual, reading
 `quickcfg.toml` again if it was updated. The timestamp is saved in the state

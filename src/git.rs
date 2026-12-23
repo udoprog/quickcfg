@@ -53,7 +53,8 @@ pub trait Git: Send + fmt::Debug {
     /// Check that the repository has no uncommitted changes.
     fn is_fresh(&self) -> Result<bool>;
 
-    /// Force update repo.
+    /// Reset the repo to what was fetched by [`Git::needs_update`], discarding
+    /// local commits and changes.
     fn force_update(&self) -> Result<()>;
 
     /// Fast-forward the repo to what was fetched by [`Git::needs_update`].

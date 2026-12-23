@@ -275,7 +275,7 @@ fn print_plan(
 }
 
 /// Update the configuration repository, if `refresh` has passed since it was
-/// last checked.
+/// last checked or it is to be reset.
 ///
 /// Without `refresh` the configuration cannot be read. Nothing can be applied
 /// then, so a check, which may bring one that can, is always due.
@@ -293,7 +293,8 @@ fn try_update(
         ..
     } = apply;
 
-    if let Some(refresh) = refresh
+    if !opts.reset_repos
+        && let Some(refresh) = refresh
         && let Some(checked) = stored.last_update.get(CHECKED)
         && !checked.is_older_than(now, refresh)
     {
@@ -318,7 +319,7 @@ fn try_update(
             }
         };
 
-        if pull(scope, &*git, opts.force)? {
+        if pull(scope, &*git, opts.reset_repos)? {
             scope.result("updated");
             Ok(Update::Pulled)
         } else {
@@ -341,8 +342,8 @@ fn check(
 }
 
 /// Update to what was fetched, returning `true` if it moved to another commit.
-fn pull(scope: &Scope, git: &dyn Git, force: bool) -> Result<bool, Error> {
-    if force {
+fn pull(scope: &Scope, git: &dyn Git, reset: bool) -> Result<bool, Error> {
+    if reset {
         git.force_update()?;
         return Ok(true);
     }
