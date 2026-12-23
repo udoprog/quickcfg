@@ -140,8 +140,10 @@ or don't use environment variables in paths.
 
 Nothing that `qc` did not record is removed, so neither is anything written
 before the `files` table was kept or after `.state/qc.db` was deleted. A run
-that fails to plan a system removes nothing. `qc --plan` lists the removals
-under `removed` (see [Looking at the plan](plan.md#looking-at-the-plan)).
+that fails to plan a system removes nothing, and a missing `quickcfg.toml` is
+an error: to remove everything `qc` wrote, leave `systems = []` in it.
+`qc --plan` lists the removals under `removed` (see [Looking at the
+plan](plan.md#looking-at-the-plan)).
 
 ## Files changed outside qc
 

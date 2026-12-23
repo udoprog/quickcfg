@@ -335,6 +335,32 @@ fn an_unreadable_configuration_is_fixed_by_an_update() {
 }
 
 #[test]
+fn a_missing_configuration_removes_nothing() {
+    let f = Fixture::new(HOME);
+    f.ok(&[]);
+
+    let path = f.repo.root.join("quickcfg.toml");
+    f.repo.fs.remove_file(&path).unwrap();
+
+    for args in [&[][..], &["--plan"], &["--updates-only"]] {
+        let error = f.fails(args);
+        assert!(error.contains("missing configuration file"), "{error}");
+        assert!(error.contains(path.to_str().unwrap()), "{error}");
+        assert_eq!(f.user(), ["a", "b"], "{args:?}");
+    }
+
+    // An update can bring it back.
+    f.publish(&[("quickcfg.toml", Some(HOME)), ("home/c", Some("c\n"))]);
+    f.ok(&[]);
+    assert_eq!(f.user(), ["a", "b", "c"]);
+
+    // An empty one still removes what was written.
+    f.write("quickcfg.toml", "hierarchy = []\nsystems = []\n");
+    f.ok(&[]);
+    assert!(f.user().is_empty());
+}
+
+#[test]
 fn failures_are_steps_with_their_causes() {
     let recorder = Recorder::new();
 

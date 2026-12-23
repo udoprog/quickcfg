@@ -78,11 +78,7 @@ pub fn run(apply: Apply<'_>) -> Result<(), Error> {
         scope.note("planning only: not checking for configuration updates");
         Update::Unchecked
     } else {
-        let refresh = match &config {
-            Ok(Some(config)) => Some(config.git_refresh),
-            _ => None,
-        };
-
+        let refresh = config.as_ref().ok().map(|config| config.git_refresh);
         try_update(&apply, refresh, &stored)?
     };
 
@@ -100,7 +96,7 @@ pub fn run(apply: Apply<'_>) -> Result<(), Error> {
         record(db, &mut stored, CHECKED)?;
     }
 
-    let config = config?.unwrap_or_default();
+    let config = config?;
 
     if opts.updates_only && !opts.dry_run() {
         if pulled.is_none() {

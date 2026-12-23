@@ -1,3 +1,4 @@
+use crate::Config;
 use crate::error::Result;
 use crate::git::{Divergence, Git, Upstream};
 use crate::http::{Http, Response};
@@ -12,6 +13,11 @@ use std::sync::Mutex;
 /// builds paths from its parts.
 pub(crate) fn native(path: &str) -> PathBuf {
     Path::new(path).components().collect()
+}
+
+/// A configuration without any systems.
+pub(crate) fn empty_config() -> Config {
+    Config::parse("hierarchy = []\nsystems = []\n").unwrap()
 }
 
 /// The lines of every list which was printed, each ending in a newline, and

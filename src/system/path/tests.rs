@@ -1,7 +1,7 @@
 use super::*;
+use crate::testing::empty_config;
 use crate::{
-    Config, Data, FileSystem, Opts, State, Timestamp, UnitAllocator, git, http, packages,
-    unit::UnitInput,
+    Data, FileSystem, Opts, State, Timestamp, UnitAllocator, git, http, packages, unit::UnitInput,
 };
 use clap::Parser;
 use fanfare::testing::Recorder;
@@ -251,7 +251,7 @@ fn plans_and_applies_the_user_path() {
     std::fs::create_dir_all(root.join("home/.cargo/bin")).unwrap();
     std::fs::create_dir_all(root.join("home/.local/bin")).unwrap();
 
-    let config = Config::default();
+    let config = empty_config();
     let mut state = State::new(&config, Timestamp::now());
     let fake = Fake::new(Some("C:\\mine"));
 

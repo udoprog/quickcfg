@@ -236,6 +236,12 @@ fn files_are_listed_without_a_configuration_to_compare_with() {
     assert!(out.contains(": contents changed\n"), "{out}");
     let error = result.unwrap_err();
     assert!(error.contains("quickcfg.toml"), "{error}");
+
+    f.fs.remove_file(f.path("quickcfg.toml")).unwrap();
+    let (out, result) = f.verify();
+    assert!(out.contains(": contents changed\n"), "{out}");
+    let error = result.unwrap_err();
+    assert!(error.contains("missing configuration file"), "{error}");
 }
 
 #[test]

@@ -19,7 +19,7 @@ const DEFAULT_GIT_REFRESH_SECONDS: u64 = 3600 * 24 * 3;
 const DEFAULT_PACKAGE_REFRESH_SECONDS: u64 = 3600;
 
 /// Configuration model.
-#[derive(Deserialize, Default, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// The interval at which we check for git refresh.
@@ -51,18 +51,22 @@ impl Config {
         Ok(path)
     }
 
-    /// Load the configuration in `root` of `fs`, `None` if it has none.
-    pub(crate) fn load_from(fs: &Filesystem, root: &Path) -> Result<Option<Config>> {
+    /// Load the configuration in `root` of `fs`.
+    ///
+    /// It is an error if there is none. Taken as empty, everything which was
+    /// written would be removed.
+    pub(crate) fn load_from(fs: &Filesystem, root: &Path) -> Result<Config> {
         Self::load_with(|name| match fs.read_to_string(root.join(name)) {
             Ok(s) => Ok(Some(s)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
         })
-        .with_context(|| Message::LoadingConfiguration(root.to_owned()))
+        .with_context(|| Message::LoadingConfiguration(root.to_owned()))?
+        .with_context(|| Message::MissingConfiguration(root.join(CONFIG)))
     }
 
-    /// Load the configuration, reading files in the configuration root with
-    /// `read`.
+    /// Load the configuration, `None` if there is none, reading files in the
+    /// configuration root with `read`.
     fn load_with(read: impl Fn(&str) -> io::Result<Option<String>>) -> Result<Option<Config>> {
         let read = |name: &str| read(name).with_context(|| Message::Reading(PathBuf::from(name)));
 

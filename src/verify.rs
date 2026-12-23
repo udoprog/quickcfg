@@ -224,7 +224,7 @@ fn expected(
     state: crate::DiskState,
 ) -> Result<HashMap<PathBuf, Expected>, Error> {
     let root = verify.root;
-    let config = Config::load_from(verify.fs, root)?.unwrap_or_default();
+    let config = Config::load_from(verify.fs, root)?;
     let now = Timestamp::now();
     let state: State<'_> = state.into_state(&config, now);
 

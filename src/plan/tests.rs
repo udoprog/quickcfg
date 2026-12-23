@@ -1,6 +1,6 @@
 use super::*;
 use crate::state::FileKind;
-use crate::testing::{FakeHttp, native, printed};
+use crate::testing::{FakeHttp, empty_config, native, printed};
 use crate::{Config, Db, Dirs};
 use clap::Parser;
 use fanfare::Meaning;
@@ -143,7 +143,7 @@ impl Fixture {
 
     /// Plan without any recorded state, returning the first system error.
     fn try_plan(&self, args: &[&str], systems: &str, data: Data) -> Result<Planned, String> {
-        let config = Config::default();
+        let config = empty_config();
         let state = State::new(&config, Timestamp::now());
         let plan = self.build(args, systems, &data, &state)?;
         let report = plan.report(&self.fs(), &data, &state).unwrap();
@@ -152,7 +152,7 @@ impl Fixture {
 
     /// Plan with the state stored in the database.
     fn plan_with(&self, args: &[&str], systems: &str) -> Planned {
-        let config = config();
+        let config = empty_config();
         let state = self
             .db
             .load()
@@ -247,7 +247,7 @@ impl Fixture {
         systems: &str,
         data: Data,
     ) -> Result<String, String> {
-        let config = config();
+        let config = empty_config();
         let mut state = self
             .db
             .load()
@@ -306,13 +306,6 @@ impl Fixture {
             http: &self.http,
             scope,
         })
-    }
-}
-
-fn config() -> Config {
-    Config {
-        package_refresh: std::time::Duration::from_secs(3600),
-        ..Config::default()
     }
 }
 
@@ -1607,7 +1600,7 @@ fn units_are_tasks() {
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
-    let config = config();
+    let config = empty_config();
     let data = Data::new(None, []);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
@@ -1664,7 +1657,7 @@ fn failed_write_is_reported_and_keeps_the_source() {
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
-    let config = config();
+    let config = empty_config();
     let data = Data::new(None, []);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
@@ -1717,7 +1710,7 @@ fn unreadable_source_is_reported_and_not_copied() {
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
-    let config = config();
+    let config = empty_config();
     let data = Data::new(None, []);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();

@@ -241,6 +241,8 @@ pub enum Message {
     ExpectedMapping { key: String, found: String },
     #[message("loading configuration in {0}")]
     LoadingConfiguration(PathBuf),
+    #[message("missing configuration file: {0}")]
+    MissingConfiguration(PathBuf),
     #[message(
         "Found quickcfg.yml but no quickcfg.toml: the configuration is now read as TOML. \
          Run `qc migrate` to convert it, or `qc sync` (or `git pull`) if the repository was \
