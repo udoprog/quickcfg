@@ -1602,6 +1602,39 @@ mod tests {
         }
     }
 
+    /// What stops a check must not be reported by what updates the checkout,
+    /// since a failed check is only a warning.
+    #[test]
+    fn failed_checks() {
+        let scope = Recorder::new();
+        let dir = tempfile::tempdir().unwrap();
+        assert!(GitSystem::new().open(dir.path()).is_err());
+
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(&[("a.txt", "a")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        // A branch which `origin` does not have.
+        let head = local.join(".git/HEAD");
+        let branch = std::fs::read_to_string(&head).unwrap();
+        let id = self::head(&local);
+        std::fs::write(local.join(".git/refs/heads/wip"), format!("{id}\n")).unwrap();
+        std::fs::write(&head, "ref: refs/heads/wip\n").unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        let error = format!("{:#}", git.needs_update(&scope).unwrap_err());
+        assert!(error.contains("refs/heads/wip"), "{error}");
+
+        // An `origin` which is gone.
+        std::fs::write(&head, branch).unwrap();
+        std::fs::remove_dir_all(dir.path().join("remote")).unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update(&scope).is_err());
+    }
+
     #[test]
     fn no_origin() {
         let scope = Recorder::new();

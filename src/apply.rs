@@ -2,7 +2,7 @@
 
 use crate::error::{Error, Message};
 use crate::facts::Facts;
-use crate::git::GitSystem;
+use crate::git::{Git, GitSystem};
 use crate::hierarchy::{self, Data};
 use crate::http::Http;
 use crate::opts::PlanFormat;
@@ -50,7 +50,7 @@ const APPLIED: &str = "git-applied";
 /// What came of updating the configuration repository.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Update {
-    /// It was not checked.
+    /// It was not checked, or that failed.
     Unchecked,
     /// There was nothing to pull.
     Current,
@@ -305,32 +305,43 @@ fn try_update(
     }
 
     scope.step("checking for updates").run(|scope| {
-        let (update, result) = if update_config(scope, git_system, opts.force, root)? {
-            (Update::Pulled, "updated")
-        } else {
-            (Update::Current, "already up to date")
+        let git = match check(scope, git_system, root) {
+            Ok(Some(git)) => git,
+            Ok(None) => {
+                scope.result("already up to date");
+                return Ok(Update::Current);
+            }
+            // Such as when offline, which should not stop anything else.
+            Err(error) => {
+                scope.warning(format_args!("not updating the configuration: {error:#}"));
+                return Ok(Update::Unchecked);
+            }
         };
 
-        scope.result(result);
-        Ok(update)
+        if pull(scope, &*git, opts.force)? {
+            scope.result("updated");
+            Ok(Update::Pulled)
+        } else {
+            scope.result("already up to date");
+            Ok(Update::Current)
+        }
     })
 }
 
-/// Update the configuration repository at `root` from its upstream.
-///
-/// Returns `true` if it moved to another commit.
-fn update_config(
+/// Fetch the upstream of the repository at `root`, returning the repository if
+/// there is something to pull.
+fn check(
     scope: &Scope,
     git_system: &dyn GitSystem,
-    force: bool,
     root: &Path,
-) -> Result<bool, Error> {
+) -> Result<Option<Box<dyn Git>>, Error> {
     let git = git_system.open(root)?;
+    let behind = git.needs_update(scope)?;
+    Ok(behind.then_some(git))
+}
 
-    if !git.needs_update(scope)? {
-        return Ok(false);
-    }
-
+/// Update to what was fetched, returning `true` if it moved to another commit.
+fn pull(scope: &Scope, git: &dyn Git, force: bool) -> Result<bool, Error> {
     if force {
         git.force_update()?;
         return Ok(true);

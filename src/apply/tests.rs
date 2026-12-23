@@ -1,7 +1,7 @@
 use super::{Apply, report_failures, run};
 use crate::error::{Error, Message, Result};
 use crate::git::{Divergence, Git, GitSystem, Upstream};
-use crate::testing::{FakeHttp, native};
+use crate::testing::{FakeHttp, native, printed};
 use crate::{Db, Dirs, DiskState, Opts, Timestamp, packages};
 use because::Context as _;
 use clap::Parser;
@@ -24,13 +24,25 @@ const HOME_AND_LINUX: &str = "hierarchy = []\n\n[[systems]]\ntype = \"copy-dir\"
                               from = \"home\"\nto = \"qc://home\"\n\n[[systems]]\n\
                               type = \"copy-dir\"\nfrom = \"linux\"\nto = \"qc://home\"\n";
 
+/// What goes wrong with the configuration repository.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fail {
+    /// It is not a repository.
+    Open,
+    /// Fetching from `origin`.
+    Fetch,
+    /// Local changes are in the way of the update.
+    Update,
+}
+
 /// What `origin` has for the configuration repository.
 #[derive(Default)]
 struct Origin {
     /// Files of a commit which has not been pulled, `None` if it removes them.
     update: Option<Vec<(&'static str, Option<&'static str>)>>,
-    /// How many times it was checked.
+    /// How many times it was checked, whether or not that failed.
     checks: usize,
+    fail: Option<Fail>,
 }
 
 /// Git with a single repository, whose files are on a filesystem in memory.
@@ -74,6 +86,14 @@ impl GitSystem for Repo {
 
     fn open(&self, path: &Path) -> Result<Box<dyn Git>> {
         assert_eq!(path, self.root);
+
+        let mut origin = self.origin.lock().unwrap();
+        origin.checks += 1;
+
+        if origin.fail == Some(Fail::Open) {
+            return Err(Message::OpeningRepository(path.to_owned()).into());
+        }
+
         Ok(Box::new(Clone::clone(self)))
     }
 }
@@ -84,8 +104,12 @@ impl Git for Repo {
     }
 
     fn needs_update(&self, _: &Scope) -> Result<bool> {
-        let mut origin = self.origin.lock().unwrap();
-        origin.checks += 1;
+        let origin = self.origin.lock().unwrap();
+
+        if origin.fail == Some(Fail::Fetch) {
+            return Err(Message::CheckingRepository(self.root.clone()).into());
+        }
+
         Ok(origin.update.is_some())
     }
 
@@ -99,6 +123,10 @@ impl Git for Repo {
     }
 
     fn update(&self, _: &Scope) -> Result<bool> {
+        if self.origin.lock().unwrap().fail == Some(Fail::Update) {
+            return Err(Message::LocalChanges("home/a".to_owned()).into());
+        }
+
         Ok(self.pull())
     }
 
@@ -160,6 +188,11 @@ impl Fixture {
     /// Commit to `origin`, removing files without contents.
     fn publish(&self, files: &[(&'static str, Option<&'static str>)]) {
         self.repo.origin.lock().unwrap().update = Some(files.to_vec());
+    }
+
+    /// Make every update from now on fail, or none.
+    fn fail(&self, fail: Option<Fail>) {
+        self.repo.origin.lock().unwrap().fail = fail;
     }
 
     /// How many times `origin` was checked.
@@ -378,6 +411,64 @@ fn a_missing_configuration_removes_nothing() {
     f.write("quickcfg.toml", "hierarchy = []\nsystems = []\n");
     f.ok(&[]);
     assert!(f.user().is_empty());
+}
+
+#[test]
+fn a_failed_check_applies_what_is_there() {
+    for fail in [Fail::Open, Fail::Fetch] {
+        let f = Fixture::new(HOME);
+        f.fail(Some(fail));
+
+        let warned = |described: Described| {
+            let out = printed(&described);
+            assert!(out.contains("warning: not updating the config"), "{out}");
+            assert!(out.contains(f.repo.root.to_str().unwrap()), "{out}");
+        };
+
+        warned(f.ok(&["--updates-only"]));
+        assert!(f.user().is_empty(), "{fail:?}");
+
+        warned(f.ok(&[]));
+        assert_eq!(f.user(), ["a", "b"], "{fail:?}");
+
+        // It is not recorded, so the next run checks again.
+        assert_eq!(f.checks(), 2, "{fail:?}");
+        f.fail(None);
+        f.ok(&[]);
+        f.ok(&[]);
+        assert_eq!(f.checks(), 3, "{fail:?}");
+    }
+}
+
+#[test]
+fn an_update_pulled_earlier_is_applied_after_a_failed_check() {
+    let f = Fixture::new(HOME);
+    f.publish(&[("quickcfg.toml", Some("broken"))]);
+    f.fails(&["--updates-only"]);
+
+    f.write("quickcfg.toml", HOME);
+    f.fail(Some(Fail::Fetch));
+    f.ok(&["--updates-only"]);
+    assert_eq!(f.user(), ["a", "b"]);
+
+    // The failed check is still due.
+    let checks = f.checks();
+    f.ok(&["--updates-only"]);
+    assert_eq!(f.checks(), checks + 1);
+}
+
+#[test]
+fn a_refused_update_applies_nothing() {
+    let f = Fixture::new(HOME);
+    f.publish(&[("home/c", Some("c\n"))]);
+    f.fail(Some(Fail::Update));
+
+    for checks in 1..3 {
+        let error = f.fails(&[]);
+        assert!(error.contains("local changes"), "{error}");
+        assert!(f.user().is_empty());
+        assert_eq!(f.checks(), checks);
+    }
 }
 
 #[test]

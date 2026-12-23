@@ -41,8 +41,11 @@ If `quickcfg.toml` cannot be read, a check is always due, since an update may
 fix it.
 
 The update check expects the configuration root to be a git repository with an
-`origin` remote. Without one, `qc` logs a warning and applies the local
-configuration.
+`origin` remote. Without the remote, `qc` logs a warning and applies the local
+configuration. It does the same if the check fails, such as when you are
+offline, `origin` doesn't have the current branch or the configuration root is
+not a git repository. A failed check isn't recorded, so the next run tries
+again.
 
 quickcfg talks to git through [gitoxide](https://github.com/GitoxideLabs/gitoxide),
 a git implementation built into `qc`. Only cloning or fetching from a local
@@ -101,8 +104,8 @@ manager or installer (under `/usr` outside `/usr/local`, or under
 ## Checking on every shell
 
 `--updates-only` runs the update check and applies the configuration only if
-it found new commits; otherwise it exits immediately. That makes it fast
-enough to run in `.zshrc` or `.bashrc`:
+it found new commits; otherwise it exits immediately, with a warning if the
+check failed. That makes it fast enough to run in `.zshrc` or `.bashrc`:
 
 ```bash
 if command -v qc > /dev/null 2>&1; then
