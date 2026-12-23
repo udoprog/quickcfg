@@ -117,6 +117,7 @@
 //! [command line]: https://udoprog.github.io/quickcfg/#/manual/cli
 
 pub mod add_path;
+pub mod apply;
 mod command;
 pub mod config;
 mod db;

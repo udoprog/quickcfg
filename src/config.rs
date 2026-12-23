@@ -6,7 +6,7 @@ use serde::{Deserialize, Deserializer};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-use terrarium::{Filesystem, Real};
+use terrarium::Filesystem;
 
 /// The configuration file in the configuration root.
 pub const CONFIG: &str = "quickcfg.toml";
@@ -49,11 +49,6 @@ impl Config {
         }
 
         Ok(path)
-    }
-
-    /// Load the configuration in `root`, `None` if it has none.
-    pub fn load(root: &Path) -> Result<Option<Config>> {
-        Self::load_from(&Real.into(), root)
     }
 
     /// Load the configuration in `root` of `fs`, `None` if it has none.

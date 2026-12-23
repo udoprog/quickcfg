@@ -29,11 +29,16 @@ as `12h`, `1d` or `1week`. When a check is due, `qc`:
    * **With `--force`:** resets the checkout hard to the fetched commit
      (`git reset --hard`), discarding local commits and edits.
 
-After the check, `qc` applies the configuration as usual. The timestamp is
-saved in the state database (see [State and change detection](state.md)), even when
-nothing was new. Declining the prompt skips the check without recording a
-timestamp, so you are asked again on the next run. `qc --plan` never checks
-for updates.
+After the check, `qc` applies the configuration as usual, reading
+`quickcfg.toml` again if it was updated. The timestamp is saved in the state
+database (see [State and change detection](state.md)), even when nothing was
+new. After an update it is only saved once the update has been applied, so if
+that fails the next run checks again. Declining the prompt skips the check
+without recording a timestamp, so you are asked again on the next run.
+`qc --plan` never checks for updates.
+
+If `quickcfg.toml` cannot be read, a check is always due, since an update may
+fix it.
 
 The update check expects the configuration root to be a git repository with an
 `origin` remote. Without one, `qc` logs a warning and applies the local
@@ -108,6 +113,10 @@ fi
 
 Every new shell checks your dotfiles once `git_refresh` has passed, and `upd`
 applies them on demand.
+
+An update which was pulled but could not be applied, such as because of a
+[conflict](state.md#files-changed-outside-qc), is tried again by every run
+until it has been applied.
 
 Other git repositories you manage alongside your dotfiles are updated the same
 way by the [`git-sync`](systems.md#git-sync) system, each on its own

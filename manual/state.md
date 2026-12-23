@@ -17,6 +17,8 @@ each kind of thing `qc` remembers:
 * `last_update`: when each repository was last checked for updates—`git` for
   the configuration repository ([Keeping up to date](updates.md)) and
   `git-sync/<id>` for each [`git-sync`](systems.md#git-sync) system.
+  `git-pulled` is when an update was last pulled into the configuration
+  repository, and `git-applied` has the same time once it has been applied.
 * `once`: the ids of [`download-and-run`](systems.md#download-and-run)
   systems that have already run.
 * `hashes`: checksums of what was last applied, along with timestamps—one per
