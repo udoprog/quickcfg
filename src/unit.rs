@@ -613,7 +613,7 @@ impl CopyTemplate {
         let id = self.id();
         let hash = (HashTable(&data), &content);
 
-        if to_exists && read_state.is_hash_fresh(&id, hash)? {
+        if to_exists && read_state.is_hash_fresh(&id, hash) {
             // Nothing about the template would change, only update the modified time of the file.
             log::debug!("touching {}", to.display());
             // permissions might still have drifted, so re-sync them.

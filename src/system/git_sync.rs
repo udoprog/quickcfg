@@ -67,15 +67,11 @@ impl GitSync {
             None => return Ok(units),
         };
 
-        if let Some(last_update) = state.last_update(&id) {
-            let duration = now
-                .duration_since(*last_update)
-                .context(Message::ComparingTimestamps)?;
-
-            if duration < self.refresh {
-                return Ok(units);
-            }
-        };
+        if let Some(last_update) = state.last_update(&id)
+            && !last_update.is_older_than(now, self.refresh)
+        {
+            return Ok(units);
+        }
 
         if path.is_dir() {
             let git_update = allocator.unit(GitUpdate {

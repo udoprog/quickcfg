@@ -47,9 +47,10 @@ each kind of thing `qc` remembers:
   to hold other paths follows the systems which write inside of it in the same
   way.
 
-Timestamps are stored in milliseconds since the Unix epoch. The database is
-created on the first run and only written when something in it changes, never
-during `qc --plan`.
+Timestamps are stored in milliseconds since the Unix epoch. One in the future,
+stored while the clock was ahead, counts as if its interval has passed. The
+database is created on the first run and only written when something in it
+changes, never during `qc --plan`.
 
 `.state/` also stores the executables downloaded by
 [`download-and-run`](systems.md#download-and-run).

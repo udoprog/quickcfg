@@ -632,7 +632,7 @@ fn describe_change(
             let (old, old_bytes) = inspect(fs, &u.to)?;
             let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
 
-            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {
+            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template)) {
                 let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
                 new.mode = source.mode;
                 return Ok(Some(file_change(&u.to, Action::Touch, old, new, None)));

@@ -294,17 +294,10 @@ fn try_update(
     } = apply;
 
     if let Some(refresh) = refresh
-        && let Some(last_update) = stored.last_update.get(CHECKED)
+        && let Some(checked) = stored.last_update.get(CHECKED)
+        && !checked.is_older_than(now, refresh)
     {
-        let duration = now
-            .duration_since(*last_update)
-            .context(Message::ComparingTimestamps)?;
-
-        if duration < refresh {
-            return Ok(Update::Unchecked);
-        }
-
-        log::debug!("{}s since last git update", duration.as_secs());
+        return Ok(Update::Unchecked);
     }
 
     if !opts.prompt(scope, "Do you want to check for updates?", true)? {

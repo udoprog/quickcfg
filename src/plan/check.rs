@@ -364,7 +364,7 @@ fn expected(
             let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
 
             // Only touched, see `CopyTemplate::apply`.
-            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template))? {
+            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template)) {
                 return Ok(None);
             }
 

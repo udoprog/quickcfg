@@ -13,12 +13,14 @@ impl Timestamp {
         Self(SystemTime::now())
     }
 
-    /// Get the duration since another timestamp.
-    pub fn duration_since(
-        self,
-        other: Self,
-    ) -> core::result::Result<Duration, std::time::SystemTimeError> {
-        self.0.duration_since(other.0)
+    /// Whether at least `age` has passed between this and `now`.
+    ///
+    /// A time after `now`, recorded while the clock was ahead, says nothing
+    /// about how long ago it was, so it counts as older.
+    pub fn is_older_than(self, now: Self, age: Duration) -> bool {
+        !now.0
+            .duration_since(self.0)
+            .is_ok_and(|passed| passed < age)
     }
 
     /// The timestamp `millis` milliseconds after the Unix epoch.
@@ -57,5 +59,29 @@ impl<'de> Deserialize<'de> for Timestamp {
     {
         let millis = u64::deserialize(deserializer)?;
         Self::from_millis(millis).ok_or_else(|| serde::de::Error::custom("timestamp out of range"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Timestamp;
+    use std::time::Duration;
+
+    #[test]
+    fn is_older_than() {
+        let now = Timestamp::from_millis(10_000).unwrap();
+        let age = Duration::from_secs(5);
+
+        for (millis, expected) in [
+            (0, true),
+            (5_000, true),
+            (5_001, false),
+            (10_000, false),
+            (10_001, true),
+            (100_000, true),
+        ] {
+            let then = Timestamp::from_millis(millis).unwrap();
+            assert_eq!(then.is_older_than(now, age), expected, "{millis}");
+        }
     }
 }

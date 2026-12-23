@@ -2,7 +2,7 @@ use super::{Apply, report_failures, run};
 use crate::error::{Error, Message, Result};
 use crate::git::{Divergence, Git, GitSystem, Upstream};
 use crate::testing::{FakeHttp, native};
-use crate::{Db, Dirs, Opts, Timestamp, packages};
+use crate::{Db, Dirs, DiskState, Opts, Timestamp, packages};
 use because::Context as _;
 use clap::Parser;
 use fanfare::Scope;
@@ -332,6 +332,26 @@ fn an_unreadable_configuration_is_fixed_by_an_update() {
     // Planning never checks.
     f.fails(&["--plan"]);
     assert_eq!(f.checks(), checks + 2);
+}
+
+#[test]
+fn a_check_in_the_future_is_due() {
+    let f = Fixture::new(HOME);
+    let later = Timestamp::now().as_millis().unwrap() + 30 * DAY * 1000;
+    let mut state = DiskState::default();
+    state.last_update.insert(
+        super::CHECKED.to_owned(),
+        Timestamp::from_millis(later).unwrap(),
+    );
+    f.db.save(&state).unwrap();
+
+    f.ok(&[]);
+    assert_eq!(f.user(), ["a", "b"]);
+    assert_eq!(f.checks(), 1);
+
+    // It is replaced by when it was checked.
+    f.ok(&[]);
+    assert_eq!(f.checks(), 1);
 }
 
 #[test]

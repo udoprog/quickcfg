@@ -2,8 +2,7 @@
 
 use crate::Timestamp;
 use crate::config::Config;
-use crate::error::{Error, Message};
-use because::Context as _;
+use crate::error::Error;
 use fxhash::FxHasher64;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -171,25 +170,20 @@ impl<'a> State<'a> {
         self.once.insert(id.to_string(), Timestamp::now());
     }
 
-    /// Touch the hashed item.
-    pub fn is_hash_fresh<H: Hash>(&self, id: &str, hash: H) -> Result<bool, Error> {
-        let hashed = match self.hashes.get(id) {
-            Some(hashed) => hashed,
-            None => return Ok(false),
+    /// Whether `hash` is what was stored under `id`, less than
+    /// `package_refresh` ago.
+    pub fn is_hash_fresh<H: Hash>(&self, id: &str, hash: H) -> bool {
+        let Some(hashed) = self.hashes.get(id) else {
+            return false;
         };
 
         let mut state = FxHasher64::default();
         hash.hash(&mut state);
 
-        if hashed.hash != state.finish() {
-            return Ok(false);
-        }
-
-        let age = self
-            .now
-            .duration_since(hashed.updated)
-            .context(Message::ComparingTimestamps)?;
-        Ok(age < self.config.package_refresh)
+        hashed.hash == state.finish()
+            && !hashed
+                .updated
+                .is_older_than(self.now, self.config.package_refresh)
     }
 
     /// Touch the hashed item.
@@ -273,5 +267,31 @@ impl<'a> State<'a> {
             forgotten: self.forgotten,
             path_entries: self.path_entries_dirty.then_some(self.path_entries),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::State;
+    use crate::Timestamp;
+    use crate::testing::empty_config;
+
+    #[test]
+    fn hashes_from_the_future_are_stale() {
+        let config = empty_config();
+        let now = Timestamp::now();
+        let mut state = State::new(&config, now);
+        state.touch_hash("a", "packages").unwrap();
+
+        let at = |state: &mut State<'_>, updated| {
+            state.hashes.get_mut("a").unwrap().updated = updated;
+            state.is_hash_fresh("a", "packages")
+        };
+
+        assert!(at(&mut state, now));
+        assert!(!state.is_hash_fresh("a", "others"));
+
+        let later = now.as_millis().unwrap() + 60_000;
+        assert!(!at(&mut state, Timestamp::from_millis(later).unwrap()));
     }
 }

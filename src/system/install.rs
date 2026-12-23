@@ -84,7 +84,7 @@ impl Install {
         };
 
         // test if stored hash is stale.
-        if state.is_hash_fresh(&id, &all_packages)? {
+        if state.is_hash_fresh(&id, &all_packages) {
             log::trace!("Skipping `{id}` since hash is fresh");
             return Ok(units);
         }

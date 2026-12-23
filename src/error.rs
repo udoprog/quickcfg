@@ -107,8 +107,6 @@ pub enum Message {
     UpdatingTimestamps(PathBuf),
     #[message("computing the checksum of {0}")]
     Checksumming(PathBuf),
-    #[message("comparing with the time of the last update")]
-    ComparingTimestamps,
     #[message("walking {0}")]
     Walking(PathBuf),
     #[message("finding the path of {path} relative to {base}")]
