@@ -411,9 +411,9 @@ dependencies = [
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "memchr"
@@ -641,9 +641,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "sockel"
-version = "0.26.0"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45136899621c3304e781b491dd558fbae8e768d996e9cc5212e05a5d3a43d3e2"
+checksum = "9d5847daa467d94ef03648ea7a2e4c9e9d9cd882997b119eaf266cb3897306a6"
 dependencies = [
  "avt",
  "js-sys",
@@ -651,15 +651,16 @@ dependencies = [
  "sockel-core",
  "unicode-width",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "yew",
 ]
 
 [[package]]
 name = "sockel-core"
-version = "0.26.0"
+version = "0.26.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "24faab304306905e989621f1d4ca16d26ceadec87a8f8b0a213ae60b2bf4b3fa"
+checksum = "517cc97821c47e051f73d2dffb5f7ee6cf9686aa99096a9440e92b2f2ab2ab4e"
 dependencies = [
  "yew",
 ]
@@ -707,11 +708,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "9db61b622b9f55b89547fe01fd3aa62b9a706d134861ddb1756ee1ddab6749e2"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.23",
 ]
 
 [[package]]
@@ -727,9 +728,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "647b465dac7ed29b9fc76840e98499e8923b0a8f4c559590c8a5aead4a78422b"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -738,9 +739,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "pin-project-lite",
  "tokio-macros",
@@ -838,9 +839,9 @@ checksum = "497bc96938170a0644b33e79713e30ab5c33efaacf05a94a535ae8bb3b7329d2"
 
 [[package]]
 name = "trug-manual"
-version = "0.4.1"
+version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dcd6a5ab2a5fe145e1608f1c88b6df55e594ea36d89068f5542c0412f0c048ac"
+checksum = "ca5a57494f2950b1511407cf0718debdc3fb34e842911595cf6cc45120eb6a55"
 
 [[package]]
 name = "unicode-ident"
@@ -955,7 +956,7 @@ dependencies = [
  "rustversion",
  "serde",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.23",
  "tokio",
  "tokise",
  "tracing",
