@@ -16,8 +16,9 @@ use gix::remote::Direction;
 use gix::status::UntrackedFiles;
 use gix::status::tree_index::TrackRenames;
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
+use std::fs::FileType;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -179,21 +180,33 @@ impl Gix {
 
         match mode {
             Checkout::Safe => {
-                let mut conflicts = Vec::new();
+                let mut conflicts = changed
+                    .iter()
+                    .chain(&remove)
+                    .filter(|path| modified.contains(*path))
+                    .cloned()
+                    .collect::<BTreeSet<_>>();
 
-                for path in changed.iter().chain(remove.iter()) {
+                for path in &changed {
+                    let is_submodule = |entries: &HashMap<BString, (ObjectId, Mode)>| {
+                        entries.get(path).map(|(_, mode)| *mode == Mode::COMMIT)
+                    };
+
                     // A path new to the working tree must not replace an
-                    // untracked file.
-                    let untracked =
-                        !at_head.contains_key(path) && exists(&workdir, path.as_bstr())?;
+                    // untracked file, nor a file what is in a submodule.
+                    let replaces = match is_submodule(&at_head) {
+                        Some(true) => is_submodule(&wanted) == Some(false),
+                        Some(false) => false,
+                        None => true,
+                    };
 
-                    if modified.contains(path) || untracked {
-                        conflicts.push(path.to_string());
+                    if replaces {
+                        conflicts.extend(untracked(&workdir, path.as_bstr(), &remove)?);
                     }
                 }
 
                 if !conflicts.is_empty() {
-                    conflicts.sort();
+                    let conflicts = conflicts.iter().map(|p| p.to_string()).collect::<Vec<_>>();
                     return Err(Error::from(Message::LocalChanges(conflicts.join(", "))).into());
                 }
             }
@@ -206,6 +219,11 @@ impl Gix {
                     }
                 }
             }
+        }
+
+        // What goes away might be in the place of what is checked out.
+        for path in &remove {
+            remove_file(&workdir, path.as_bstr())?;
         }
 
         for (entry, path) in index.entries_mut_with_paths() {
@@ -232,10 +250,6 @@ impl Gix {
         )?;
 
         checkout_errors(&outcome)?;
-
-        for path in &remove {
-            remove_file(&workdir, path.as_bstr())?;
-        }
 
         // Entries left alone keep the file metadata already recorded for them,
         // so later status checks don't have to re-read their contents.
@@ -720,36 +734,122 @@ fn worktree_path(workdir: &Path, path: &BStr) -> Result<PathBuf, Cause> {
     Ok(workdir.join(path))
 }
 
-fn exists(workdir: &Path, path: &BStr) -> Result<bool, Cause> {
+/// What is in the place of a path in the working tree.
+enum Place {
+    Vacant,
+    File,
+    Directory,
+    /// This parent of the path is not a directory.
+    Blocked(BString),
+}
+
+/// Links are not followed, neither by the path itself nor by its parents.
+fn place(workdir: &Path, path: &BStr) -> Result<Place, Cause> {
+    for end in path.find_iter("/") {
+        let Some(parent) = path.get(..end) else {
+            continue;
+        };
+
+        match file_type(workdir, parent.as_bstr())? {
+            Some(ty) if ty.is_dir() => {}
+            Some(_) => return Ok(Place::Blocked(parent.into())),
+            None => return Ok(Place::Vacant),
+        }
+    }
+
+    Ok(match file_type(workdir, path)? {
+        Some(ty) if ty.is_dir() => Place::Directory,
+        Some(_) => Place::File,
+        None => Place::Vacant,
+    })
+}
+
+fn file_type(workdir: &Path, path: &BStr) -> Result<Option<FileType>, Cause> {
     match worktree_path(workdir, path)?.symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(e) => Err(e.into()),
     }
 }
 
-/// Remove a file and any directories left empty by it.
-fn remove_file(workdir: &Path, path: &BStr) -> Result<(), Cause> {
-    let path = worktree_path(workdir, path)?;
+/// Find a file which would be lost by checking out `path`, other than those
+/// in `remove`.
+fn untracked(
+    workdir: &Path,
+    path: &BStr,
+    remove: &HashSet<BString>,
+) -> Result<Option<BString>, Cause> {
+    let file = match place(workdir, path)? {
+        Place::Vacant => return Ok(None),
+        Place::Directory => return untracked_in(workdir, path, remove),
+        Place::File => path.to_owned(),
+        Place::Blocked(parent) => parent,
+    };
 
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => {
-            return Err(e)
-                .with_context(|| Message::Removing(path.clone()))
-                .map_err(Cause::from);
+    Ok((!remove.contains(&file)).then_some(file))
+}
+
+fn untracked_in(
+    workdir: &Path,
+    dir: &BStr,
+    remove: &HashSet<BString>,
+) -> Result<Option<BString>, Cause> {
+    let path = worktree_path(workdir, dir)?;
+
+    let entries = path
+        .read_dir()
+        .with_context(|| Message::ReadingDirectory(path.clone()))?;
+
+    for entry in entries {
+        let entry = entry.with_context(|| Message::ReadingDirectory(path.clone()))?;
+        let name = gix::path::os_string_into_bstring(entry.file_name())?;
+
+        let mut child = dir.to_owned();
+        child.extend_from_slice(b"/");
+        child.extend_from_slice(&name);
+
+        if entry.file_type()?.is_dir() {
+            if let Some(file) = untracked_in(workdir, child.as_bstr(), remove)? {
+                return Ok(Some(file));
+            }
+        } else if !remove.contains(&child) {
+            return Ok(Some(child));
         }
     }
 
-    let mut parent = path.parent();
+    Ok(None)
+}
 
-    while let Some(dir) = parent {
+/// Remove a file and any directories left empty by it.
+fn remove_file(workdir: &Path, path: &BStr) -> Result<(), Cause> {
+    let place = place(workdir, path)?;
+    let path = worktree_path(workdir, path)?;
+
+    let mut empty = match place {
+        Place::Vacant => path.parent(),
+        Place::File => {
+            std::fs::remove_file(&path).with_context(|| Message::Removing(path.clone()))?;
+            path.parent()
+        }
+        // The contents of a submodule, or of a directory which has replaced
+        // the file, are not ours.
+        Place::Directory => Some(path.as_path()),
+        Place::Blocked(_) => None,
+    };
+
+    while let Some(dir) = empty {
         if dir == workdir || std::fs::remove_dir(dir).is_err() {
             break;
         }
 
-        parent = dir.parent();
+        empty = dir.parent();
     }
 
     Ok(())
@@ -804,7 +904,12 @@ mod tests {
             editor.remove(*path).unwrap();
         }
 
-        let tree = editor.write().unwrap();
+        let tree = editor.write().unwrap().detach();
+        commit_tree(repo, tree)
+    }
+
+    fn commit_tree(repo: &gix::Repository, tree: ObjectId) -> ObjectId {
+        let parent = repo.head_id().ok().map(|id| id.detach());
 
         let signature = gix::actor::Signature {
             name: "test".into(),
@@ -890,6 +995,256 @@ mod tests {
         let git = GitSystem::new().open(&local).unwrap();
         assert!(git.is_fresh().unwrap());
         assert!(!git.needs_update(&scope).unwrap());
+    }
+
+    /// Clone a repository with `before`, and update it to one with `after`,
+    /// where a path in `after` replaces whatever was there, once `edit` has
+    /// changed the clone.
+    fn updated(
+        dir: &Path,
+        before: &[(&str, &str)],
+        after: &[(&str, &str)],
+        edit: impl FnOnce(&Path),
+        mode: Checkout,
+    ) -> (PathBuf, Result<()>) {
+        let scope = Recorder::new();
+        let remote = Remote::new(&dir.join("remote"));
+        let first = remote.commit(before, &[]);
+
+        let local = dir.join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+        edit(&local);
+
+        let second = remote.commit(after, &[]);
+
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update(&scope).unwrap());
+
+        let result = match mode {
+            Checkout::Safe => git.update(&scope).map(|updated| assert!(updated)),
+            Checkout::Force => git.force_update(),
+        };
+
+        if result.is_ok() {
+            assert_eq!(head(&local), second);
+            let git = GitSystem::new().open(&local).unwrap();
+            assert_eq!(git.changes().unwrap(), [""; 0]);
+        } else {
+            assert_eq!(head(&local), first);
+        }
+
+        (local, result)
+    }
+
+    /// The error and everything which caused it.
+    fn chain(error: &dyn std::error::Error) -> String {
+        let mut out = error.to_string();
+        let mut source = error.source();
+
+        while let Some(error) = source {
+            out.push_str(": ");
+            out.push_str(&error.to_string());
+            source = error.source();
+        }
+
+        out
+    }
+
+    #[test]
+    fn update_replaces_a_directory_with_a_file() {
+        for mode in [Checkout::Safe, Checkout::Force] {
+            let dir = tempfile::tempdir().unwrap();
+
+            let (local, result) = updated(
+                dir.path(),
+                &[("d/x", "x"), ("d/e/y", "y"), ("keep", "k")],
+                &[("d", "d")],
+                |local| std::fs::create_dir(local.join("d/empty")).unwrap(),
+                mode,
+            );
+
+            result.unwrap();
+            assert_eq!(read(&local.join("d")), "d");
+            assert_eq!(read(&local.join("keep")), "k");
+        }
+    }
+
+    #[test]
+    fn update_replaces_a_file_with_a_directory() {
+        for mode in [Checkout::Safe, Checkout::Force] {
+            let dir = tempfile::tempdir().unwrap();
+
+            let (local, result) = updated(
+                dir.path(),
+                &[("f", "f"), ("keep", "k")],
+                &[("f/y", "y"), ("f/e/z", "z")],
+                |_| {},
+                mode,
+            );
+
+            result.unwrap();
+            assert_eq!(read(&local.join("f/y")), "y");
+            assert_eq!(read(&local.join("f/e/z")), "z");
+            assert_eq!(read(&local.join("keep")), "k");
+        }
+    }
+
+    #[test]
+    fn update_swaps_a_file_and_a_directory() {
+        for mode in [Checkout::Safe, Checkout::Force] {
+            let dir = tempfile::tempdir().unwrap();
+
+            let (local, result) = updated(
+                dir.path(),
+                &[("d/x", "x"), ("f", "f")],
+                &[("d", "d"), ("f/y", "y")],
+                |_| {},
+                mode,
+            );
+
+            result.unwrap();
+            assert_eq!(read(&local.join("d")), "d");
+            assert_eq!(read(&local.join("f/y")), "y");
+        }
+    }
+
+    /// Replacing a file and a directory must not lose what was changed in, or
+    /// added to them, nor get halfway before noticing.
+    #[test]
+    fn update_across_a_directory_refuses_to_overwrite_local_changes() {
+        // `d/ignored` is left out of the changes git reports.
+        for path in ["d/mine", "d/e/mine", "d/ignored", "d/x", "f"] {
+            for mode in [Checkout::Safe, Checkout::Force] {
+                let dir = tempfile::tempdir().unwrap();
+
+                let (local, result) = updated(
+                    dir.path(),
+                    &[
+                        (".gitignore", "ignored\n"),
+                        ("d/x", "x"),
+                        ("d/e/y", "y"),
+                        ("f", "f"),
+                    ],
+                    &[("d", "d"), ("f/y", "y"), ("new", "n")],
+                    |local| std::fs::write(local.join(path), "mine").unwrap(),
+                    mode,
+                );
+
+                if mode == Checkout::Force {
+                    result.unwrap();
+                    assert_eq!(read(&local.join("d")), "d");
+                    assert_eq!(read(&local.join("f/y")), "y");
+                    continue;
+                }
+
+                let error = chain(&result.unwrap_err());
+                assert!(
+                    error.ends_with(&format!("would be overwritten: {path}")),
+                    "{error}"
+                );
+                assert_eq!(read(&local.join(path)), "mine");
+                assert_eq!(read(&local.join("d/e/y")), "y");
+                assert!(local.join("d/x").is_file());
+                assert!(local.join("f").is_file());
+                assert!(!local.join("new").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn update_refuses_to_replace_an_untracked_file_with_a_directory() {
+        for mode in [Checkout::Safe, Checkout::Force] {
+            let dir = tempfile::tempdir().unwrap();
+
+            let (local, result) = updated(
+                dir.path(),
+                &[("a", "a")],
+                &[("n/x", "x"), ("n/y", "y")],
+                |local| std::fs::write(local.join("n"), "mine").unwrap(),
+                mode,
+            );
+
+            if mode == Checkout::Force {
+                result.unwrap();
+                assert_eq!(read(&local.join("n/x")), "x");
+                continue;
+            }
+
+            let error = chain(&result.unwrap_err());
+            assert!(error.ends_with("would be overwritten: n"), "{error}");
+            assert_eq!(read(&local.join("n")), "mine");
+        }
+    }
+
+    /// A link to a directory is a file, whose target is none of our business.
+    #[test]
+    #[cfg(unix)]
+    fn update_does_not_follow_links() {
+        for mode in [Checkout::Safe, Checkout::Force] {
+            let dir = tempfile::tempdir().unwrap();
+            let outside = dir.path().join("outside");
+            std::fs::create_dir(&outside).unwrap();
+            std::fs::write(outside.join("x"), "outside").unwrap();
+
+            let (local, result) = updated(
+                dir.path(),
+                &[("d/x", "x"), ("a", "a")],
+                &[("d", "d")],
+                |local| {
+                    std::fs::remove_dir_all(local.join("d")).unwrap();
+                    std::os::unix::fs::symlink(&outside, local.join("d")).unwrap();
+                },
+                mode,
+            );
+
+            assert_eq!(result.is_ok(), mode == Checkout::Force);
+            assert_eq!(local.join("d").is_symlink(), mode == Checkout::Safe);
+            assert_eq!(read(&outside.join("x")), "outside");
+        }
+    }
+
+    /// Commit a submodule at `path`.
+    fn commit_submodule(repo: &gix::Repository, path: &str) {
+        let tree = repo.head_tree_id().unwrap().detach();
+        let id = repo.head_id().unwrap().detach();
+        let mut editor = repo.edit_tree(tree).unwrap();
+        editor.upsert(path, EntryKind::Commit, id).unwrap();
+        let tree = editor.write().unwrap().detach();
+        commit_tree(repo, tree);
+    }
+
+    /// Submodules are not checked out by us, so what is in them is not ours to
+    /// remove.
+    #[test]
+    fn update_leaves_submodules_alone() {
+        let scope = Recorder::new();
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(&[("a", "a")], &[]);
+        commit_submodule(&remote.repo, "gone");
+        commit_submodule(&remote.repo, "file");
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        for path in ["gone", "file"] {
+            std::fs::create_dir_all(local.join(path)).unwrap();
+            std::fs::write(local.join(path).join("x"), "mine").unwrap();
+        }
+
+        let second = remote.commit(&[("a", "a2")], &["gone"]);
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update(&scope).unwrap());
+        assert!(git.update(&scope).unwrap());
+        assert_eq!(head(&local), second);
+        assert_eq!(read(&local.join("gone/x")), "mine");
+
+        remote.commit(&[("file", "f")], &[]);
+        let git = GitSystem::new().open(&local).unwrap();
+        assert!(git.needs_update(&scope).unwrap());
+        assert!(git.update(&scope).is_err());
+        assert_eq!(head(&local), second);
+        assert_eq!(read(&local.join("file/x")), "mine");
     }
 
     #[test]
