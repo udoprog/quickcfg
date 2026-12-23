@@ -15,7 +15,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::SystemTime;
-use terrarium::{FileTimes, Filesystem, Kind, Metadata, OpenOptions};
+use terrarium::{FileId, FileTimes, Filesystem, Kind, Metadata, OpenOptions};
 
 /// Synchronized bits of FileSystem.
 #[derive(Default)]
@@ -389,9 +389,14 @@ impl<'a> FileSystem<'a> {
 
     /// Try to open metadata, unless the file does not exist.
     ///
-    /// If the file does not exist, returns `None`.
+    /// If the file does not exist, returns `None`. Fails if something above it
+    /// is not a directory, since nothing can be written there.
     pub fn try_open_meta(&self, p: &Path) -> Result<Option<Metadata>, Error> {
-        try_open_meta(self.fs, p)
+        match self.fs.symlink_metadata(p) {
+            Ok(m) => Ok(Some(m)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e).with_context(|| Message::ReadingMetadata(p.to_owned())),
+        }
     }
 
     /// Whether `path` is a directory, following symlinks.
@@ -529,14 +534,48 @@ impl<'a> FileSystem<'a> {
 }
 
 /// Read the metadata of `path` without following a symlink there, or `None`
-/// if nothing is there.
+/// if nothing is there, also when something above it is not a directory.
 pub(crate) fn try_open_meta(fs: &Filesystem, path: &Path) -> Result<Option<Metadata>, Error> {
     match fs.symlink_metadata(path) {
         Ok(m) => Ok(Some(m)),
         Err(e) => match e.kind() {
-            io::ErrorKind::NotFound => Ok(None),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Ok(None),
             _ => Err(e).with_context(|| Message::ReadingMetadata(path.to_owned())),
         },
+    }
+}
+
+/// What a path names on disk, which is the same for every path naming it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Place {
+    id: FileId,
+    /// The directory it is in, to tell hard links apart. Unset for a
+    /// directory, which has none.
+    parent: Option<FileId>,
+}
+
+impl Place {
+    /// The place of `path`, given its metadata as [`try_open_meta`] reads it.
+    pub(crate) fn new(fs: &Filesystem, path: &Path, meta: &Metadata) -> Result<Self, Error> {
+        let parent = if meta.kind() == Kind::Dir {
+            None
+        } else {
+            let parent = match path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+
+            let meta = fs
+                .metadata(parent)
+                .with_context(|| Message::ReadingMetadata(parent.to_owned()))?;
+
+            Some(meta.id())
+        };
+
+        Ok(Place {
+            id: meta.id(),
+            parent,
+        })
     }
 }
 

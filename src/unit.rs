@@ -3,7 +3,7 @@
 use crate::{
     FileSystem, Timestamp,
     error::{Error, Message},
-    file_system,
+    file_system::{self, Place},
     git::GitSystem,
     hierarchy::{Data, HashTable, Table},
     os, packages,
@@ -372,6 +372,8 @@ pub struct Remove {
     pub uri: String,
     /// What was recorded as written.
     pub file: FileRecord,
+    /// What the path named when the removal was planned.
+    pub(crate) place: Place,
 }
 
 impl Remove {
@@ -386,14 +388,22 @@ impl Remove {
         let path = self.path();
         log::debug!("removing {}", path.display());
 
-        let result = match self.file.kind {
-            FileKind::Directory => fs.remove_dir(path),
-            FileKind::File | FileKind::Symlink => match file_system::try_open_meta(fs, path)? {
-                Some(meta) if meta.kind() == Kind::Dir => {
-                    return Err(Message::NotAFile(path.to_owned()).into());
-                }
-                _ => fs.remove_file(path),
-            },
+        let result = match file_system::try_open_meta(fs, path)? {
+            None => Ok(()),
+            // Something above it may have been replaced by a symlink since, by
+            // an earlier unit or by someone else.
+            Some(meta) if Place::new(fs, path, &meta)? != self.place => {
+                input.scope.warning(format_args!(
+                    "not removing {}: replaced since the run was planned",
+                    path.display()
+                ));
+                Ok(())
+            }
+            Some(..) if self.file.kind == FileKind::Directory => fs.remove_dir(path),
+            Some(meta) if meta.kind() == Kind::Dir => {
+                return Err(Message::NotAFile(path.to_owned()).into());
+            }
+            Some(..) => fs.remove_file(path),
         };
 
         match result {

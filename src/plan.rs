@@ -265,10 +265,25 @@ impl Plan {
                 .map(Path::to_owned)
                 .collect::<HashSet<_>>();
 
+            let leaves = all_units
+                .iter()
+                .filter_map(|u| u.unit().writes())
+                .filter(|(_, kind, _)| *kind != FileKind::Directory)
+                .map(|(path, ..)| path)
+                .chain(
+                    planned
+                        .iter()
+                        .flat_map(|s| &s.unchanged)
+                        .map(PathBuf::as_path),
+                )
+                .collect::<Vec<_>>();
+
             remove::plan(
                 input.file_system.fs(),
+                input.root,
                 &input.state.files,
                 &produced,
+                &leaves,
                 |path| uri(path, input.dirs),
                 allocator,
             )?

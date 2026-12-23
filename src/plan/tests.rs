@@ -1589,6 +1589,7 @@ paths = [
 }
 
 mod removals;
+mod resolved;
 
 #[test]
 fn units_are_tasks() {

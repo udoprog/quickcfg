@@ -121,13 +121,20 @@ or don't use environment variables in paths.
 * **Files and symlinks** are removed, once checked like anything `qc`
   overwrites (see below): one that was changed since `qc` wrote it is a
   conflict, and `--force` removes it anyway.
-* **Already gone:** the row is deleted.
+* **Already gone:** the row is deleted. So it is when a directory above the path
+  is now a file.
+* **No longer the same file:** only the row is deleted when a directory above
+  the path was replaced by a symlink, and the path now leads to the file it was
+  copied from, into the configuration root, or through a symlink a system
+  writes. A symlink above the path is otherwise followed, so files in a
+  `~/.config` which is a symlink are removed like any other.
 * **Directories** `qc` created are removed once everything in them is. One
   that still holds anything else is left where it is and its row deleted; it
   is yours from then on. A directory with anything a system writes inside of
   it stays.
-* **Still written, under another `qc://` path:** the file stays, and only the
-  old row is deleted.
+* **Still written, under another `qc://` path** or by another name for the same
+  file, through a symlink or in another case where that makes no difference: the
+  file stays, and only the old row is deleted.
 
 Nothing that `qc` did not record is removed, so neither is anything written
 before the `files` table was kept or after `.state/qc.db` was deleted. A run
