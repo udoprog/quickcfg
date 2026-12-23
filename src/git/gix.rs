@@ -4,9 +4,12 @@ use crate::error::{Cause, Error, Message, Result};
 use because::Context as _;
 use fanfare::Scope;
 use gix::ObjectId;
+use gix::attrs::StateRef;
 use gix::bstr::{BStr, BString, ByteSlice};
-use gix::index::entry::{Flags, Mode};
-use gix::object::tree::EntryKind;
+use gix::filter::plumbing as filter;
+use gix::index::entry::{Flags, Mode, Stat};
+use gix::index::fs::Metadata;
+use gix::objs::Find as _;
 use gix::progress::Discard;
 use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix::remote::Direction;
@@ -353,13 +356,21 @@ impl Gix {
         };
 
         let mut editor = self.repo.edit_tree(tree)?;
-        let mut blobs = Vec::with_capacity(paths.len());
+        let mut stored = Vec::with_capacity(paths.len());
+
+        let index = self.repo.index_or_empty()?;
+        let mut store = Store::new(&self.repo, &index)?;
 
         for &path in paths {
-            let file = worktree_path(workdir, path.into())?;
-            let blob = self.repo.write_blob(std::fs::read(&file)?)?.detach();
-            editor.upsert(path, EntryKind::Blob, blob)?;
-            blobs.push((path, file, blob));
+            let file = store.add(workdir, path.into())?;
+
+            let mode = file
+                .mode
+                .to_tree_entry_mode()
+                .with_context(|| Message::IllegalPath(path.to_owned()))?;
+
+            editor.upsert(path, mode.kind(), file.id)?;
+            stored.push((path, file));
         }
 
         let tree = editor.write()?.detach();
@@ -376,25 +387,23 @@ impl Gix {
         // as changed.
         let mut index = self.repo.index_or_empty()?.as_ref().clone();
 
-        for (path, file, blob) in blobs {
-            let metadata = gix::index::fs::Metadata::from_path_no_follow(&file)?;
-            let stat = gix::index::entry::Stat::from_fs(&metadata)?;
-
+        for (path, file) in stored {
             match index.entry_index_by_path(path.into()) {
                 Ok(n) => {
                     let entry = index
                         .entries_mut()
                         .get_mut(n)
                         .context(Message::IllegalPath(path.to_owned()))?;
-                    entry.id = blob;
-                    entry.stat = stat;
+                    entry.id = file.id;
+                    entry.mode = file.mode;
+                    entry.stat = file.stat;
                 }
                 Err(_) => {
                     index.dangerously_push_entry(
-                        stat,
-                        blob,
+                        file.stat,
+                        file.id,
                         Flags::empty(),
-                        Mode::FILE,
+                        file.mode,
                         path.into(),
                     );
                     index.sort_entries();
@@ -514,6 +523,170 @@ impl super::Git for Gix {
     }
 }
 
+/// A file of the working tree which was written to the object database.
+struct Stored {
+    id: ObjectId,
+    mode: Mode,
+    stat: Stat,
+}
+
+/// Writes files of the working tree to the object database, the way `git add`
+/// does.
+struct Store<'repo> {
+    repo: &'repo gix::Repository,
+    index: &'repo gix::index::State,
+    /// What the file system can represent.
+    symlinks: bool,
+    executable_bits: bool,
+    attributes: gix::AttributeStack<'repo>,
+    filters: filter::Pipeline,
+}
+
+impl<'repo> Store<'repo> {
+    fn new(repo: &'repo gix::Repository, index: &'repo gix::index::State) -> Result<Self, Cause> {
+        let mut options = gix::filter::Pipeline::options(repo)?;
+
+        // The contents are otherwise passed on unfiltered when a driver fails.
+        for driver in &mut options.drivers {
+            driver.required = true;
+        }
+
+        let source = gix::worktree::stack::state::attributes::Source::WorktreeThenIdMapping;
+        let fs = repo.filesystem_options()?;
+
+        Ok(Self {
+            repo,
+            index,
+            symlinks: fs.symlink,
+            executable_bits: fs.executable_bit,
+            attributes: repo.attributes_only(index, source)?,
+            filters: filter::Pipeline::new(repo.command_context()?, repo.object_hash(), options),
+        })
+    }
+
+    fn add(&mut self, workdir: &Path, path: &BStr) -> Result<Stored, Cause> {
+        let file = worktree_path(workdir, path)?;
+
+        // Taken before the contents are read, so that a later change is seen.
+        let metadata = Metadata::from_path_no_follow(&file)?;
+
+        if !metadata.is_file() && !metadata.is_symlink() {
+            return Err(Error::from(Message::NotAFile(file)).into());
+        }
+
+        // What the file system can't represent is only known by the index.
+        let tracked = self.index.entry_by_path(path).map(|entry| entry.mode);
+        let mode = tracked.unwrap_or(Mode::FILE);
+
+        let mode = mode
+            .change_to_match_fs(&metadata, self.symlinks, self.executable_bits)
+            .map_or(mode, |change| change.apply(mode));
+
+        let id = if metadata.is_symlink() {
+            let target = std::fs::read_link(&file)?;
+            let target = gix::path::into_bstr(target)?;
+            self.repo.write_blob(target.as_ref())?.detach()
+        } else if mode == Mode::SYMLINK {
+            self.repo.write_blob(std::fs::read(&file)?)?.detach()
+        } else {
+            self.filter(&file, path)?
+        };
+
+        Ok(Stored {
+            id,
+            mode,
+            stat: Stat::from_fs(&metadata)?,
+        })
+    }
+
+    /// Write the contents of `file` as filtered by the attributes of `path`.
+    fn filter(&mut self, file: &Path, path: &BStr) -> Result<ObjectId, Cause> {
+        self.require_driver(path)?;
+
+        let relative = gix::path::from_bstr(path)?;
+        let attributes = self.attributes.at_entry(path, Some(Mode::FILE))?;
+        let (repo, index) = (self.repo, self.index);
+
+        let filtered = self.filters.convert_to_git(
+            std::fs::File::open(file)?,
+            &relative,
+            &mut |_, out| {
+                attributes.matching_attributes(out);
+            },
+            &mut |buf| {
+                let Some(entry) = index.entry_by_path(path) else {
+                    return Ok(None);
+                };
+
+                Ok(repo.objects.try_find(&entry.id, buf)?.map(|_| ()))
+            },
+        )?;
+
+        use filter::pipeline::convert::ToGitOutcome;
+
+        let id = match filtered {
+            ToGitOutcome::Unchanged(file) => repo.write_blob_stream(file)?,
+            ToGitOutcome::Buffer(contents) => repo.write_blob(contents)?,
+            ToGitOutcome::Process(output) => repo.write_blob_stream(output)?,
+        };
+
+        Ok(id.detach())
+    }
+
+    /// Fail if `path` has a `filter` which would not be run.
+    ///
+    /// Git takes that as having no filter, but it might be there to encrypt
+    /// the contents.
+    fn require_driver(&mut self, path: &BStr) -> Result<(), Cause> {
+        let mut matches = self.attributes.selected_attribute_matches(["filter"]);
+
+        self.attributes
+            .at_entry(path, Some(Mode::FILE))?
+            .matching_attributes(&mut matches);
+
+        let name = matches
+            .iter_selected()
+            .find_map(|m| match m.assignment.state {
+                StateRef::Value(name) => Some(name.as_bstr().to_owned()),
+                _ => None,
+            });
+
+        let Some(name) = name else {
+            return Ok(());
+        };
+
+        let drivers = &self.filters.options_mut().drivers;
+
+        let runs = match drivers.iter().find(|driver| driver.name == name).cloned() {
+            Some(driver) if driver.process.is_some() => {
+                let process = self.filters.driver_state_mut().maybe_launch_process(
+                    &driver,
+                    filter::driver::Operation::Clean,
+                    path,
+                )?;
+
+                match process {
+                    Some(filter::driver::Process::MultiFile { client, .. }) => {
+                        client.capabilities().contains("clean")
+                    }
+                    _ => false,
+                }
+            }
+            Some(driver) => driver.clean.is_some(),
+            None => false,
+        };
+
+        if !runs {
+            return Err(format!(
+                "`{path}` has the filter `{name}`, but git is not configured to clean files with it"
+            )
+            .into());
+        }
+
+        Ok(())
+    }
+}
+
 /// The object and mode of every path in an index.
 fn entries(index: &gix::index::State) -> HashMap<BString, (ObjectId, Mode)> {
     index
@@ -587,6 +760,7 @@ mod tests {
     use super::super::GitSystem as _;
     use super::*;
     use fanfare::testing::Recorder;
+    use gix::object::tree::EntryKind;
 
     /// A bare repository standing in for `origin`.
     struct Remote {
@@ -874,6 +1048,203 @@ mod tests {
         assert_eq!(blob("home/.bashrc"), "n");
         assert_eq!(blob("other.txt"), "o");
         assert_eq!(git.changes().unwrap(), ["other.txt"]);
+    }
+
+    /// A clone, with an author, of a repository with `files`.
+    fn cloned(dir: &Path, files: &[(&str, &str)]) -> (PathBuf, Box<dyn super::super::Git>) {
+        let remote = Remote::new(&dir.join("remote"));
+        remote.commit(files, &[]);
+
+        let local = dir.join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+        identity(&local);
+
+        let git = GitSystem::new().open(&local).unwrap();
+        (local, git)
+    }
+
+    /// The mode and contents of `path` in the commit at `HEAD`.
+    fn committed(local: &Path, path: &str) -> (EntryKind, String) {
+        let repo = gix::open(local).unwrap();
+        let tree = repo.head_commit().unwrap().tree().unwrap();
+        let entry = tree.lookup_entry_by_path(path).unwrap().unwrap();
+        let data = entry.object().unwrap().data.clone();
+        (entry.mode().kind(), String::from_utf8(data).unwrap())
+    }
+
+    fn configure(local: &Path, config: &str) {
+        let path = local.join(".git/config");
+        let config = read(&path) + config;
+        std::fs::write(path, config).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn commit_keeps_the_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, git) = cloned(dir.path(), &[("plain", "a"), ("tool", "a")]);
+
+        set_mode(&local.join("tool"), 0o755);
+        std::fs::write(local.join("new-tool"), "n").unwrap();
+        set_mode(&local.join("new-tool"), 0o755);
+        std::os::unix::fs::symlink("tool", local.join("link")).unwrap();
+        git.commit(&["tool", "new-tool", "link"], "Add").unwrap();
+
+        assert_eq!(
+            committed(&local, "tool"),
+            (EntryKind::BlobExecutable, "a".into())
+        );
+        assert_eq!(
+            committed(&local, "new-tool"),
+            (EntryKind::BlobExecutable, "n".into())
+        );
+        assert_eq!(committed(&local, "link"), (EntryKind::Link, "tool".into()));
+        assert!(git.changes().unwrap().is_empty());
+
+        // Once tracked, the mode stays through an edit.
+        std::fs::write(local.join("tool"), "b").unwrap();
+        std::fs::write(local.join("plain"), "b").unwrap();
+        git.commit(&["plain", "tool"], "Edit").unwrap();
+
+        assert_eq!(committed(&local, "plain"), (EntryKind::Blob, "b".into()));
+        assert_eq!(
+            committed(&local, "tool"),
+            (EntryKind::BlobExecutable, "b".into())
+        );
+        assert!(git.changes().unwrap().is_empty());
+    }
+
+    /// Where the file system doesn't have executable bits, only the index knows
+    /// about them.
+    #[test]
+    #[cfg(unix)]
+    fn commit_keeps_the_mode_without_executable_bits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, git) = cloned(dir.path(), &[("tool", "a")]);
+        set_mode(&local.join("tool"), 0o755);
+        git.commit(&["tool"], "Add").unwrap();
+
+        configure(&local, "[core]\n\tfilemode = false\n");
+        set_mode(&local.join("tool"), 0o644);
+        std::fs::write(local.join("tool"), "b").unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        git.commit(&["tool"], "Edit").unwrap();
+
+        assert_eq!(
+            committed(&local, "tool"),
+            (EntryKind::BlobExecutable, "b".into())
+        );
+        assert!(git.changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn commit_normalizes_line_endings() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, git) = cloned(
+            dir.path(),
+            &[(".gitattributes", "*.txt eol=crlf\n"), ("a.txt", "a\n")],
+        );
+
+        assert_eq!(read(&local.join("a.txt")), "a\r\n");
+        std::fs::write(local.join("a.txt"), "a\r\nb\r\n").unwrap();
+        std::fs::write(local.join("new.txt"), "n\r\n").unwrap();
+        std::fs::write(local.join("other"), "o\r\n").unwrap();
+        git.commit(&["a.txt", "other", "new.txt"], "Edit").unwrap();
+
+        assert_eq!(committed(&local, "a.txt").1, "a\nb\n");
+        assert_eq!(committed(&local, "new.txt").1, "n\n");
+        assert_eq!(committed(&local, "other").1, "o\r\n");
+        assert!(git.changes().unwrap().is_empty());
+    }
+
+    #[test]
+    fn commit_normalizes_line_endings_with_autocrlf() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, _) = cloned(dir.path(), &[("a.txt", "a\n"), ("crlf.txt", "a\r\n")]);
+        configure(&local, "[core]\n\tautocrlf = true\n");
+
+        std::fs::write(local.join("a.txt"), "b\r\n").unwrap();
+        std::fs::write(local.join("crlf.txt"), "b\r\n").unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        git.commit(&["a.txt", "crlf.txt"], "Edit").unwrap();
+
+        assert_eq!(committed(&local, "a.txt").1, "b\n");
+        // Like git, leave a file alone which was committed with CRLF.
+        assert_eq!(committed(&local, "crlf.txt").1, "b\r\n");
+        assert!(git.changes().unwrap().is_empty());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn commit_runs_the_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let (local, _) = cloned(
+            dir.path(),
+            &[(".gitattributes", "secret filter=crypt\n"), ("plain", "")],
+        );
+        configure(&local, "[filter \"crypt\"]\n\tclean = base64\n");
+        std::fs::write(local.join("secret"), "hunter2").unwrap();
+        std::fs::write(local.join("plain"), "p").unwrap();
+
+        let git = GitSystem::new().open(&local).unwrap();
+        git.commit(&["secret", "plain"], "Edit").unwrap();
+
+        assert_eq!(committed(&local, "secret").1, "aHVudGVyMg==\n");
+        assert_eq!(committed(&local, "plain").1, "p");
+        assert!(git.changes().unwrap().is_empty());
+    }
+
+    /// The contents may be secret, so they are never committed unfiltered.
+    #[test]
+    fn commit_refuses_without_the_filter() {
+        let missing = "quickcfg-test-no-such-filter";
+
+        let mut configs = vec![
+            // Not configured at all.
+            String::new(),
+            "[filter \"crypt\"]\n\tsmudge = cat\n".to_owned(),
+            format!("[filter \"crypt\"]\n\tclean = {missing}\n"),
+            format!("[filter \"crypt\"]\n\tprocess = {missing}\n"),
+        ];
+
+        if cfg!(unix) {
+            configs.push("[filter \"crypt\"]\n\tclean = false\n".to_owned());
+            configs.push("[filter \"crypt\"]\n\tclean = false\n\trequired = false\n".to_owned());
+            configs.push("[filter \"crypt\"]\n\tprocess = false\n".to_owned());
+        }
+
+        for config in configs {
+            let dir = tempfile::tempdir().unwrap();
+            let (local, _) = cloned(
+                dir.path(),
+                &[(".gitattributes", "secret filter=crypt\n"), ("plain", "")],
+            );
+            configure(&local, &config);
+            std::fs::write(local.join("secret"), "hunter2").unwrap();
+            std::fs::write(local.join("plain"), "p").unwrap();
+
+            let before = head(&local);
+            let git = GitSystem::new().open(&local).unwrap();
+            assert!(
+                git.commit(&["plain", "secret"], "Edit").is_err(),
+                "{config}"
+            );
+            assert_eq!(head(&local), before, "{config}");
+
+            let repo = gix::open(&local).unwrap();
+            let blob =
+                gix::objs::compute_hash(repo.object_hash(), gix::objs::Kind::Blob, b"hunter2")
+                    .unwrap();
+            assert!(!repo.has_object(blob), "{config}");
+        }
     }
 
     #[test]
