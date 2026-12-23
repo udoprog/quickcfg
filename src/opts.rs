@@ -31,7 +31,8 @@ pub struct Opts {
     /// when up to date.
     #[arg(long)]
     pub self_update: bool,
-    /// When updating configuration, force the update.
+    /// Reset repositories to what was fetched, discarding local commits and
+    /// edits, and overwrite or remove files changed since `qc` wrote them.
     #[arg(long)]
     pub force: bool,
     /// Enable debug logging.
@@ -159,7 +160,7 @@ impl Opts {
                 "y" | "ye" | "yes" => return Ok(true),
                 "n" | "no" => return Ok(false),
                 _ => {
-                    writeln!(stdout, "Please response with 'yes' or 'no' (or 'y' or 'n')")
+                    writeln!(stdout, "Please respond with 'yes' or 'no' (or 'y' or 'n')")
                         .with_context(asking)?;
                 }
             }

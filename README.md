@@ -91,9 +91,7 @@ qc
 ```
 
 ```text
-system #0 install packages using primary provider
-  * run         fedora: install packages (installed set not checked): git, neovim, zsh
-system #1 copy directory from `home` to `qc://home`
+system #0 copy directory from `home` to `qc://home`
   ~ update      /home/john/.gitconfig (76 -> 77 bytes)
 /home/john/.gitconfig
    1   [user]
@@ -105,6 +103,8 @@ system #1 copy directory from `home` to `qc://home`
   + create      /home/john/.config/nvim/init.vim (11 bytes, mode 644)
 /home/john/.config/nvim/init.vim · new file
    1 + set number
+system #1 install packages using primary provider
+  * run         fedora: install packages (installed set not checked): git, neovim, zsh
 ...
 summary: 4 unit(s) in 3 stage(s); 2 create, 1 update
 ```

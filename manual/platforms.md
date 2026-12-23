@@ -21,7 +21,7 @@ build from source with `cargo install quickcfg`.
 
 * There is no `distro` fact and no built-in primary package manager: pass an
   explicit `provider` to `install`, such as `cargo` or `pip3`.
-* `only-for` with `os: unix` matches macOS as well as Linux.
+* `only-for` with `os = "unix"` matches macOS as well as Linux.
 * [`path`](systems.md#path) does nothing on macOS.
 * The default configuration root is
   `~/Library/Application Support/quickcfg`.

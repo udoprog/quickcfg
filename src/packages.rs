@@ -104,7 +104,7 @@ fn by_os(scope: &Scope, facts: &Facts) -> Result<Option<Arc<dyn PackageManager>>
     }
 }
 
-/// Try to detect existing python package managers.
+/// Return the package manager if it is available.
 fn test(manager: impl PackageManager + 'static) -> Result<Option<Arc<dyn PackageManager>>, Error> {
     if manager.test()? {
         Ok(Some(Arc::new(manager)))

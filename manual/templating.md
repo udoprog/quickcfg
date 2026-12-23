@@ -7,10 +7,10 @@ the [hierarchy](hierarchy.md).
 Enable templating on a [`copy-dir`](systems.md#copy-dir) system by setting
 `templates`:
 
-* `templates: true` (or `templates: handlebars`) renders every file as a
+* `templates = true` (or `templates = "handlebars"`) renders every file as a
   [Handlebars](https://handlebarsjs.com/) template. Each file declares the
   keys it needs in a `quickcfg:` comment header.
-* `templates: jinja` renders every file as a
+* `templates = "jinja"` renders every file as a
   [Jinja template](#jinja-templates) using
   [minijinja](https://docs.rs/minijinja), looking up values directly with no
   header required.
@@ -21,7 +21,7 @@ before changing any files—even when the destination file looks up to date.
 
 ## The `quickcfg:` header
 
-Handlebars templates (`templates: true` or `templates: handlebars`) declare
+Handlebars templates (`templates = true` or `templates = "handlebars"`) declare
 which values they read using a `quickcfg:` line somewhere in their first five
 lines. Write it as a comment in the file's own syntax; only the text after
 `quickcfg:` is parsed:
@@ -68,7 +68,7 @@ rendered output as a diff against the file on disk.
 
 ## Jinja templates
 
-A `copy-dir` with `templates: jinja` renders its files with
+A `copy-dir` with `templates = "jinja"` renders its files with
 [minijinja](https://docs.rs/minijinja), which uses
 [Jinja2](https://jinja.palletsprojects.com/en/stable/templates/) syntax. Jinja
 templates need no header: values are looked up in the hierarchy on demand as

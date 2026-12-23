@@ -26,7 +26,7 @@ impl Gem {
         gem.test()
     }
 
-    /// List all the packages which are installed.
+    /// Install the given packages.
     pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,

@@ -13,7 +13,7 @@ pub struct Apt {
 }
 
 impl Apt {
-    /// Create a new dpkg-query command wrapper.
+    /// Create a new apt command wrapper.
     pub fn new() -> Self {
         Apt {
             sudo: command::Command::new(os::command("sudo")),
@@ -28,7 +28,7 @@ impl Apt {
         apt.test()
     }
 
-    /// List all the packages which are installed.
+    /// Install the given packages.
     pub fn install_packages<I>(&self, scope: &Scope, packages: I) -> Result<(), Error>
     where
         I: IntoIterator,

@@ -13,7 +13,7 @@ impl Timestamp {
         Self(SystemTime::now())
     }
 
-    /// Get the duration since another duration.
+    /// Get the duration since another timestamp.
     pub fn duration_since(
         self,
         other: Self,

@@ -50,7 +50,7 @@ pub trait Git: Send + fmt::Debug {
     /// `scope` and never needs an update.
     fn needs_update(&self, scope: &Scope) -> Result<bool>;
 
-    /// Check if the local repository has not been modified without comitting.
+    /// Check that the repository has no uncommitted changes.
     fn is_fresh(&self) -> Result<bool>;
 
     /// Force update repo.
@@ -158,7 +158,7 @@ fn rebasing(path: &Path) -> Result<bool> {
     Ok(false)
 }
 
-/// Open the given path.
+/// Set up the git implementation.
 pub fn setup() -> Result<Box<dyn GitSystem>> {
     Ok(Box::new(system::GitSystem::new()))
 }

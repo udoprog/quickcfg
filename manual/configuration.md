@@ -118,9 +118,10 @@ of expansion:
 An empty `{}`, an unclosed `{`, or a `$` not followed by an uppercase variable
 name makes the configuration fail to load.
 
-Paths are never absolute: they always resolve inside the configuration root or
+Paths are never absolute: they are always taken from the configuration root or
 the directory named by `qc://<what>`, even if an expanded variable contains a
-leading `/`.
+leading `/`. A `..` can still lead out of it. The one exception is the entries
+of a [`path`](systems.md#path) system, which may be absolute.
 
 If a fact or environment variable used in a path is unset, that path is
 skipped: a hierarchy entry is ignored, and a system using it does nothing.

@@ -68,7 +68,7 @@ parsed, `qc` reports the error and asks whether to remove it
   skipped on future runs until either file changes. Contents aren't read to
   make this decision, which keeps runs cheap. If only permissions differ, only
   permissions are updated.
-* **Handlebars templates** (`templates: true` or `templates: handlebars`):
+* **Handlebars templates** (`templates = true` or `templates = "handlebars"`):
   compared against the newer of the template's modification time and the
   newest hierarchy file's modification time, so editing any hierarchy file
   triggers a check. When re-checked, `qc` compares the template and its
@@ -76,7 +76,7 @@ parsed, `qc` reports the error and asks whether to remove it
   matches, only timestamps and permissions are synced—which is why a manual
   edit to a rendered file isn't overwritten until the template or its values
   change.
-* **Jinja templates** (`templates: jinja`): rendered on every run and written
+* **Jinja templates** (`templates = "jinja"`): rendered on every run and written
   when the output differs from the destination file's contents; otherwise only
   permissions are synced. Neither timestamps nor `hashes` are used.
 * **Directories**: created when missing.
