@@ -15,6 +15,7 @@ use gix::refs::transaction::{Change, LogChange, PreviousValue, RefEdit};
 use gix::remote::Direction;
 use gix::status::UntrackedFiles;
 use gix::status::tree_index::TrackRenames;
+use relative_path::RelativePath;
 use std::cell::Cell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
@@ -702,6 +703,83 @@ impl<'repo> Store<'repo> {
 
         Ok(())
     }
+}
+
+pub(super) fn unignored<'a>(
+    root: &Path,
+    renames: impl IntoIterator<Item = (&'a RelativePath, &'a RelativePath)>,
+) -> Result<Vec<super::Unignored>, Cause> {
+    let mut out = Vec::new();
+    let root = root.canonicalize()?;
+
+    let Some(top) = root.ancestors().find(|dir| dir.join(".git").exists()) else {
+        return Ok(out);
+    };
+
+    let repo = gix::open(top)?;
+
+    let Some(workdir) = repo.workdir() else {
+        return Ok(out);
+    };
+
+    let workdir = workdir.canonicalize()?;
+    let index = repo.index_or_empty()?;
+    let mut excludes = repo.excludes(&index, None, Default::default())?;
+
+    // A tracked file is never ignored, whatever the patterns say.
+    let mut ignored = |path: &Path| -> Result<bool, Cause> {
+        let tracked = index.entry_by_path(repo_path(path)?.as_bstr()).is_some();
+        Ok(!tracked && excludes.at_path(path, None)?.is_excluded())
+    };
+
+    for (from, to) in renames {
+        let (Some(from_name), Some(to_name)) = (from.file_name(), to.file_name()) else {
+            continue;
+        };
+
+        // The directory may be reached through `..` or a symlink, and lie
+        // outside of the repository.
+        let file = from.to_path(&root);
+        let dir = file.parent().unwrap_or(&root).canonicalize()?;
+
+        let Ok(dir) = dir.strip_prefix(&workdir) else {
+            continue;
+        };
+
+        let new = dir.join(to_name);
+
+        if ignored(&dir.join(from_name))? && !ignored(&new)? {
+            out.push(super::Unignored {
+                from: from.to_owned(),
+                to: to.to_owned(),
+                line: ignore_line(&repo_path(&new)?.to_string()),
+            });
+        }
+    }
+
+    Ok(out)
+}
+
+/// A path relative to the working tree as git spells it.
+fn repo_path(path: &Path) -> Result<BString, Cause> {
+    let path = gix::path::into_bstr(path)?;
+    Ok(gix::path::to_unix_separators_on_windows(path).into_owned())
+}
+
+/// The line of a `.gitignore` at the top of a repository which matches only
+/// `path`.
+fn ignore_line(path: &str) -> String {
+    let mut line = String::from("/");
+
+    for c in path.chars() {
+        if matches!(c, '\\' | '*' | '?' | '[') {
+            line.push('\\');
+        }
+
+        line.push(c);
+    }
+
+    line
 }
 
 /// The object and mode of every path in an index.
@@ -1652,5 +1730,79 @@ mod tests {
         let warnings = described.warnings();
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message().contains("no `origin` remote"));
+    }
+
+    fn unignored(root: &Path, renames: &[(&str, &str)]) -> Vec<(String, String)> {
+        let renames = renames
+            .iter()
+            .map(|&(from, to)| (RelativePath::new(from), RelativePath::new(to)));
+
+        super::unignored(root, renames)
+            .unwrap()
+            .into_iter()
+            .map(|u| (u.to.to_string(), u.line))
+            .collect()
+    }
+
+    #[test]
+    fn renamed_out_of_gitignore() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("config");
+        std::fs::create_dir_all(root.join("db")).unwrap();
+        gix::init(dir.path()).unwrap();
+
+        std::fs::write(
+            dir.path().join(".gitignore"),
+            "secrets.yml\n/config/db/a*.yml\nboth.*\n",
+        )
+        .unwrap();
+
+        let renames = [
+            ("secrets.yml", "secrets.toml"),
+            ("db/a[1].yml", "db/a[1].toml"),
+            ("both.yml", "both.toml"),
+            ("common.yml", "common.toml"),
+        ];
+
+        let expected = [
+            ("secrets.toml", "/config/secrets.toml"),
+            ("db/a[1].toml", "/config/db/a\\[1].toml"),
+        ]
+        .map(|(to, line)| (to.to_owned(), line.to_owned()));
+
+        assert_eq!(unignored(&root, &renames), expected);
+
+        // The lines named do ignore the files.
+        std::fs::write(
+            dir.path().join(".gitignore"),
+            "*.yml\n/config/secrets.toml\n/config/db/a\\[1].toml\n/config/*.toml\n",
+        )
+        .unwrap();
+
+        assert_eq!(unignored(&root, &renames), []);
+    }
+
+    #[test]
+    fn tracked_files_are_not_ignored() {
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(&dir.path().join("remote"));
+        remote.commit(&[(".gitignore", "*.yml\n"), ("tracked.yml", "a: 1\n")], &[]);
+
+        let local = dir.path().join("local");
+        GitSystem::new().clone(&remote.url(), &local).unwrap();
+
+        assert_eq!(
+            unignored(
+                &local,
+                &[("tracked.yml", "tracked.toml"), ("new.yml", "new.toml")]
+            ),
+            [("new.toml".to_owned(), "/new.toml".to_owned())]
+        );
+    }
+
+    #[test]
+    fn nothing_is_ignored_outside_of_a_repository() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(unignored(dir.path(), &[("a.yml", "a.toml")]), []);
     }
 }

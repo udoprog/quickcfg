@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use because::Context as _;
@@ -18,8 +18,8 @@ use nondestructive::{toml, yaml};
 use relative_path::{RelativePath, RelativePathBuf};
 use serde_yaml::{Mapping, Value};
 
-use crate::Template;
 use crate::error::{Message, Result};
+use crate::{Template, git};
 
 const CONFIG: &str = "quickcfg.yml";
 const STATE: &str = ".state.yml";
@@ -36,8 +36,13 @@ pub trait Files {
     /// exist.
     fn list(&self, dir: &RelativePath) -> io::Result<Vec<(String, bool)>>;
 
-    /// Create a new file, failing if it already exists.
-    fn create(&mut self, path: &RelativePath, contents: &str) -> io::Result<()>;
+    /// Create an empty file with the permissions of the file at `like`, failing
+    /// if it already exists.
+    fn create(
+        &mut self,
+        path: &RelativePath,
+        like: &RelativePath,
+    ) -> io::Result<Box<dyn io::Write + '_>>;
 
     fn remove(&mut self, path: &RelativePath) -> io::Result<()>;
 }
@@ -84,17 +89,44 @@ impl Files for Disk {
         Ok(out)
     }
 
-    fn create(&mut self, path: &RelativePath, contents: &str) -> io::Result<()> {
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(path.to_path(&self.root))?;
-        file.write_all(contents.as_bytes())
+    fn create(
+        &mut self,
+        path: &RelativePath,
+        like: &RelativePath,
+    ) -> io::Result<Box<dyn io::Write + '_>> {
+        let file = create_like(&path.to_path(&self.root), &like.to_path(&self.root))?;
+        Ok(Box::new(file))
     }
 
     fn remove(&mut self, path: &RelativePath) -> io::Result<()> {
         fs::remove_file(path.to_path(&self.root))
     }
+}
+
+#[cfg(unix)]
+fn create_like(path: &Path, like: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+
+    let mode = fs::metadata(like)?.permissions().mode() & 0o777;
+
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(mode)
+        .open(path)?;
+
+    // The umask can only have taken permissions away. A filesystem which
+    // refuses to give them back leaves the file stricter than the original.
+    let _ = file.set_permissions(fs::Permissions::from_mode(mode));
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn create_like(path: &Path, _: &Path) -> io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
 }
 
 /// A file converted in memory.
@@ -187,14 +219,20 @@ pub fn plan(files: &dyn Files) -> Result<Migration> {
 }
 
 /// Write the converted files, then remove the YAML files they replace. If a
-/// file cannot be written, the ones already written are removed again.
+/// file cannot be written, it and the ones already written are removed again.
 pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
     let mut written = Vec::<&RelativePathBuf>::new();
 
     for c in &migration.files {
-        let mut result = files
-            .create(&c.to, &c.contents)
-            .with_context(|| Message::Writing(error_path(&c.to)));
+        let mut result = match files.create(&c.to, &c.from) {
+            Ok(mut file) => {
+                // Also removed if only a part of it can be written.
+                written.push(&c.to);
+                file.write_all(c.contents.as_bytes())
+            }
+            Err(error) => Err(error),
+        }
+        .with_context(|| Message::Writing(error_path(&c.to)));
 
         if result.is_err() {
             for path in written.iter().rev() {
@@ -208,8 +246,6 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
 
             return result;
         }
-
-        written.push(&c.to);
     }
 
     for c in &migration.files {
@@ -237,6 +273,8 @@ pub fn run(scope: &Scope, root: &Path, dry_run: bool) -> Result<()> {
         scope.warning(warning);
     }
 
+    warn_unignored(scope, root, &migration);
+
     if dry_run {
         let mut list = List::default();
 
@@ -261,6 +299,34 @@ pub fn run(scope: &Scope, root: &Path, dry_run: bool) -> Result<()> {
     ));
     scope.hint("review the changes and commit them");
     Ok(())
+}
+
+/// Warn about each file which git ignores under its old name only, since it may
+/// hold secrets which are now easily committed.
+fn warn_unignored(scope: &Scope, root: &Path, migration: &Migration) {
+    let renames = migration.files.iter().map(|c| (&*c.from, &*c.to));
+
+    match git::unignored(root, renames) {
+        Ok(unignored) => {
+            for u in unignored {
+                scope
+                    .warning(format_args!(
+                        "git ignores {}, but not {} which replaces it",
+                        u.from, u.to
+                    ))
+                    .hint(format_args!(
+                        "add `{}` to the .gitignore at the top of the repository before \
+                         committing",
+                        u.line
+                    ));
+            }
+        }
+        Err(error) => {
+            scope
+                .warning(format_args!("{error:#}"))
+                .hint("check that .gitignore covers the .toml files which hold secrets");
+        }
+    }
 }
 
 /// A file which a migration writes, and the file it is converted from.

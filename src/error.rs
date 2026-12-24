@@ -166,6 +166,8 @@ pub enum Message {
     ReadingStatus(PathBuf),
     #[message("checking for uncommitted changes in {0}")]
     CheckingChanges(PathBuf),
+    #[message("checking which files git ignores in {0}")]
+    CheckingIgnored(PathBuf),
     #[message("fetching the upstream of {0}")]
     FetchingUpstream(PathBuf),
     #[message("comparing {0} with its upstream")]

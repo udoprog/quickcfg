@@ -215,6 +215,15 @@ and only when all of them succeed are the `.toml` files written and the
 `# quickcfg:` headers, and does not commit anything: review the result with
 `git diff` and commit it yourself.
 
+Each `.toml` file gets the permissions of the file it replaces, so a
+`secrets.yml` only you can read becomes a `secrets.toml` only you can read.
+
+A `.gitignore` naming `secrets.yml` does not cover `secrets.toml`. `qc migrate`
+does not edit `.gitignore`, but warns about each file git ignores whose new name
+it does not, with the line to add. Add it before you commit, or the secrets are
+committed with everything else. `--dry-run` gives the same warnings, so the
+lines can be added before converting.
+
 * `--dry-run`: print the files that would be written, each with the file it
   is converted from, without changing anything.
 

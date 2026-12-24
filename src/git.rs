@@ -4,6 +4,7 @@ use crate::error::{Message, Result};
 use crate::{Command, os};
 use because::Context as _;
 use fanfare::Scope;
+use relative_path::{RelativePath, RelativePathBuf};
 use std::fmt;
 use std::path::Path;
 
@@ -157,6 +158,26 @@ fn rebasing(path: &Path) -> Result<bool> {
     }
 
     Ok(false)
+}
+
+/// A renamed file which git ignores under its old name only.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Unignored {
+    pub from: RelativePathBuf,
+    pub to: RelativePathBuf,
+    /// The line which ignores `to` in the `.gitignore` at the top of the
+    /// repository.
+    pub line: String,
+}
+
+/// The `renames` in `root`, as pairs of old and new names in the same
+/// directory, after which git no longer ignores the file. Empty if `root` is
+/// not in a repository.
+pub fn unignored<'a>(
+    root: &Path,
+    renames: impl IntoIterator<Item = (&'a RelativePath, &'a RelativePath)>,
+) -> Result<Vec<Unignored>> {
+    system::unignored(root, renames).with_context(|| Message::CheckingIgnored(root.to_owned()))
 }
 
 /// Set up the git implementation.

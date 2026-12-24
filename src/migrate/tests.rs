@@ -3,12 +3,43 @@ use std::io;
 
 use relative_path::{RelativePath, RelativePathBuf};
 
+#[cfg(unix)]
+use super::Disk;
 use super::{Files, apply, convert, plan};
 
 #[derive(Default)]
 struct Memory {
     files: BTreeMap<RelativePathBuf, String>,
     fail_create: Option<RelativePathBuf>,
+    /// Fail writing this file after a few bytes.
+    fail_write: Option<RelativePathBuf>,
+    /// The file each created one takes its permissions from.
+    created: Vec<(RelativePathBuf, RelativePathBuf)>,
+}
+
+/// A file in memory with room for a limited number of bytes.
+struct MemoryFile<'a> {
+    contents: &'a mut String,
+    room: usize,
+}
+
+impl io::Write for MemoryFile<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let len = buf.len().min(self.room);
+
+        if len == 0 && !buf.is_empty() {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+
+        self.contents
+            .push_str(std::str::from_utf8(&buf[..len]).unwrap());
+        self.room -= len;
+        Ok(len)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Memory {
@@ -18,7 +49,7 @@ impl Memory {
                 .iter()
                 .map(|(path, contents)| (RelativePathBuf::from(*path), contents.to_string()))
                 .collect(),
-            fail_create: None,
+            ..Self::default()
         }
     }
 
@@ -57,13 +88,23 @@ impl Files for Memory {
         Ok(out.into_iter().collect())
     }
 
-    fn create(&mut self, path: &RelativePath, contents: &str) -> io::Result<()> {
+    fn create(
+        &mut self,
+        path: &RelativePath,
+        like: &RelativePath,
+    ) -> io::Result<Box<dyn io::Write + '_>> {
         if self.fail_create.as_deref() == Some(path) || self.files.contains_key(path) {
             return Err(io::Error::other("cannot create"));
         }
 
-        self.files.insert(path.to_owned(), contents.to_string());
-        Ok(())
+        let room = match self.fail_write.as_deref() == Some(path) {
+            true => 4,
+            false => usize::MAX,
+        };
+
+        self.created.push((path.to_owned(), like.to_owned()));
+        let contents = self.files.entry(path.to_owned()).or_default();
+        Ok(Box::new(MemoryFile { contents, room }))
     }
 
     fn remove(&mut self, path: &RelativePath) -> io::Result<()> {
@@ -416,6 +457,76 @@ fn all_or_nothing_on_write_errors() {
     apply(&mut files, &migration).expect_err("fails");
 
     assert_eq!(files.files, before);
+}
+
+#[test]
+fn partly_written_file_is_removed() {
+    let mut files = config();
+    let migration = plan(&files).expect("plans");
+    let before = files.files.clone();
+
+    files.fail_write = Some("db/distro/fedora.toml".into());
+    apply(&mut files, &migration).expect_err("fails");
+
+    assert_eq!(files.files, before);
+}
+
+#[test]
+fn existing_file_is_kept_when_it_cannot_be_created() {
+    let mut files = config();
+    let migration = plan(&files).expect("plans");
+
+    files
+        .files
+        .insert("secrets.toml".into(), "mine = true\n".to_owned());
+    let before = files.files.clone();
+
+    apply(&mut files, &migration).expect_err("fails");
+    assert_eq!(files.files, before);
+}
+
+#[test]
+fn created_like_the_file_replaced() {
+    let mut files = config();
+    let migration = plan(&files).expect("plans");
+    apply(&mut files, &migration).expect("applies");
+
+    assert_eq!(files.created.len(), migration.files.len());
+
+    for (to, from) in &files.created {
+        assert_eq!(*to, from.with_extension("toml"));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn permissions_are_kept() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut disk = Disk::new(dir.path());
+
+    for mode in [0o600, 0o400, 0o644, 0o664] {
+        let from = RelativePathBuf::from(format!("{mode:o}.yml"));
+        let to = from.with_extension("toml");
+        let path = from.to_path(dir.path());
+
+        fs::write(&path, "a: 1\n").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+
+        disk.create(&to, &from)
+            .unwrap()
+            .write_all(b"a = 1\n")
+            .unwrap();
+
+        let to = to.to_path(dir.path());
+        assert_eq!(fs::read_to_string(&to).unwrap(), "a = 1\n");
+        assert_eq!(
+            fs::metadata(&to).unwrap().permissions().mode() & 0o777,
+            mode
+        );
+    }
 }
 
 #[test]
