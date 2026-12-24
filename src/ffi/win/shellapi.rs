@@ -1,14 +1,32 @@
 use core::mem;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;
 use std::ptr;
 
-use windows_sys::Win32::Foundation::{TRUE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, HANDLE, TRUE, WAIT_ABANDONED, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
 use windows_sys::Win32::System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOW;
+
+use crate::params::encode_params;
+
+/// A handle to a process, closed when dropped.
+struct Process(HANDLE);
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        // There is none if what was run did not start a process.
+        if !self.0.is_null() {
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+}
 
 fn wide_string(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain(Some(0)).collect::<Vec<_>>()
@@ -20,6 +38,8 @@ pub fn runas(command: crate::Command) -> io::Result<i32> {
     let file = wide_string(&command.name);
     let params = wide_string(encode_params(&command.args)?);
 
+    let directory = command.working_directory.as_ref().map(wide_string);
+
     let mut exit_code = 0;
 
     unsafe {
@@ -30,7 +50,7 @@ pub fn runas(command: crate::Command) -> io::Result<i32> {
             lpVerb: operation.as_ptr(),
             lpFile: file.as_ptr(),
             lpParameters: params.as_ptr(),
-            lpDirectory: ptr::null(),
+            lpDirectory: directory.as_ref().map_or(ptr::null(), |d| d.as_ptr()),
             nShow: SW_SHOW,
             hInstApp: ptr::null_mut(),
             ..SHELLEXECUTEINFOW::default()
@@ -42,14 +62,16 @@ pub fn runas(command: crate::Command) -> io::Result<i32> {
             return Err(io::Error::last_os_error());
         }
 
-        match WaitForSingleObject(info.hProcess, INFINITE) {
+        let process = Process(info.hProcess);
+
+        match WaitForSingleObject(process.0, INFINITE) {
             WAIT_OBJECT_0 => (),
             WAIT_ABANDONED => return Err(io::Error::other("wait abandoned")),
             WAIT_TIMEOUT => return Err(io::Error::other("wait timed out")),
             _ => return Err(io::Error::last_os_error()),
         }
 
-        let result = GetExitCodeProcess(info.hProcess, &mut exit_code);
+        let result = GetExitCodeProcess(process.0, &mut exit_code);
 
         if result != TRUE {
             return Err(io::Error::last_os_error());
@@ -57,45 +79,4 @@ pub fn runas(command: crate::Command) -> io::Result<i32> {
 
         Ok(exit_code as i32)
     }
-}
-
-fn encode_params<A>(args: A) -> io::Result<OsString>
-where
-    A: IntoIterator,
-    A::Item: AsRef<OsStr>,
-{
-    let mut params = String::new();
-
-    for arg in args {
-        let arg = arg.as_ref();
-
-        let arg = match arg.to_str() {
-            Some(arg) => arg,
-            None => {
-                return Err(io::Error::other("argument is not valid UTF-8"));
-            }
-        };
-
-        params.push(' ');
-
-        if arg.is_empty() {
-            params.push_str("\"\"");
-        } else if arg.find(&[' ', '\t', '"'][..]).is_none() {
-            params.push_str(arg);
-        } else {
-            params.push('"');
-
-            for c in arg.chars() {
-                match c {
-                    '\\' => params.push_str("\\\\"),
-                    '"' => params.push_str("\\\""),
-                    c => params.push(c),
-                }
-            }
-
-            params.push('"');
-        }
-    }
-
-    Ok(OsString::from(params))
 }

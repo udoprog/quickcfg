@@ -1,8 +1,11 @@
 //! Packages abstraction for WinGet.
 
-use crate::error::Error;
+use crate::error::{Error, Message};
 use crate::{command, os, packages::Package};
+use because::Context as _;
 use fanfare::Scope;
+use serde::Deserialize;
+use std::fs;
 
 #[derive(Debug)]
 pub struct WinGet {
@@ -48,65 +51,57 @@ impl WinGet {
         Ok(())
     }
 
-    /// List all the packages which are installed.
-    #[cfg(windows)]
+    /// List the packages which are installed and in one of winget's sources,
+    /// whatever installed them.
+    ///
+    /// They are exported to a file, since `winget list` prints a translated
+    /// table which cuts long identifiers.
     pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
-        use crate::error::Message;
-        use because::Context as _;
+        let dir = tempfile::tempdir().context(Message::ReadingExport)?;
+        let path = dir.path().join("packages.json");
 
-        let mut out = Vec::new();
+        let mut winget = self.winget.clone();
+        winget.args(["export", "--output"]);
+        winget.arg(&path);
+        winget.run_checked()?;
 
-        for p in crate::ffi::win::msi::msi_enum_products().context(Message::ListingProducts)? {
-            let mut it = p.name.split('.');
-
-            match it.next_back() {
-                Some("msi") => (),
-                _ => break,
-            }
-
-            let name = match (it.next(), it.next()) {
-                (Some(a), Some(b)) if is_upper_camel(a) && is_upper_camel(b) => {
-                    format!("{}.{}", a, b)
-                }
-                _ => continue,
-            };
-
-            match (it.next(), it.next(), it.next()) {
-                (Some(a), Some(b), Some(c)) if is_num(a) && is_num(b) && is_num(c) => (),
-                _ => continue,
-            }
-
-            if it.next().is_some() {
-                continue;
-            }
-
-            out.push(Package { name })
-        }
-
-        return Ok(out);
-
-        fn is_num(n: &str) -> bool {
-            n.chars().all(char::is_numeric)
-        }
-
-        fn is_upper_camel(s: &str) -> bool {
-            let mut it = s.chars();
-
-            match it.next() {
-                Some(a) if a.is_alphabetic() && a.is_uppercase() => (),
-                _ => return false,
-            }
-
-            it.all(char::is_alphabetic)
-        }
+        let export = fs::read(&path).context(Message::ReadingExport)?;
+        parse_export(&export)
     }
+}
 
-    /// NB: Only supported on Windows.
-    #[cfg(not(windows))]
-    pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
-        let out = Vec::new();
-        Ok(out)
-    }
+/// The parts used of <https://aka.ms/winget-packages.schema.2.0.json>.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Export {
+    sources: Vec<ExportSource>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ExportSource {
+    packages: Vec<ExportPackage>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ExportPackage {
+    package_identifier: String,
+}
+
+/// The identifiers of the packages in what `winget export` wrote.
+fn parse_export(export: &[u8]) -> Result<Vec<Package>, Error> {
+    let export = export.strip_prefix(b"\xef\xbb\xbf").unwrap_or(export);
+    let export = serde_json::from_slice::<Export>(export).context(Message::ReadingExport)?;
+
+    Ok(export
+        .sources
+        .into_iter()
+        .flat_map(|source| source.packages)
+        .map(|package| Package {
+            name: package.package_identifier,
+        })
+        .collect())
 }
 
 /// Packages abstraction for WinGet.
@@ -144,5 +139,61 @@ impl super::PackageManager for PackageManager {
 
     fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
         self.winget.install_packages(scope, packages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_export;
+
+    // Written after the published schema.
+    const EXPORT: &str = r#"{
+    "$schema": "https://aka.ms/winget-packages.schema.2.0.json",
+    "CreationDate": "2026-12-01T12:00:00.000-00:00",
+    "Sources": [
+        {
+            "Packages": [
+                { "PackageIdentifier": "Git.Git" },
+                { "PackageIdentifier": "Microsoft.VisualStudioCode", "Scope": "user" }
+            ],
+            "SourceDetails": {
+                "Argument": "https://cdn.winget.microsoft.com/cache",
+                "Identifier": "Microsoft.Winget.Source_8wekyb3d8bbwe",
+                "Name": "winget",
+                "Type": "Microsoft.PreIndexed.Package"
+            }
+        },
+        {
+            "Packages": [{ "PackageIdentifier": "9NBLGGH4NNS1" }],
+            "SourceDetails": {
+                "Argument": "https://storeedgefd.dsx.mp.microsoft.com/v9.0",
+                "Identifier": "StoreEdgeFD",
+                "Name": "msstore",
+                "Type": "Microsoft.Rest"
+            }
+        }
+    ],
+    "WinGetVersion": "1.12.0"
+}"#;
+
+    fn names(export: &[u8]) -> Vec<String> {
+        parse_export(export)
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    }
+
+    #[test]
+    fn exported_from_every_source() {
+        let expected = ["Git.Git", "Microsoft.VisualStudioCode", "9NBLGGH4NNS1"];
+        assert_eq!(names(EXPORT.as_bytes()), expected);
+        assert_eq!(names(format!("\u{feff}{EXPORT}").as_bytes()), expected);
+    }
+
+    #[test]
+    fn nothing_exported() {
+        assert!(names(br#"{ "Sources": [] }"#).is_empty());
+        assert!(parse_export(b"").is_err());
     }
 }

@@ -32,7 +32,10 @@ build from source with `cargo install quickcfg`.
   [releases page](https://github.com/udoprog/quickcfg/releases), or build from
   source with `cargo install quickcfg`.
 * [`install`](systems.md#install) uses `winget` as the primary package
-  manager, installing one package at a time.
+  manager, installing one package at a time. List packages by their exact
+  identifier, such as `Git.Git`: what is installed is recognised by it, using
+  `winget export`. If a source has terms you haven't accepted yet, run
+  `winget list` once and accept them.
 * [`download-and-run`](systems.md#download-and-run) saves downloads with an
   `.exe` extension, ignores `shell`, and runs programs marked `root` through
   an elevation prompt.

@@ -135,6 +135,8 @@ pub mod migrate;
 pub mod opts;
 mod os;
 pub mod packages;
+#[cfg(any(windows, test))]
+mod params;
 pub mod plan;
 mod rustup;
 pub mod self_update;

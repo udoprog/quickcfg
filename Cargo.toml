@@ -42,19 +42,16 @@ sha2 = "0.11.3"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 fanfare = "0.3.2"
 terrarium = "0.9.1"
+tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dependencies.windows-sys]
 version = "0.101.0"
 features = [
-    "Win32_System_ApplicationInstallationAndServicing",
     "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ]
-
-[dev-dependencies]
-tempfile = "3.27.0"
 
 # Full debug info makes builds several times larger. A backtrace still has its
 # lines in these crates, and function names elsewhere.

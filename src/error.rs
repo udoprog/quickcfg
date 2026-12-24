@@ -43,9 +43,8 @@ pub enum Message {
     MissingPackageName(String),
     #[message("no architecture for package `{0}`")]
     MissingArchitecture(String),
-    #[cfg(windows)]
-    #[message("listing installed MSI products")]
-    ListingProducts,
+    #[message("reading what winget exported")]
+    ReadingExport,
     #[message("reading metadata of {0}")]
     ReadingMetadata(PathBuf),
     #[message("adding mode to {0}")]
