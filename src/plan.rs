@@ -844,11 +844,14 @@ fn inspect(fs: &Filesystem, path: &Path) -> Result<(Option<Meta>, Option<Vec<u8>
         return Ok((None, None));
     };
 
-    let kind = match m.kind() {
-        terrarium::Kind::Symlink => Kind::Symlink,
-        terrarium::Kind::Dir => Kind::Dir,
-        terrarium::Kind::File => Kind::File,
-        _ => Kind::Other,
+    let kind = if m.is_symlink() {
+        Kind::Symlink
+    } else if m.is_dir() {
+        Kind::Dir
+    } else if m.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
     };
 
     let mut meta = Meta::new(kind);

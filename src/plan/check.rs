@@ -15,7 +15,7 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use terrarium::{Filesystem, Kind};
+use terrarium::Filesystem;
 
 /// Why a path stops a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -414,11 +414,14 @@ fn on_disk(fs: &Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
         return Ok(None);
     };
 
-    let kind = match meta.kind() {
-        Kind::Symlink => Some(FileKind::Symlink),
-        Kind::File => Some(FileKind::File),
-        Kind::Dir => Some(FileKind::Directory),
-        _ => None,
+    let kind = if meta.is_symlink() {
+        Some(FileKind::Symlink)
+    } else if meta.is_file() {
+        Some(FileKind::File)
+    } else if meta.is_dir() {
+        Some(FileKind::Directory)
+    } else {
+        None
     };
 
     let checksum = match kind {

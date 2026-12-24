@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
-use terrarium::{Filesystem, Kind};
+use terrarium::Filesystem;
 
 /// What [run] works with.
 pub struct Verify<'a> {
@@ -190,9 +190,9 @@ fn compare(fs: &Filesystem, path: &Path, file: &FileRecord) -> Result<Option<Iss
     };
 
     let same_kind = match file.kind {
-        FileKind::File => meta.kind() == Kind::File,
-        FileKind::Symlink => meta.kind() == Kind::Symlink,
-        FileKind::Directory => meta.kind() == Kind::Dir,
+        FileKind::File => meta.is_file(),
+        FileKind::Symlink => meta.is_symlink(),
+        FileKind::Directory => meta.is_dir(),
     };
 
     if !same_kind {

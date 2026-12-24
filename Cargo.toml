@@ -3,7 +3,7 @@ name = "quickcfg"
 version = "0.9.0"
 authors = ["John-John Tedro <udoprog@tedro.se>"]
 edition = "2024"
-rust-version = "1.100"
+rust-version = "1.100.1"
 description = "Do basic configuration of a system, declaratively and quickly."
 documentation = "https://udoprog.github.io/quickcfg/#/manual/"
 readme = "README.md"
@@ -41,7 +41,7 @@ nondestructive = "0.2.2"
 sha2 = "0.11.3"
 toml = { version = "1.2.3", features = ["preserve_order"] }
 fanfare = "0.3.2"
-terrarium = "0.9.1"
+terrarium = "0.10.1"
 tempfile = "3.27.0"
 
 [target.'cfg(windows)'.dependencies.windows-sys]

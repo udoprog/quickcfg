@@ -8,8 +8,12 @@ use fanfare::testing::{Described, DescribedResult, Outcome, Recorder};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::io;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use terrarium::{Kind, Memory};
+use std::time::Duration;
+#[cfg(unix)]
+use terrarium::Permissions;
+#[cfg(unix)]
+use terrarium::unix::PermissionsExt as _;
+use terrarium::{FileType, Memory, SystemTime};
 
 #[derive(Deserialize)]
 struct Configured {
@@ -77,29 +81,29 @@ impl Fixture {
         self.fs.read_to_string(path).unwrap()
     }
 
-    fn kind(&self, path: &Path) -> Option<Kind> {
+    fn file_type(&self, path: &Path) -> Option<FileType> {
         match self.fs.symlink_metadata(path) {
-            Ok(meta) => Some(meta.kind()),
+            Ok(meta) => Some(meta.file_type()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => panic!("{}: {e}", path.display()),
         }
     }
 
     fn exists(&self, path: &Path) -> bool {
-        self.kind(path).is_some()
+        self.file_type(path).is_some()
     }
 
     fn is_file(&self, path: &Path) -> bool {
-        self.kind(path) == Some(Kind::File)
+        self.file_type(path).is_some_and(|t| t.is_file())
     }
 
     fn is_dir(&self, path: &Path) -> bool {
-        self.kind(path) == Some(Kind::Dir)
+        self.file_type(path).is_some_and(|t| t.is_dir())
     }
 
     #[cfg(unix)]
     fn is_symlink(&self, path: &Path) -> bool {
-        self.kind(path) == Some(Kind::Symlink)
+        self.file_type(path).is_some_and(|t| t.is_symlink())
     }
 
     fn remove_file(&self, path: &Path) {
@@ -120,6 +124,17 @@ impl Fixture {
         self.fs.read_link(path).unwrap()
     }
 
+    #[cfg(unix)]
+    fn mode(&self, path: &Path) -> u32 {
+        self.fs.metadata(path).unwrap().permissions().mode()
+    }
+
+    #[cfg(unix)]
+    fn set_mode(&self, path: &Path, mode: u32) {
+        let permissions = Permissions::from_mode(mode);
+        self.fs.set_permissions(path, permissions).unwrap();
+    }
+
     fn modified(&self, path: &Path) -> SystemTime {
         self.fs.metadata(path).unwrap().modified().unwrap()
     }
@@ -129,7 +144,7 @@ impl Fixture {
     }
 
     fn age(&self, path: &Path) {
-        let old = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
         FileSystem::touch(&self.fs(), path, &old).unwrap();
     }
 

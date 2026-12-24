@@ -19,8 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
-use terrarium::{DirBuilder, Filesystem, Kind};
+use terrarium::{DirBuilder, Filesystem, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dependency {
@@ -343,7 +342,7 @@ impl Remove {
                 Ok(())
             }
             Some(..) if self.file.kind == FileKind::Directory => fs.remove_dir(path),
-            Some(meta) if meta.kind() == Kind::Dir => {
+            Some(meta) if meta.is_dir() => {
                 return Err(Message::NotAFile(path.to_owned()).into());
             }
             Some(..) => fs.remove_file(path),

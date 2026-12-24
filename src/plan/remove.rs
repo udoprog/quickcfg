@@ -11,7 +11,7 @@ use because::Context as _;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use terrarium::{FileId, Filesystem, Kind};
+use terrarium::{FileId, Filesystem};
 
 /// What to do about recorded files the plan no longer writes.
 #[derive(Default)]
@@ -174,7 +174,7 @@ impl<'a> Disk<'a> {
             return Ok(None);
         };
 
-        if file.kind == FileKind::Directory && meta.kind() != Kind::Dir {
+        if file.kind == FileKind::Directory && !meta.is_dir() {
             return Ok(None);
         }
 
@@ -257,7 +257,7 @@ impl Above {
                 };
 
                 // Each symlink is only followed once, so a loop ends.
-                if self.places.insert(Place::new(fs, dir, &meta)?) && meta.kind() == Kind::Symlink {
+                if self.places.insert(Place::new(fs, dir, &meta)?) && meta.is_symlink() {
                     let link = fs
                         .read_link(dir)
                         .with_context(|| Message::ReadingLink(dir.to_owned()))?;

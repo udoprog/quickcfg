@@ -324,7 +324,7 @@ impl Fixture {
 
     fn write(&self, name: &str, text: &str) {
         use std::io::Write as _;
-        let mut file = self.fs.create(self.root.join(name)).unwrap();
+        let mut file = self.fs.create_new(self.root.join(name)).unwrap();
         file.write_all(text.as_bytes()).unwrap();
     }
 

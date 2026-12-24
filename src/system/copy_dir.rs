@@ -9,7 +9,6 @@ use crate::{
 use because::Context as _;
 use serde::{Deserialize, Deserializer, de};
 use std::fmt;
-use terrarium::Kind;
 
 /// How a copy-dir treats the files it copies.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -116,9 +115,7 @@ impl CopyDir {
             let from = e.metadata;
             let to = file_system.try_open_meta(&to_path)?;
 
-            let source_type = from.kind();
-
-            if source_type == Kind::Symlink {
+            if from.is_symlink() {
                 let link = file_system
                     .fs()
                     .read_link(from_path)
@@ -132,7 +129,7 @@ impl CopyDir {
                 continue;
             }
 
-            if source_type == Kind::Dir {
+            if from.is_dir() {
                 if FileSystem::should_create_dir(&to_path, to.as_ref())? {
                     units.extend(file_system.create_dir_all(&to_path)?);
                 } else {
@@ -142,7 +139,7 @@ impl CopyDir {
                 continue;
             }
 
-            if source_type == Kind::File {
+            if from.is_file() {
                 let read = || {
                     file_system
                         .fs()

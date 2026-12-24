@@ -154,8 +154,8 @@ fn an_edit_taken_into_a_template_with_another_mode_is_recorded() {
 
     t.write(&dst, "two");
     t.write(&src, "{{ \"two\" }}");
-    t.fs.set_mode(&src, 0o600).unwrap();
-    t.fs.set_mode(&dst, 0o644).unwrap();
+    t.set_mode(&src, 0o600);
+    t.set_mode(&dst, 0o644);
 
     let p = t.plan_with(&["--plan"], &systems);
     assert_eq!(p.change(&dst).action, Action::Permissions);
@@ -188,8 +188,8 @@ fn an_edit_with_the_time_of_the_source_and_another_mode_is_not_recorded() {
     t.write(&dst, "mine\n");
     touch_later(&t, &src);
     t.sync_mtime(&src, &dst);
-    t.fs.set_mode(&src, 0o600).unwrap();
-    t.fs.set_mode(&dst, 0o644).unwrap();
+    t.set_mode(&src, 0o600);
+    t.set_mode(&dst, 0o644);
     t.run(COPY, data());
     assert_eq!(t.files(), before);
 }
@@ -361,9 +361,10 @@ fn what_was_replaced_is_recorded_as_it_is_or_forgotten() {
                 t.run(&system, data());
 
                 if now != Same {
-                    match t.kind(&path) {
-                        Some(Kind::Dir) => t.remove_dir_all(&path),
-                        _ => t.remove_file(&path),
+                    if t.is_dir(&path) {
+                        t.remove_dir_all(&path);
+                    } else {
+                        t.remove_file(&path);
                     }
                 }
 
@@ -388,7 +389,7 @@ fn what_was_replaced_is_recorded_as_it_is_or_forgotten() {
                     }
                 };
 
-                let kind = t.kind(&path);
+                let file_type = t.file_type(&path);
                 let result = t.try_run(&[], &system, data());
                 assert_eq!(result.is_ok(), succeeds.contains(&now), "{case}{result:?}");
 
@@ -409,7 +410,7 @@ fn what_was_replaced_is_recorded_as_it_is_or_forgotten() {
 
                 match theirs {
                     Some(theirs) => {
-                        assert_eq!(t.kind(&path), kind, "{case}");
+                        assert_eq!(t.file_type(&path), file_type, "{case}");
                         assert_eq!(t.read(&theirs), "mine\n", "{case}");
                     }
                     None => assert!(!t.exists(&path), "{case}"),
@@ -465,7 +466,7 @@ fn a_created_parent_which_was_moved_and_linked_to_is_forgotten() {
             assert!(t.files().is_empty(), "{system}");
             assert!(t.is_symlink(&up), "{system}");
             assert!(t.is_dir(&moved), "{system}");
-            assert_eq!(t.kind(&moved.join("dst")), None, "{system}");
+            assert_eq!(t.file_type(&moved.join("dst")), None, "{system}");
         }
     }
 }

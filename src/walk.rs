@@ -24,7 +24,7 @@ use ignore::Match;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::io;
 use std::path::{Path, PathBuf};
-use terrarium::{Filesystem, Kind, Metadata};
+use terrarium::{Filesystem, Metadata};
 
 /// An entry found by [`walk`].
 pub(crate) struct Entry {
@@ -51,15 +51,12 @@ pub(crate) fn walk(fs: &Filesystem, root: &Path, global: &Gitignore) -> Result<V
         .symlink_metadata(root)
         .with_context(|| Message::Walking(root.to_owned()))?;
 
-    let is_dir = match metadata.kind() {
-        Kind::Dir => true,
-        Kind::Symlink => {
-            fs.metadata(root)
-                .with_context(|| Message::Walking(root.to_owned()))?
-                .kind()
-                == Kind::Dir
-        }
-        _ => false,
+    let is_dir = if metadata.is_symlink() {
+        fs.metadata(root)
+            .with_context(|| Message::Walking(root.to_owned()))?
+            .is_dir()
+    } else {
+        metadata.is_dir()
     };
 
     let mut entries = vec![Entry {
@@ -130,7 +127,7 @@ impl Walker<'_> {
                 .symlink_metadata(&path)
                 .with_context(|| Message::ReadingMetadata(path.clone()))?;
 
-            let is_dir = metadata.kind() == Kind::Dir;
+            let is_dir = metadata.is_dir();
 
             if self.is_ignored(&path, is_dir) {
                 log::debug!("ignoring {}", path.display());
@@ -213,11 +210,13 @@ struct Layer {
 impl Layer {
     fn read(fs: &Filesystem, dir: &Path) -> Result<Self, Error> {
         let git = dir.join(".git");
-        let git_kind = fs.metadata(&git).ok().map(|m| m.kind());
-        let has_git = git_kind.is_some() || fs.metadata(dir.join(".jj")).is_ok();
+        let git_meta = fs.metadata(&git).ok();
+        let has_git = git_meta.is_some() || fs.metadata(dir.join(".jj")).is_ok();
 
-        let exclude = match git_kind {
-            Some(Kind::File) => common_git_dir(fs, &git)?.map(|d| d.join("info").join("exclude")),
+        let exclude = match git_meta {
+            Some(meta) if meta.is_file() => {
+                common_git_dir(fs, &git)?.map(|d| d.join("info").join("exclude"))
+            }
             _ => Some(git.join("info").join("exclude")),
         };
 

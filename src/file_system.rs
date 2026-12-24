@@ -13,8 +13,7 @@ use ignore::gitignore::Gitignore;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::SystemTime;
-use terrarium::{File, FileId, FileTimes, Filesystem, Kind, Metadata, OpenOptions};
+use terrarium::{File, FileId, FileTimes, Filesystem, Metadata, OpenOptions, SystemTime};
 
 /// Synchronized bits of FileSystem.
 #[derive(Default)]
@@ -123,7 +122,7 @@ impl<'a> FileSystem<'a> {
         path: &Path,
         meta: Option<&Metadata>,
     ) -> Result<Option<SystemUnit>, Error> {
-        if meta.is_some_and(|m| m.kind() == Kind::Symlink) && self.leads_to(path, to)? {
+        if meta.is_some_and(|m| m.is_symlink()) && self.leads_to(path, to)? {
             return Ok(None);
         }
 
@@ -203,7 +202,7 @@ impl<'a> FileSystem<'a> {
     ) -> Result<Option<SystemUnit>, Error> {
         let remove = match meta {
             Some(meta) => {
-                if meta.kind() != Kind::Symlink {
+                if !meta.is_symlink() {
                     return Err(Message::NotASymlink(path.to_owned()).into());
                 }
 
@@ -285,7 +284,7 @@ impl<'a> FileSystem<'a> {
         content: Vec<u8>,
     ) -> Result<Option<SystemUnit>, Error> {
         if let Some(to_meta) = to_meta {
-            if to_meta.kind() != Kind::File {
+            if !to_meta.is_file() {
                 return Err(Message::NotAFile(to.to_owned()).into());
             }
 
@@ -319,7 +318,7 @@ impl<'a> FileSystem<'a> {
     /// directories as needed, unless it already has the same contents.
     pub fn write_file(&self, to: &Path, content: Vec<u8>) -> Result<Vec<SystemUnit>, Error> {
         if let Some(to_meta) = self.try_open_meta(to)? {
-            if to_meta.kind() != Kind::File {
+            if !to_meta.is_file() {
                 return Err(Message::NotAFile(to.to_owned()).into());
             }
 
@@ -466,7 +465,7 @@ impl<'a> FileSystem<'a> {
 
     /// Whether `path` is a directory, following symlinks.
     pub(crate) fn is_dir(&self, path: &Path) -> bool {
-        self.fs.metadata(path).is_ok_and(|m| m.kind() == Kind::Dir)
+        self.fs.metadata(path).is_ok_and(|m| m.is_dir())
     }
 
     /// Whether `path` is a file, following symlinks.
@@ -481,7 +480,7 @@ impl<'a> FileSystem<'a> {
             None => return Ok(true),
         };
 
-        if meta.kind() != Kind::Dir {
+        if !meta.is_dir() {
             return Err(Message::NotADirectory(path.to_owned()).into());
         }
 
@@ -576,7 +575,7 @@ impl<'a> FileSystem<'a> {
             None => return Ok(Some(from_modified)),
         };
 
-        if to_meta.kind() != Kind::File {
+        if !to_meta.is_file() {
             return Err(Message::NotAFile(to.to_owned()).into());
         }
 
@@ -623,7 +622,7 @@ impl Place {
 
     /// The place of `path`, given its metadata as [`try_open_meta`] reads it.
     pub(crate) fn new(fs: &Filesystem, path: &Path, meta: &Metadata) -> Result<Self, Error> {
-        let parent = if meta.kind() == Kind::Dir {
+        let parent = if meta.is_dir() {
             None
         } else {
             let parent = match path.parent() {
@@ -647,7 +646,7 @@ impl Place {
 
 /// Whether `path` is a file, following symlinks.
 pub(crate) fn is_file(fs: &Filesystem, path: &Path) -> bool {
-    fs.metadata(path).is_ok_and(|m| m.kind() == Kind::File)
+    fs.metadata(path).is_ok_and(|m| m.is_file())
 }
 
 /// What gives a file written by [`replace`] its permissions.

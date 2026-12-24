@@ -24,7 +24,7 @@ impl Timestamp {
     }
 
     /// Whether this is before `time`.
-    pub(crate) fn is_before(self, time: SystemTime) -> bool {
+    pub(crate) fn is_before(self, time: terrarium::SystemTime) -> bool {
         self.0 < time
     }
 

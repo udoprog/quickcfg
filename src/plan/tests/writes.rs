@@ -108,23 +108,21 @@ fn failed_relink_keeps_the_symlink() {
 #[cfg(unix)]
 #[test]
 fn nobody_else_can_read_what_is_being_written() {
-    use terrarium::unix::MetadataExt as _;
-
     for mode in [0o600, 0o444, 0o755] {
         let (t, dst) = changed();
         let temporary = file_system::temporary_path(&dst);
-        t.fs.set_mode(t.root().join("src/a"), mode).unwrap();
+        t.set_mode(&t.root().join("src/a"), mode);
 
         // Once it has been created.
         let seen = Arc::new(Mutex::new(None));
         let see = seen.clone();
         t.fs.later(1, move |fs| {
-            *see.lock().unwrap() = fs.metadata(&temporary).ok().map(|m| m.mode());
+            *see.lock().unwrap() = fs.metadata(&temporary).ok().map(|m| m.permissions().mode());
         });
 
         apply(&t, COPY).unwrap();
         assert_eq!(*seen.lock().unwrap(), Some(0o600));
-        assert_eq!(t.fs.metadata(&dst).unwrap().mode(), mode);
+        assert_eq!(t.mode(&dst), mode);
     }
 }
 
@@ -157,8 +155,6 @@ fn what_another_run_is_writing_is_not_moved_into_place() {
 #[cfg(target_os = "linux")]
 #[test]
 fn generated_files_keep_their_permissions() {
-    use terrarium::unix::MetadataExt as _;
-
     let t = Fixture::new();
     let bin = |name: &str| {
         t.mkdir(&t.root().join(name));
@@ -169,10 +165,10 @@ fn generated_files_keep_their_permissions() {
     let conf = t.dirs().config.join("environment.d/00-paths.conf");
 
     apply(&t, &bin("one")).unwrap();
-    assert_eq!(t.fs.metadata(&conf).unwrap().mode(), 0o644);
+    assert_eq!(t.mode(&conf), 0o644);
 
-    t.fs.set_mode(&conf, 0o640).unwrap();
+    t.set_mode(&conf, 0o640);
     apply(&t, &bin("two")).unwrap();
     assert!(t.read(&conf).contains("/two"));
-    assert_eq!(t.fs.metadata(&conf).unwrap().mode(), 0o640);
+    assert_eq!(t.mode(&conf), 0o640);
 }

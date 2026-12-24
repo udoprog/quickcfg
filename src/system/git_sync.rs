@@ -9,7 +9,6 @@ use because::Context as _;
 use std::fmt;
 use std::path::Path;
 use std::time::Duration;
-use terrarium::Kind;
 
 const DEFAULT_REFRESH: u64 = 3600 * 24;
 
@@ -78,7 +77,7 @@ impl GitSync {
 
         let is_dir = |path: &Path| {
             let meta = file_system.fs().metadata(path);
-            meta.is_ok_and(|meta| meta.kind() == Kind::Dir)
+            meta.is_ok_and(|meta| meta.is_dir())
         };
 
         if is_dir(&path) {

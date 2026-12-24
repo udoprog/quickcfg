@@ -1,7 +1,7 @@
 use super::walk;
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::path::Path;
-use terrarium::{Kind, Memory};
+use terrarium::Memory;
 
 fn put(fs: &Memory, path: &str, contents: &str) {
     fs.put(path, contents.as_bytes()).unwrap();
@@ -179,7 +179,7 @@ fn symlinks_are_not_followed() {
             Path::new("/dots/link")
         ]
     );
-    assert_eq!(entries[2].metadata.kind(), Kind::Symlink);
+    assert!(entries[2].metadata.is_symlink());
 }
 
 #[test]
@@ -191,7 +191,7 @@ fn symlinked_root_is_followed() {
     let entries = walk(&fs.into(), Path::new("/dots"), &Gitignore::empty()).unwrap();
     let paths = entries.iter().map(|e| e.path.as_path()).collect::<Vec<_>>();
     assert_eq!(paths, [Path::new("/dots"), Path::new("/dots/a")]);
-    assert_eq!(entries[0].metadata.kind(), Kind::Symlink);
+    assert!(entries[0].metadata.is_symlink());
 }
 
 #[test]
