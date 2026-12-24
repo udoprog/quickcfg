@@ -11,7 +11,7 @@ use std::path::{Component, Path, PathBuf};
 pub(crate) mod jinja;
 
 /// A loaded template string.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Template {
     parts: Vec<Part>,
 }
@@ -34,7 +34,7 @@ impl fmt::Display for Template {
 }
 
 /// A single part in a template string.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Part {
     /// Protocol part.
     Protocol(String),

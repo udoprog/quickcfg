@@ -41,7 +41,7 @@ qc --plan
 
 prints what would change, grouped by system, followed by the execution stages.
 Systems are numbered from `#0` in the order they are configured, with those
-inside an `only-for` taking its place:
+inside an `only-for` or read by a `from-db` taking its place:
 
 ```text
 system #0 dotfiles: copy directory from `home` to `qc://home` [id: dotfiles]

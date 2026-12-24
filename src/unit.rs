@@ -143,7 +143,6 @@ macro_rules! unit {
 }
 
 unit![
-    FromDb,
     CopyFile,
     CopyTemplate,
     WriteTemplate,
@@ -310,35 +309,6 @@ impl Unit {
             Unit::GitUpdate(u) => Some(&u.path),
             unit => unit.writes().map(|(path, ..)| path),
         }
-    }
-}
-
-/// The configuration for a unit to copy a single file.
-#[derive(Debug, Hash)]
-pub struct FromDb {
-    pub(crate) system: String,
-    pub(crate) key: String,
-}
-
-impl fmt::Display for FromDb {
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            fmt,
-            "unit `{}` from database key `{}`",
-            self.system, self.key
-        )
-    }
-}
-
-impl FromDb {
-    fn apply(&self, _: UnitInput) -> Result<(), Error> {
-        Ok(())
-    }
-}
-
-impl From<FromDb> for Unit {
-    fn from(value: FromDb) -> Unit {
-        Unit::FromDb(value)
     }
 }
 

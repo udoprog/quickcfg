@@ -181,11 +181,11 @@ fn apply_config(apply: &Apply<'_>, config: &Config, state: &mut State<'_>) -> Re
         file_system = file_system.with_global_excludes();
     }
 
-    let systems = system::translate(&config.systems);
+    let systems = system::translate(&config.systems, &data, scope);
 
     let (plan, errors) = pool.install(|| {
         Plan::build(
-            &systems,
+            systems,
             PlanInput {
                 root,
                 dirs,

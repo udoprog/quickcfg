@@ -10,7 +10,7 @@
 //! same directory.
 
 use super::render::Output;
-use crate::system::System;
+use crate::system::Translated;
 use crate::unit::{SystemUnit, Unit};
 use fanfare::Text;
 use std::collections::{BTreeMap, HashSet};
@@ -141,7 +141,7 @@ pub(super) fn find(claims: &[Claim]) -> Vec<Overlap> {
 }
 
 /// Describe overlaps, naming the systems by their index in `systems`.
-pub(super) fn render(overlaps: &[Overlap], systems: &[&System], root: &Path) -> Output {
+pub(super) fn render(overlaps: &[Overlap], systems: &[Translated], root: &Path) -> Output {
     let mut list = Output::default();
 
     list.push(
@@ -165,7 +165,7 @@ pub(super) fn render(overlaps: &[Overlap], systems: &[&System], root: &Path) -> 
                 .plain("      ")
                 .emphasis(format!("system #{}", claim.system));
 
-            if let Some(system) = systems.get(claim.system) {
+            if let Some(Translated { system, .. }) = systems.get(claim.system) {
                 if let Some(id) = system.id() {
                     line = line.plain(format!(" `{id}`"));
                 }

@@ -5,6 +5,7 @@ use crate::{
     environment as e,
     error::{Error, Message},
     packages,
+    plan::SystemError,
     state::{FileKind, State},
 };
 use fanfare::Scope;
@@ -46,6 +47,9 @@ pub enum Translation<'a> {
     Discard,
     /// Expand and discard the current system into the given collection of systems.
     Expand(&'a [System]),
+    /// Expand and discard the current system into those it reads from the
+    /// hierarchy.
+    Read(&'a FromDb),
 }
 
 macro_rules! system_impl {
@@ -110,7 +114,7 @@ macro_rules! system_impl {
     }
 }
 
-#[derive(Deserialize, Debug, PartialEq, Eq)]
+#[derive(Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "type")]
 pub enum System {
     #[serde(rename = "copy-dir")]
@@ -166,25 +170,111 @@ impl System {
     }
 }
 
-/// The systems to apply in configuration order, with those which stand for
-/// others expanded in their place.
-pub fn translate(systems: &[System]) -> Vec<&System> {
-    let mut out = Vec::with_capacity(systems.len());
-    let mut queue = VecDeque::from_iter(systems);
+/// A system, and where it was expanded from.
+pub struct Translated {
+    pub system: System,
+    /// What the system requires, and every `from-db` system it was read by.
+    pub requires: Vec<String>,
+    /// The ids of every `from-db` system it was read by. What requires one of
+    /// them waits for this system.
+    pub within: Vec<String>,
+}
 
-    while let Some(system) = queue.pop_front() {
+impl Translated {
+    /// The ids by which other systems can wait for this one.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.system
+            .id()
+            .into_iter()
+            .chain(self.within.iter().map(String::as_str))
+    }
+}
+
+/// The systems to plan, with those which stand for others expanded.
+#[derive(Default)]
+pub struct Systems {
+    /// The systems to apply in configuration order, with those which stand for
+    /// others expanded in their place.
+    pub systems: Vec<Translated>,
+    /// The `from-db` systems which were expanded.
+    pub groups: Vec<Translated>,
+    /// The `from-db` systems which could not be read.
+    pub errors: Vec<SystemError>,
+}
+
+/// Expand the systems which stand for others, reading those in `data`.
+pub fn translate(systems: &[System], data: &Data, scope: &Scope) -> Systems {
+    let mut out = Systems::default();
+    expand(systems, &Parents::default(), data, scope, &mut out);
+    out
+}
+
+/// The `from-db` systems which others are read by.
+#[derive(Default, Clone)]
+struct Parents<'a> {
+    requires: Vec<String>,
+    ids: Vec<String>,
+    /// What each of them reads.
+    read: Vec<&'a FromDb>,
+}
+
+impl Parents<'_> {
+    fn translated(&self, system: &System) -> Translated {
+        let mut requires = system.requires().to_vec();
+
+        for id in &self.requires {
+            if !requires.contains(id) {
+                requires.push(id.clone());
+            }
+        }
+
+        Translated {
+            system: system.clone(),
+            requires,
+            within: self.ids.clone(),
+        }
+    }
+}
+
+fn expand(
+    systems: &[System],
+    parents: &Parents<'_>,
+    data: &Data,
+    scope: &Scope,
+    out: &mut Systems,
+) {
+    for system in systems {
         match system.translate() {
             Translation::Discard => {}
-            Translation::Keep => out.push(system),
-            Translation::Expand(systems) => {
-                for system in systems.iter().rev() {
-                    queue.push_front(system);
+            Translation::Keep => out.systems.push(parents.translated(system)),
+            Translation::Expand(systems) => expand(systems, parents, data, scope, out),
+            Translation::Read(from_db) => {
+                let result = if parents.read.iter().any(|p| p.reads_same(from_db)) {
+                    Err(Message::ReadsItself(from_db.key.clone()).into())
+                } else {
+                    from_db.read(scope, data)
+                };
+
+                let group = parents.translated(system);
+
+                match result {
+                    Ok(systems) => {
+                        let mut parents = parents.clone();
+                        parents.requires.clone_from(&group.requires);
+                        parents.ids.extend(from_db.id.clone());
+                        parents.read.push(from_db);
+                        expand(&systems, &parents, data, scope, out);
+                    }
+                    Err(error) => out.errors.push(SystemError {
+                        system: system.to_string(),
+                        error,
+                    }),
                 }
+
+                out.groups.push(group);
             }
         }
     }
-
-    out
 }
 
 /// All inputs for a system.
@@ -255,7 +345,7 @@ where
 }
 
 /// Helper structure used to resolve dependencies.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub enum Dependency<'a> {
     /// Transitive dependency, where we have to look up other systems to fully resolve.
     Transitive(&'a [String]),
@@ -270,7 +360,7 @@ impl<'a> Dependency<'a> {
     /// Resolve all unit dependencies for the current dependency.
     pub fn resolve(
         &self,
-        systems: &HashMap<&'a str, Dependency<'a>>,
+        systems: &HashMap<&'a str, Vec<Dependency<'a>>>,
     ) -> impl IntoIterator<Item = crate::unit::Dependency> {
         let mut ids = Vec::new();
         let mut seen = HashSet::new();
@@ -283,7 +373,7 @@ impl<'a> Dependency<'a> {
                 Dependency::Transitive(requires) => {
                     for id in requires {
                         if seen.insert(id.as_str()) {
-                            queue.extend(systems.get(id.as_str()));
+                            queue.extend(systems.get(id.as_str()).into_iter().flatten());
                         }
                     }
                 }
@@ -298,14 +388,26 @@ impl<'a> Dependency<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dependency, System, translate};
+    use super::{Dependency, System, Systems, translate};
+    use crate::hierarchy::Data;
     use crate::unit::{self, Unit, UnitAllocator};
+    use fanfare::testing::Recorder;
     use serde::Deserialize;
     use std::collections::HashMap;
 
     #[derive(Deserialize)]
-    struct Systems {
+    struct Config {
         systems: Vec<System>,
+    }
+
+    fn translated(systems: &str, data: &str) -> Systems {
+        let config = toml::from_str::<Config>(systems).unwrap();
+        let data = Data::new(None, [toml::from_str(data).unwrap()]);
+        translate(&config.systems, &data, &Recorder::new())
+    }
+
+    fn ids(systems: &Systems) -> Vec<Option<&str>> {
+        systems.systems.iter().map(|s| s.system.id()).collect()
     }
 
     #[test]
@@ -338,13 +440,8 @@ id = "d"
 paths = []
 "#;
 
-        let config = toml::from_str::<Systems>(config).unwrap();
-        let ids = translate(&config.systems)
-            .into_iter()
-            .map(System::id)
-            .collect::<Vec<_>>();
-
-        assert_eq!(ids, [Some("a"), Some("b"), Some("c"), Some("d")]);
+        let systems = translated(config, "");
+        assert_eq!(ids(&systems), [Some("a"), Some("b"), Some("c"), Some("d")]);
     }
 
     #[test]
@@ -353,13 +450,106 @@ paths = []
         let (a, b) = (["b".to_owned(), "c".to_owned()], ["a".to_owned()]);
 
         let systems = HashMap::from([
-            ("a", Dependency::Transitive(&a)),
-            ("b", Dependency::Transitive(&b)),
-            ("c", Dependency::Direct(id)),
+            ("a", vec![Dependency::Transitive(&a)]),
+            ("b", vec![Dependency::Transitive(&b)]),
+            ("c", vec![Dependency::Direct(id)]),
         ]);
 
         let resolved = Dependency::Transitive(&b).resolve(&systems);
         let resolved = resolved.into_iter().collect::<Vec<_>>();
         assert_eq!(resolved, [unit::Dependency::Unit(id)]);
+    }
+
+    #[test]
+    fn entries_take_the_place_of_from_db() {
+        let config = r#"
+[[systems]]
+type = "path"
+id = "a"
+paths = []
+
+[[systems]]
+type = "from-db"
+id = "db"
+requires = ["a"]
+system = "only-for"
+key = "groups"
+
+[[systems]]
+type = "path"
+id = "d"
+paths = []
+"#;
+
+        let data = r#"
+[[groups]]
+
+[[groups.systems]]
+type = "only-for"
+
+[[groups.systems.systems]]
+type = "path"
+id = "b"
+requires = ["c"]
+paths = []
+
+[[groups.systems]]
+type = "from-db"
+id = "nested"
+system = "path"
+key = "paths"
+
+[[paths]]
+id = "c"
+paths = []
+"#;
+
+        let systems = translated(config, data);
+        assert!(systems.errors.is_empty());
+        assert_eq!(ids(&systems), [Some("a"), Some("b"), Some("c"), Some("d")]);
+
+        let [_, b, c, d] = &systems.systems[..] else {
+            panic!("expected four systems");
+        };
+
+        assert_eq!(b.requires, ["c", "a"]);
+        assert_eq!(b.within, ["db"]);
+        assert_eq!(c.requires, ["a"]);
+        assert_eq!(c.within, ["db", "nested"]);
+        assert!(d.requires.is_empty() && d.within.is_empty());
+    }
+
+    #[test]
+    fn from_db_reading_itself_is_an_error() {
+        let config = r#"
+[[systems]]
+type = "from-db"
+system = "from-db"
+key = "lists"
+"#;
+
+        let data = r#"
+[[lists]]
+system = "path"
+key = "paths"
+
+[[lists]]
+system = "from-db"
+key = "lists"
+
+[[paths]]
+id = "a"
+paths = []
+"#;
+
+        let systems = translated(config, data);
+        assert_eq!(ids(&systems), [Some("a")]);
+
+        let [error] = &systems.errors[..] else {
+            panic!("expected one error");
+        };
+
+        let error = error.error.to_string();
+        assert!(error.contains("`lists`"), "{error}");
     }
 }

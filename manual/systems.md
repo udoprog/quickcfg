@@ -375,3 +375,9 @@ remote = "https://github.com/tmux-plugins/tpm.git"
 Each entry accepts the same fields as the named system type, without `type`.
 Entries are collected from every hierarchy file that defines the key (see
 [Looking values up](hierarchy.md#looking-values-up)).
+
+Entries behave just as if they were written in place of the `from-db` system,
+so their `id` and `requires` work like those of any other system. The `id` and
+`requires` of the `from-db` system itself stand for all of its entries: a
+system requiring its `id` waits for every entry, and every entry waits for what
+it requires.

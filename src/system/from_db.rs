@@ -3,7 +3,6 @@ use crate::{
     error::{Message, Result},
     hierarchy::{Data, Table, Value},
     system::{System, SystemInput, SystemUnit, Translation},
-    unit,
 };
 use because::Context as _;
 use fanfare::{Diagnostic, Scope};
@@ -21,7 +20,9 @@ system_struct! {
 }
 
 impl FromDb {
-    system_defaults!(translate);
+    pub fn translate(&self) -> Translation<'_> {
+        Translation::Read(self)
+    }
 
     /// Load the list of systems from the hierarchy key `key`.
     ///
@@ -51,58 +52,33 @@ impl FromDb {
         Ok(fallback)
     }
 
-    /// Instantiate the systems from the database.
-    pub fn apply<E>(&self, input: SystemInput<E>) -> Result<Vec<SystemUnit>>
+    /// Read the systems from the hierarchy.
+    pub(super) fn read(&self, scope: &Scope, data: &Data) -> Result<Vec<System>> {
+        let entries = self.load(scope, data)?;
+
+        entries
+            .into_iter()
+            .map(|mut entry| {
+                entry.insert("type".into(), self.system.clone().into());
+
+                System::deserialize(Value::Table(entry)).with_context(|| Message::ParsingSystem {
+                    system: self.system.clone(),
+                    key: self.key.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `other` reads the same systems.
+    pub(super) fn reads_same(&self, other: &FromDb) -> bool {
+        self.system == other.system && self.key == other.key
+    }
+
+    pub fn apply<E>(&self, _: SystemInput<E>) -> Result<Vec<SystemUnit>>
     where
         E: Copy + e::Environment,
     {
-        let SystemInput {
-            allocator,
-            data,
-            scope,
-            ..
-        } = input;
-
-        let mut unit = allocator.unit(unit::FromDb {
-            system: self.system.clone(),
-            key: self.key.clone(),
-        });
-
-        let systems = self.load(scope, data)?;
-        let mut out = Vec::new();
-
-        for mut system in systems {
-            system.insert("type".into(), self.system.clone().into());
-            let system = System::deserialize(Value::Table(system)).with_context(|| {
-                Message::ParsingSystem {
-                    system: self.system.clone(),
-                    key: self.key.clone(),
-                }
-            })?;
-
-            match system.translate() {
-                Translation::Discard => continue,
-                Translation::Keep => {
-                    for s in system.apply(input)? {
-                        unit.dependencies.push(unit::Dependency::Unit(s.id));
-                        out.push(s);
-                    }
-                }
-                Translation::Expand(systems) => {
-                    for system in systems {
-                        for s in system.apply(input)? {
-                            unit.dependencies.push(unit::Dependency::Unit(s.id));
-                            out.push(s);
-                        }
-                    }
-
-                    continue;
-                }
-            }
-        }
-
-        out.push(unit);
-        Ok(out)
+        Err(Message::NotExpanded("from-db").into())
     }
 }
 

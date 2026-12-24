@@ -1,18 +1,34 @@
 //! Checking the `id` and `requires` of systems before any of them is planned.
 
 use crate::error::{Error, Message};
-use crate::system::System;
+use crate::system::{System, Translated};
 use std::collections::{HashMap, HashSet};
 
 /// Fail if two systems have the same id, or if systems require each other in a
 /// circle.
-pub(super) fn check(systems: &[&System]) -> Result<(), Error> {
+///
+/// A `from-db` system in `groups` is over once the systems it read are, so it
+/// counts as requiring them.
+pub(super) fn check(systems: &[Translated], groups: &[Translated]) -> Result<(), Error> {
     let mut named = HashMap::<&str, &System>::new();
     let mut requires = HashMap::<&str, Vec<&str>>::new();
     let mut ids = Vec::new();
 
-    for &system in systems {
-        // Nothing can require a system without an id.
+    for translated in systems.iter().chain(groups) {
+        let system = &translated.system;
+        let required = translated.requires.iter().map(String::as_str);
+
+        // Those without an id cannot be named, so what they require is what
+        // the group does.
+        for group in &translated.within {
+            let requires = requires.entry(group).or_default();
+
+            match system.id() {
+                Some(id) => requires.push(id),
+                None => requires.extend(required.clone()),
+            }
+        }
+
         let Some(id) = system.id() else {
             continue;
         };
@@ -25,7 +41,7 @@ pub(super) fn check(systems: &[&System]) -> Result<(), Error> {
             .into());
         }
 
-        requires.insert(id, system.requires().iter().map(String::as_str).collect());
+        requires.entry(id).or_default().extend(required);
         ids.push(id);
     }
 

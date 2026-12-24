@@ -9,7 +9,7 @@ macro_rules! system_struct {
         )*
     }) => {
         $(#[$name_meta])*
-        #[derive(::serde::Deserialize, Debug, PartialEq, Eq)]
+        #[derive(::serde::Deserialize, Debug, Clone, PartialEq, Eq)]
         #[serde(deny_unknown_fields)]
         pub struct $name {
             /// Id of this system.

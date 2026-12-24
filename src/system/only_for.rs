@@ -33,7 +33,7 @@ impl OnlyFor {
     where
         E: Copy + e::Environment,
     {
-        Err(Message::ApplyingOnlyFor.into())
+        Err(Message::NotExpanded("only-for").into())
     }
 }
 

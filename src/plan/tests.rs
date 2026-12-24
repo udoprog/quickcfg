@@ -12,7 +12,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use terrarium::{Kind, Memory};
 
 #[derive(Deserialize)]
-struct Systems {
+struct Configured {
     systems: Vec<System>,
 }
 
@@ -190,13 +190,13 @@ impl Fixture {
         let fs = self.fs();
         let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator, data);
         let git_system = git::setup().unwrap();
-        let systems = toml::from_str::<Systems>(systems).unwrap().systems;
-        let systems = systems.iter().collect::<Vec<_>>();
+        let systems = toml::from_str::<Configured>(systems).unwrap().systems;
 
         let recorder = Recorder::new();
+        let systems = system::translate(&systems, data, &recorder);
 
         let result = Plan::build(
-            &systems,
+            systems,
             PlanInput {
                 root,
                 dirs: Some(dirs),
@@ -1585,6 +1585,7 @@ paths = [
 }
 
 mod downloads;
+mod from_db;
 mod removals;
 mod requires;
 mod resolved;

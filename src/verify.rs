@@ -234,7 +234,7 @@ fn expected(
 
     // Only systems which write files are planned, which need no package
     // manager.
-    let systems = system::translate(&config.systems);
+    let systems = system::translate(&config.systems, &data, verify.scope);
 
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
@@ -248,7 +248,7 @@ fn expected(
     let git_system = git::setup()?;
 
     let (plan, errors) = Plan::build(
-        &systems,
+        systems,
         PlanInput {
             root,
             dirs: verify.dirs,

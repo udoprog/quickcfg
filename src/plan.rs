@@ -12,7 +12,7 @@ use crate::{
     os, packages,
     stage::{self, Schedule},
     state::{FileKind, FileRecord, State},
-    system::{self, System, SystemInput, Unchanged},
+    system::{self, System, SystemInput, Systems, Translated, Unchanged},
     unit::{self, Dependency, SystemUnit, Unit, UnitId},
 };
 use because::Context as _;
@@ -97,7 +97,7 @@ impl Plan {
     ///
     /// Systems which fail to plan are returned beside the plan of the rest.
     pub fn build<E>(
-        systems: &[&System],
+        systems: Systems,
         input: PlanInput<'_, '_, E>,
     ) -> Result<(Plan, Vec<SystemError>), Error>
     where
@@ -105,13 +105,22 @@ impl Plan {
     {
         use rayon::prelude::*;
 
-        requires::check(systems)?;
+        let Systems {
+            systems,
+            groups,
+            mut errors,
+        } = systems;
+
+        if let Err(error) = requires::check(&systems, &groups) {
+            report_errors(input.scope, &errors);
+            return Err(error);
+        }
 
         let allocator = input.allocator;
 
         let results = systems
             .par_iter()
-            .map(|system| {
+            .map(|Translated { system, .. }| {
                 if !(input.select)(system) {
                     return Ok((Vec::new(), Vec::new()));
                 }
@@ -141,17 +150,20 @@ impl Plan {
             .collect::<Vec<_>>();
 
         let mut planned = Vec::with_capacity(systems.len());
-        let mut errors = Vec::new();
-        let mut post_systems = HashMap::new();
+        let mut post_systems = HashMap::<&str, Vec<system::Dependency>>::new();
         let mut pre_systems = Vec::new();
         let mut all_units = Vec::new();
         let mut claims = Vec::new();
 
-        for (index, (system, result)) in systems.iter().zip(results).enumerate() {
+        for (index, (translated, result)) in systems.iter().zip(results).enumerate() {
+            let Translated {
+                system, requires, ..
+            } = translated;
+
             let mut entry = PlannedSystem {
                 id: system.id().map(str::to_owned),
                 description: system.to_string(),
-                requires: system.requires().to_vec(),
+                requires: requires.clone(),
                 unchanged: Vec::new(),
                 records: Vec::new(),
                 directories: Vec::new(),
@@ -204,7 +216,7 @@ impl Plan {
                 claims.extend(overlap::Claim::of_unit(unit, index));
             }
 
-            if !system.requires().is_empty() {
+            if !requires.is_empty() {
                 // Finishes before any unit in the system.
                 let mut pre = allocator.unit(Unit::System);
                 pre.system = Some(index);
@@ -213,39 +225,47 @@ impl Plan {
                     unit.dependencies.push(Dependency::Unit(pre.id));
                 }
 
-                pre_systems.push((pre, system::Dependency::Transitive(system.requires())));
+                pre_systems.push((pre, system::Dependency::Transitive(requires)));
             }
 
-            if let Some(system_id) = system.id() {
-                if units.is_empty() {
+            if translated.names().next().is_some() {
+                let dependency = if units.is_empty() {
                     // Nothing to depend on, so depend on what it requires.
-                    post_systems
-                        .insert(system_id, system::Dependency::Transitive(system.requires()));
-                    continue;
-                }
+                    system::Dependency::Transitive(requires)
+                } else {
+                    // Finishes after every unit in the system, for others to depend on.
+                    let mut post = allocator.unit(Unit::System);
+                    post.system = Some(index);
+                    post.dependencies
+                        .extend(units.iter().map(|u| Dependency::Unit(u.id)));
+                    let id = post.id;
+                    all_units.push(post);
+                    system::Dependency::Direct(id)
+                };
 
-                // Finishes after every unit in the system, for others to depend on.
-                let mut post = allocator.unit(Unit::System);
-                post.system = Some(index);
-                post.dependencies
-                    .extend(units.iter().map(|u| Dependency::Unit(u.id)));
-                post_systems.insert(system_id, system::Dependency::Direct(post.id));
-                all_units.push(post);
+                for name in translated.names() {
+                    post_systems.entry(name).or_default().push(dependency);
+                }
             }
 
             all_units.extend(units);
         }
 
+        // What requires a group without any systems waits for what it requires.
+        for group in &groups {
+            for name in group.names() {
+                post_systems
+                    .entry(name)
+                    .or_default()
+                    .push(system::Dependency::Transitive(&group.requires));
+            }
+        }
+
         let overlaps = overlap::find(&claims);
 
         if !overlaps.is_empty() {
-            // The caller never sees the systems which failed to plan, so
-            // report them here, and one run shows everything that is wrong.
-            for e in &errors {
-                input.scope.step(&e.system).fail_with(&e.error);
-            }
-
-            overlap::render(&overlaps, systems, input.root).print(input.scope);
+            report_errors(input.scope, &errors);
+            overlap::render(&overlaps, &systems, input.root).print(input.scope);
             return Err(Message::SharedPaths(overlaps.len()).into());
         }
 
@@ -405,6 +425,14 @@ impl Plan {
             summary,
             conflicts,
         })
+    }
+}
+
+/// Report the systems which failed to plan when there is no plan to return them
+/// beside, so that one run shows everything that is wrong.
+fn report_errors(scope: &Scope, errors: &[SystemError]) {
+    for e in errors {
+        scope.step(&e.system).fail_with(&e.error);
     }
 }
 

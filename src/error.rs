@@ -138,8 +138,10 @@ pub enum Message {
     WritingUserPath,
     #[message("missing `id`")]
     MissingId,
-    #[message("cannot apply only-for systems")]
-    ApplyingOnlyFor,
+    #[message("cannot apply {0} systems")]
+    NotExpanded(&'static str),
+    #[message("hierarchy key `{0}` is read again by a `from-db` system in it")]
+    ReadsItself(String),
     #[message("downloading {0}")]
     Downloading(String),
     #[message("the server responded with {0}")]
