@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::io;
 
+use fanfare::testing::Recorder;
 use relative_path::{RelativePath, RelativePathBuf};
 
 #[cfg(unix)]
-use super::Disk;
-use super::{Files, apply, convert, plan};
+use super::{Disk, open_like};
+use super::{Files, apply, convert, plan, run};
 
 #[derive(Default)]
 struct Memory {
@@ -526,6 +527,63 @@ fn permissions_are_kept() {
             fs::metadata(&to).unwrap().permissions().mode() & 0o777,
             mode
         );
+    }
+}
+
+/// Nor for the moment before the permissions the umask took are given back.
+#[cfg(unix)]
+#[test]
+fn created_without_more_permissions() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let from = dir.path().join("secrets.yml");
+    fs::write(&from, "a: 1\n").unwrap();
+    fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
+
+    let (file, mode) = open_like(&dir.path().join("secrets.toml"), &from).unwrap();
+    assert_eq!(mode, 0o600);
+
+    let created = file.metadata().unwrap().permissions().mode() & 0o777;
+    assert_eq!(created & !0o600, 0, "{created:o}");
+}
+
+#[test]
+fn files_which_are_no_longer_ignored_are_warned_about() {
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    gix::init(root).unwrap();
+
+    for (name, contents) in [
+        (".gitignore", "/secrets.yml\n"),
+        ("quickcfg.yml", "hierarchy:\n  - secrets.yml\nsystems: []\n"),
+        ("secrets.yml", "token: a\n"),
+    ] {
+        fs::write(root.join(name), contents).unwrap();
+    }
+
+    for dry_run in [true, false] {
+        let recorder = Recorder::new();
+        run(&recorder, root, dry_run).unwrap();
+        let described = recorder.end();
+
+        let [warning] = &described.warnings()[..] else {
+            panic!("{described:?}");
+        };
+
+        assert_eq!(
+            warning.message(),
+            "git ignores secrets.yml, but not secrets.toml which replaces it"
+        );
+        let [hint] = &warning.hints()[..] else {
+            panic!("{described:?}");
+        };
+
+        assert!(hint.starts_with("add `/secrets.toml` to the .gitignore"));
+        assert_eq!(root.join("secrets.toml").exists(), !dry_run);
     }
 }
 

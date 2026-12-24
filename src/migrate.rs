@@ -105,6 +105,20 @@ impl Files for Disk {
 
 #[cfg(unix)]
 fn create_like(path: &Path, like: &Path) -> io::Result<fs::File> {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let (file, mode) = open_like(path, like)?;
+
+    // The umask can only have taken permissions away. A filesystem which
+    // refuses to give them back leaves the file stricter than the original.
+    let _ = file.set_permissions(fs::Permissions::from_mode(mode));
+    Ok(file)
+}
+
+/// Create a file which never has more permissions than the one at `like`, and
+/// return the mode of that.
+#[cfg(unix)]
+fn open_like(path: &Path, like: &Path) -> io::Result<(fs::File, u32)> {
     use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 
     let mode = fs::metadata(like)?.permissions().mode() & 0o777;
@@ -115,10 +129,7 @@ fn create_like(path: &Path, like: &Path) -> io::Result<fs::File> {
         .mode(mode)
         .open(path)?;
 
-    // The umask can only have taken permissions away. A filesystem which
-    // refuses to give them back leaves the file stricter than the original.
-    let _ = file.set_permissions(fs::Permissions::from_mode(mode));
-    Ok(file)
+    Ok((file, mode))
 }
 
 #[cfg(not(unix))]
