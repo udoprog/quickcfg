@@ -24,7 +24,7 @@ before changing any files—even when the destination file looks up to date.
 Handlebars templates (`templates = true` or `templates = "handlebars"`) declare
 which values they read using a `quickcfg:` line somewhere in their first five
 lines. Write it as a comment in the file's own syntax; only the text after
-`quickcfg:` is parsed:
+`quickcfg:` is parsed, up to the end of the line:
 
 ```text
 # quickcfg: name, email, hobbies:array
@@ -36,6 +36,14 @@ lines. Write it as a comment in the file's own syntax; only the text after
 {{#each hobbies}}
 #   {{this}}
 {{/each}}
+```
+
+In a language with only block comments, close the comment at the end of the same
+line. A closing `*/`, `-->`, `--}}`, `#}` or `%>` is not taken as part of the
+keys:
+
+```text
+/* quickcfg: font, theme.background */
 ```
 
 The header is a comma-separated list of keys, each with an optional type
@@ -91,7 +99,7 @@ the template renders.
   still found even if an earlier file only sets `git.name`.
 * `{{ all.hobbies }}`: collects every value for `hobbies` across the hierarchy
   as one list.
-* `{{ env.HOME }}`: reads the environment variable `HOME`.
+* `{{ env.HOME }}`, `{{ env["HOME"] }}`: reads the environment variable `HOME`.
 
 A few details to keep in mind:
 
@@ -100,6 +108,7 @@ A few details to keep in mind:
 * **Strict lookups:** referencing a missing key (or a typo) is an error. Check
   optional keys with `{% if name is defined %}` or provide a fallback with
   `{{ name | default("none") }}`.
+* **Dates:** a TOML date or time is a string, written as `2026-12-23`.
 * **No HTML escaping:** values are written verbatim, without needing triple
   braces.
 * **Whitespace:** the newline after a block tag such as `{% for %}` or

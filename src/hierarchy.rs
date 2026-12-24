@@ -20,6 +20,9 @@ pub type Value = toml::Value;
 
 const HEADER: &str = "quickcfg:";
 
+/// What may end the comment around a header.
+const COMMENT_ENDS: [&str; 5] = ["*/", "--}}", "-->", "#}", "%>"];
+
 /// Hashes a table of hierarchy data, which `toml` does not implement `Hash`
 /// for.
 #[derive(Clone, Copy)]
@@ -195,12 +198,15 @@ impl Data {
 
         // look at the first 5 lines.
         for line in content.split('\n').take(5) {
-            let index = match line.find(HEADER) {
-                None => continue,
-                Some(index) => index,
+            let Some((_, spec)) = line.split_once(HEADER) else {
+                continue;
             };
 
-            let spec = &line[index + HEADER.len()..].trim();
+            let spec = spec.trim();
+            let spec = COMMENT_ENDS
+                .iter()
+                .find_map(|end| spec.strip_suffix(end))
+                .unwrap_or(spec);
 
             for part in spec.split(',') {
                 let part = part.trim();
@@ -336,6 +342,36 @@ mod tests {
         let data = Data::new(None, [toml::from_str::<Table>("seq = [1]").unwrap()]);
         let error = data.load_array::<String>("seq").unwrap_err();
         assert_eq!(error.to_string(), "loading hierarchy key `seq`");
+    }
+
+    #[test]
+    fn header_in_a_block_comment() {
+        let data = Data::new(
+            None,
+            [toml::from_str::<Table>("name = \"Me\"\nseq = [1]").unwrap()],
+        );
+
+        let expected = toml::from_str::<Table>("name = \"Me\"\nseq = [1]").unwrap();
+
+        for header in [
+            "# quickcfg: name, seq:array",
+            "/* quickcfg: name, seq:array */",
+            "/* quickcfg: name, seq:array*/\r",
+            "<!-- quickcfg: name, seq:array -->",
+            "{{!-- quickcfg: name, seq:array --}}",
+            "{# quickcfg: name, seq:array #}",
+            "<% quickcfg: name, seq:array %>",
+            "/* quickcfg: name, seq:array, */",
+        ] {
+            let m = data.load_from_spec(&format!("{header}\nbody")).unwrap();
+            assert_eq!(m, expected, "{header}");
+        }
+
+        let m = data.load_from_spec("/* quickcfg: */").unwrap();
+        assert!(m.is_empty());
+
+        // Only the end of the line is dropped.
+        assert!(data.load_from_spec("/* quickcfg: name */ body").is_err());
     }
 
     #[test]

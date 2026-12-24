@@ -7,14 +7,15 @@
 //! Like Ansible, the newline after a block tag is dropped (`trim_blocks`), so
 //! `{% for %}` on a line of its own doesn't leave blank lines behind.
 
-use crate::environment::Environment;
+use crate::environment::{Environment, Shared};
 use crate::error::{Message, Result};
 use crate::hierarchy::{self, Data, Table};
 use because::Context as _;
 use minijinja::syntax::SyntaxConfig;
-use minijinja::value::{Enumerator, Object, ObjectRepr, Serde, Value};
-use minijinja::{AutoEscape, UndefinedBehavior};
+use minijinja::value::{Enumerator, Object, ObjectRepr, Value};
+use minijinja::{AutoEscape, ErrorKind, UndefinedBehavior};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::Arc;
 
 const ENV: &str = "env";
@@ -42,23 +43,9 @@ pub(crate) fn render(
         .template_from_named_str(name, source)
         .context(Message::ParsingJinja)?;
 
-    // Environment variables are resolved up front, since the template only
-    // sees owned values.
-    let mut vars = BTreeMap::new();
-
-    for var in template.undeclared_variables(true) {
-        let Some(key) = var.strip_prefix("env.") else {
-            continue;
-        };
-
-        if let Some(value) = environment.var(key)? {
-            vars.insert(key.to_owned(), value);
-        }
-    }
-
     let root = Root {
         layers: data.layers().clone(),
-        env: Value::from(vars),
+        env: Value::from_object(Env(environment.to_shared())),
     };
 
     template
@@ -81,6 +68,24 @@ fn values<'a>(
 
         m.get(last.as_str())
     })
+}
+
+/// Convert a value by hand, since dates serialize as a table private to `toml`.
+fn convert(value: &hierarchy::Value) -> Value {
+    match value {
+        hierarchy::Value::String(s) => Value::from(s),
+        hierarchy::Value::Integer(n) => Value::from(*n),
+        hierarchy::Value::Float(f) => Value::from(*f),
+        hierarchy::Value::Boolean(b) => Value::from(*b),
+        hierarchy::Value::Datetime(d) => Value::from(d.to_string()),
+        hierarchy::Value::Array(values) => values.iter().map(convert).collect(),
+        hierarchy::Value::Table(table) => Value::from(
+            table
+                .iter()
+                .map(|(key, value)| (key.clone(), convert(value)))
+                .collect::<BTreeMap<_, _>>(),
+        ),
+    }
 }
 
 fn child(path: &[String], key: &str) -> Vec<String> {
@@ -112,6 +117,32 @@ impl Object for Root {
     }
 }
 
+/// Environment variables, looked up when they are asked for.
+struct Env(Shared);
+
+impl fmt::Debug for Env {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(ENV)
+    }
+}
+
+impl Object for Env {
+    fn repr(self: &Arc<Self>) -> ObjectRepr {
+        ObjectRepr::Plain
+    }
+
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        match (self.0)(key.as_str()?) {
+            Ok(value) => value.map(Value::from),
+            // An invalid value fails the template where it is looked up.
+            Err(error) => Some(Value::from(
+                minijinja::Error::new(ErrorKind::InvalidOperation, "bad environment variable")
+                    .with_source(error),
+            )),
+        }
+    }
+}
+
 /// The first value of every key below `path`.
 #[derive(Debug)]
 struct First {
@@ -132,7 +163,7 @@ impl First {
             }));
         }
 
-        Some(Value::from(Serde(value)))
+        Some(convert(value))
     }
 }
 
@@ -184,9 +215,9 @@ impl Object for All {
         for value in values(&self.layers, &path) {
             match value {
                 hierarchy::Value::Array(seq) => {
-                    all.extend(seq.iter().map(|v| Value::from(Serde(v))));
+                    all.extend(seq.iter().map(convert));
                 }
-                value => all.push(Value::from(Serde(value))),
+                value => all.push(convert(value)),
             }
         }
 
@@ -197,8 +228,11 @@ impl Object for All {
 #[cfg(test)]
 mod tests {
     use super::render;
+    use crate::environment::{Environment, Shared};
+    use crate::error::{Message, Result};
     use crate::hierarchy::{Data, Table};
     use std::collections::HashMap;
+    use std::sync::Arc;
 
     fn data(layers: &[&str]) -> Data {
         Data::new(
@@ -228,6 +262,102 @@ mod tests {
         .unwrap();
 
         assert_eq!(out, "Me <me@example.com> /home/me\na,b,c, a & b\n");
+    }
+
+    #[test]
+    fn dates_are_strings() {
+        let data = data(&[
+            "when = 2026-12-23\nat = 2026-12-23T10:00:00Z\ndays = [2026-12-24]\n\
+             [[events]]\non = 2026-12-25\n",
+        ]);
+
+        let out = render(
+            "t",
+            "{{ when }} {{ at }} {{ days[0] }} {{ all.days[0] }} {{ all.when[0] }} \
+             {{ events[0].on }}",
+            &data,
+            &env(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            out,
+            "2026-12-23 2026-12-23T10:00:00Z 2026-12-24 2026-12-24 2026-12-23 2026-12-25"
+        );
+    }
+
+    #[test]
+    fn values_keep_their_types() {
+        let data = data(&["n = 1\nf = 1.5\nyes = true\nseq = [[1, 2], [\"a\"]]\n"]);
+
+        let out = render(
+            "t",
+            "{{ n + 1 }} {{ f + 1 }} {% if yes %}y{% endif %} {{ seq }}",
+            &data,
+            &env(),
+        )
+        .unwrap();
+
+        assert_eq!(out, "2 2.5 y [[1, 2], ['a']]");
+    }
+
+    #[test]
+    fn environment_is_looked_up_on_demand() {
+        let data = data(&["key = \"HOME\"\n"]);
+
+        for source in [
+            "{{ env.HOME }}",
+            "{{ env[\"HOME\"] }}",
+            "{{ env[key] }}",
+            "{% set e = env %}{{ e.HOME }}",
+        ] {
+            let out = render("t", source, &data, &env()).unwrap();
+            assert_eq!(out, "/home/me", "{source}");
+        }
+
+        assert!(render("t", "{{ env[\"NOPE\"] }}", &data, &env()).is_err());
+
+        let out = render("t", "{{ env.NOPE | default('x') }}", &data, &env()).unwrap();
+        assert_eq!(out, "x");
+    }
+
+    /// An environment where no variable can be read.
+    #[derive(Clone, Copy)]
+    struct Unreadable;
+
+    impl Environment for Unreadable {
+        fn var(&self, key: &str) -> Result<Option<String>> {
+            Err(Message::ReadingEnvironment(key.to_owned()).into())
+        }
+
+        fn to_shared(&self) -> Shared {
+            Arc::new(|key| Unreadable.var(key))
+        }
+    }
+
+    #[test]
+    fn unreadable_variables_are_errors() {
+        for source in [
+            "{{ env.BAD }}",
+            "{{ env[\"BAD\"] }}",
+            "{{ env.BAD | default('x') }}",
+            "{% if env.BAD is defined %}{% endif %}",
+        ] {
+            let error = render("t", source, &data(&[]), Unreadable).unwrap_err();
+            let error = format!("{error:#}");
+            assert!(
+                error.contains("reading environment variable `BAD`"),
+                "{source}: {error}"
+            );
+        }
+
+        let out = render(
+            "t",
+            "{% if false %}{{ env.BAD }}{% endif %}",
+            &data(&[]),
+            Unreadable,
+        );
+        assert_eq!(out.unwrap(), "");
     }
 
     #[test]
