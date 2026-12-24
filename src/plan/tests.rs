@@ -1586,6 +1586,7 @@ paths = [
 
 mod downloads;
 mod removals;
+mod requires;
 mod resolved;
 
 #[test]

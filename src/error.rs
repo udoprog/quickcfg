@@ -294,6 +294,10 @@ pub enum Message {
          on which runs last (change the configuration so that one system writes each)"
     )]
     SharedPaths(usize),
+    #[message("more than one system has the id `{id}`:\n  {systems}")]
+    DuplicateId { id: String, systems: String },
+    #[message("systems require each other in a circle, so none of them can go first: {0}")]
+    RequiresCircle(String),
     #[message("found {0} problem(s) with the files qc has written")]
     Differs(usize),
     #[message("opening state database {0}")]

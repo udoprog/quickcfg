@@ -88,7 +88,9 @@ from = "zsh-custom"
 to = "qc://home/.oh-my-zsh/custom"
 ```
 
-Ids in `requires` that don't match any system are ignored.
+Ids in `requires` that don't match any system are ignored. Two systems with the
+same `id`, or systems which require each other in a circle, make the plan fail
+before anything changes.
 
 Systems without a `requires` relationship can run in parallel, except where
 they touch the same paths: a file is always written after its parent directory

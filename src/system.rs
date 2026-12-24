@@ -9,7 +9,7 @@ use crate::{
 };
 use fanfare::Scope;
 use serde::Deserialize;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -273,6 +273,7 @@ impl<'a> Dependency<'a> {
         systems: &HashMap<&'a str, Dependency<'a>>,
     ) -> impl IntoIterator<Item = crate::unit::Dependency> {
         let mut ids = Vec::new();
+        let mut seen = HashSet::new();
 
         let mut queue = VecDeque::new();
         queue.push_back(self);
@@ -281,7 +282,9 @@ impl<'a> Dependency<'a> {
             match *dependency {
                 Dependency::Transitive(requires) => {
                     for id in requires {
-                        queue.extend(systems.get(id.as_str()));
+                        if seen.insert(id.as_str()) {
+                            queue.extend(systems.get(id.as_str()));
+                        }
                     }
                 }
                 Dependency::Direct(id) => ids.push(crate::unit::Dependency::Unit(id)),
@@ -295,8 +298,10 @@ impl<'a> Dependency<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{System, translate};
+    use super::{Dependency, System, translate};
+    use crate::unit::{self, Unit, UnitAllocator};
     use serde::Deserialize;
+    use std::collections::HashMap;
 
     #[derive(Deserialize)]
     struct Systems {
@@ -340,5 +345,21 @@ paths = []
             .collect::<Vec<_>>();
 
         assert_eq!(ids, [Some("a"), Some("b"), Some("c"), Some("d")]);
+    }
+
+    #[test]
+    fn ids_are_resolved_once() {
+        let id = UnitAllocator::default().unit(Unit::System).id;
+        let (a, b) = (["b".to_owned(), "c".to_owned()], ["a".to_owned()]);
+
+        let systems = HashMap::from([
+            ("a", Dependency::Transitive(&a)),
+            ("b", Dependency::Transitive(&b)),
+            ("c", Dependency::Direct(id)),
+        ]);
+
+        let resolved = Dependency::Transitive(&b).resolve(&systems);
+        let resolved = resolved.into_iter().collect::<Vec<_>>();
+        assert_eq!(resolved, [unit::Dependency::Unit(id)]);
     }
 }

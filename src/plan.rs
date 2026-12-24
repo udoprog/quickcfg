@@ -30,6 +30,7 @@ mod execute;
 mod overlap;
 mod remove;
 mod render;
+mod requires;
 
 pub use self::check::{Check, Conflict, Reason};
 pub use self::execute::Execute;
@@ -103,6 +104,8 @@ impl Plan {
         E: Copy + Send + Sync + e::Environment,
     {
         use rayon::prelude::*;
+
+        requires::check(systems)?;
 
         let allocator = input.allocator;
 
