@@ -10,7 +10,7 @@ use crate::{
     os, packages,
     packages::PackageManager,
     state::{FileKind, FileRecord, State},
-    user_path::UserPath,
+    user_path::{UserPath, user_path_value},
 };
 use because::Context as _;
 use fanfare::Scope;
@@ -1266,10 +1266,13 @@ pub struct SetUserPath {
     pub user_path: Arc<dyn UserPath>,
     /// The value it had when planned.
     pub old: Option<String>,
-    /// The value to write.
+    /// The value planned from `old`, which is only shown: what is written is
+    /// computed from the value there is by then.
     pub new: String,
-    /// The entries of `new` which quickcfg put there, in order.
+    /// The entries which quickcfg puts there, in order.
     pub entries: Vec<String>,
+    /// The entries recorded as put there by an earlier run.
+    pub recorded: Vec<String>,
 }
 
 impl fmt::Display for SetUserPath {
@@ -1289,13 +1292,21 @@ impl SetUserPath {
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
         let UnitInput { state, scope, .. } = input;
 
-        log::debug!("setting user Path to {}", self.new);
+        // Something run since planning, such as an installer, may have changed
+        // the value.
+        let current = self.user_path.get().context(Message::ReadingUserPath)?;
+        let new = user_path_value(current.as_deref(), &self.entries, &self.recorded);
 
-        self.user_path
-            .set(&self.new)
-            .context(Message::WritingUserPath)?;
+        if let Some(new) = &new {
+            log::debug!("setting user Path to {new}");
+            self.user_path.set(new).context(Message::WritingUserPath)?;
+        }
 
         state.record_path_entries(self.entries.clone());
+
+        if new.is_none() {
+            return Ok(());
+        }
 
         if let Err(error) = self.user_path.broadcast() {
             scope.warning(format_args!(

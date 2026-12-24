@@ -165,6 +165,17 @@ fn plan_and_apply<'a>(
     user_path: &Arc<Fake>,
     state: &mut State<'a>,
 ) -> Vec<String> {
+    plan_and_apply_after(root, paths, user_path, state, || {})
+}
+
+/// Like [`plan_and_apply`], calling `between` once planned.
+fn plan_and_apply_after<'a>(
+    root: &Path,
+    paths: &[&str],
+    user_path: &Arc<Fake>,
+    state: &mut State<'a>,
+    between: impl FnOnce(),
+) -> Vec<String> {
     let home = root.join("home");
 
     let dirs = Dirs {
@@ -220,6 +231,8 @@ fn plan_and_apply<'a>(
     };
 
     let descriptions = units.iter().map(|u| u.unit().to_string()).collect();
+
+    between();
 
     for unit in units {
         let config = state.config;
@@ -301,4 +314,50 @@ fn plans_and_applies_the_user_path() {
     // And nothing is read or planned with none recorded.
     let units = plan_and_apply(root, &["qc://home/missing"], &fake, &mut state);
     assert!(units.is_empty(), "{units:?}");
+}
+
+#[test]
+fn applies_to_the_value_there_is_by_then() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("home/bin")).unwrap();
+
+    let config = empty_config();
+    let mut state = State::new(&config, Timestamp::now());
+    state.record_path_entries(strings(&["C:\\gone"]));
+    let fake = Fake::new(Some("C:\\gone;C:\\mine"));
+
+    // An installer adds an entry between planning and applying.
+    let units = plan_and_apply_after(root, &["qc://home/bin"], &fake, &mut state, || {
+        fake.set("C:\\installed;C:\\gone;C:\\mine").unwrap();
+    });
+
+    assert_eq!(
+        units,
+        ["set user Path to `%USERPROFILE%\\bin;C:\\mine` (was `C:\\gone;C:\\mine`)"]
+    );
+    assert_eq!(
+        fake.value().as_deref(),
+        Some("%USERPROFILE%\\bin;C:\\installed;C:\\mine")
+    );
+    assert_eq!(state.path_entries, strings(&["%USERPROFILE%\\bin"]));
+}
+
+#[test]
+fn value_already_as_wanted_by_then_is_only_recorded() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("home/bin")).unwrap();
+
+    let config = empty_config();
+    let mut state = State::new(&config, Timestamp::now());
+    let fake = Fake::new(Some("C:\\mine"));
+
+    plan_and_apply_after(root, &["qc://home/bin"], &fake, &mut state, || {
+        fake.set("%USERPROFILE%\\bin;C:\\mine").unwrap();
+    });
+
+    assert_eq!(fake.value().as_deref(), Some("%USERPROFILE%\\bin;C:\\mine"));
+    assert_eq!(fake.broadcasts.load(Ordering::Relaxed), 0);
+    assert_eq!(state.path_entries, strings(&["%USERPROFILE%\\bin"]));
 }

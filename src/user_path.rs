@@ -50,3 +50,41 @@ pub fn system() -> Option<std::sync::Arc<dyn UserPath>> {
         None
     }
 }
+
+/// The user's `Path` with `wanted` first and then the entries of `current`
+/// which are neither wanted nor `recorded`, or `None` if `current` already has
+/// exactly those entries. Empty entries are ignored.
+pub(crate) fn user_path_value(
+    current: Option<&str>,
+    wanted: &[String],
+    recorded: &[String],
+) -> Option<String> {
+    let current = current
+        .unwrap_or_default()
+        .split(';')
+        .filter(|e| !e.is_empty())
+        .collect::<Vec<_>>();
+
+    let mut new = wanted.iter().map(String::as_str).collect::<Vec<_>>();
+
+    for &entry in &current {
+        let ours = wanted.iter().chain(recorded).any(|e| same_entry(e, entry));
+
+        if !ours {
+            new.push(entry);
+        }
+    }
+
+    if new == current {
+        return None;
+    }
+
+    Some(new.join(";"))
+}
+
+/// Whether two `Path` entries name the same directory, as Windows compares
+/// them: ignoring ASCII case and trailing backslashes.
+pub(crate) fn same_entry(a: &str, b: &str) -> bool {
+    a.trim_end_matches('\\')
+        .eq_ignore_ascii_case(b.trim_end_matches('\\'))
+}
