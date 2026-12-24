@@ -4,7 +4,7 @@ use because::Context as _;
 use clap::{Parser, Subcommand};
 use directories::BaseDirs;
 use fanfare::Scope;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 
 use crate::add_path::Os;
 use crate::error::{Message, Result};
@@ -123,10 +123,10 @@ impl Opts {
         self.plan || self.plan_format.is_some()
     }
 
-    /// Find root directory based on options.
+    /// Find root directory based on options, as an absolute path.
     pub fn root(&self, base_dirs: Option<&BaseDirs>) -> Result<PathBuf> {
         match self.root.as_ref() {
-            Some(root) => Ok(root.to_owned()),
+            Some(root) => absolute(root),
             None => match base_dirs {
                 Some(base_dirs) => Ok(base_dirs.config_dir().join("quickcfg")),
                 None => Err(Message::MissingBaseDirs.into()),
@@ -196,11 +196,55 @@ impl Opts {
     }
 }
 
+/// Make `path` absolute, keeping any symlinks named in it as they are.
+fn absolute(path: &Path) -> Result<PathBuf> {
+    let making = || Message::MakingAbsolute(path.to_owned());
+
+    let path = match path.components().next() {
+        Some(Component::CurDir | Component::ParentDir) => {
+            let cwd = std::env::current_dir().context(Message::CurrentDirectory)?;
+            from_directory(cwd, path)
+        }
+        _ => path.to_owned(),
+    };
+
+    std::path::absolute(path).with_context(making)
+}
+
+/// Join `path` to the current directory `cwd`, applying any leading `.` and
+/// `..`.
+///
+/// A current directory has no symlinks in it, so its parent is the one before
+/// it. Keeping the `..` would make links depend on `cwd` still being there.
+fn from_directory(mut cwd: PathBuf, path: &Path) -> PathBuf {
+    let mut rest = path.components().peekable();
+
+    while let Some(c) = rest.next_if(|c| matches!(c, Component::CurDir | Component::ParentDir)) {
+        if c == Component::ParentDir {
+            cwd.pop();
+        }
+    }
+
+    cwd.extend(rest);
+    cwd
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Action, Opts, Os, PathAction};
+    use super::{Action, Opts, Os, PathAction, from_directory};
     use clap::{CommandFactory, Parser};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn leading_parents_leave_the_current_directory() {
+        let from = |path| from_directory(PathBuf::from("/home/me/work"), Path::new(path));
+
+        assert_eq!(from("../cfg"), Path::new("/home/me/cfg"));
+        assert_eq!(from("./../../cfg"), Path::new("/home/cfg"));
+        assert_eq!(from("./cfg"), Path::new("/home/me/work/cfg"));
+        // Past a named directory it is left, since that might be a symlink.
+        assert_eq!(from("../a/../cfg"), Path::new("/home/me/a/../cfg"));
+    }
 
     #[test]
     fn parse_migrate() {

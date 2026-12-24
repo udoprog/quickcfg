@@ -18,7 +18,8 @@ status 1 if anything fails.
 ## Choosing a configuration
 
 * `--root <dir>`: use `<dir>` as the configuration root instead of the
-  default (see [Getting started](getting-started.md#set-up-a-machine)).
+  default (see [Getting started](getting-started.md#set-up-a-machine)). A
+  relative path is taken from the current directory.
 * `--init <url>`: clone the repository at `<url>` into the configuration root
   and apply it right away. Cannot be combined with `--plan` (to preview before
   the first apply, clone the repository yourself or pass `--root <dir> --plan`).

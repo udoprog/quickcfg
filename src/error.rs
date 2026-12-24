@@ -355,6 +355,8 @@ pub enum Message {
     InitWithPlan,
     #[message("getting the current directory")]
     CurrentDirectory,
+    #[message("making {0} absolute")]
+    MakingAbsolute(PathBuf),
     #[message("constructing the thread pool")]
     ConstructingThreadPool,
     #[message("loading facts")]
