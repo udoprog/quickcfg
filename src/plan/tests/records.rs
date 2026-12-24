@@ -221,3 +221,60 @@ fn a_directory_which_replaced_a_file_is_not_recorded() {
     t.run(COPY, data());
     assert!(t.is_dir(&dst));
 }
+
+/// Like above, for the directory which is copied to itself.
+#[cfg(unix)]
+#[test]
+fn a_directory_copied_to_which_replaced_a_link_is_not_recorded() {
+    // By an absolute path and by one of the user's directories.
+    for (to, dst) in [("dst", "dst"), ("home://dst", "home/dst")] {
+        let t = Fixture::new();
+        let dst = t.root().join(dst);
+        let a = dst.join("a");
+
+        t.write(t.root().join("src/a"), "a\n");
+        t.mkdir(&t.root().join("dots"));
+        t.mkdir(&t.dirs().home);
+        t.run(
+            &format!("[[systems]]\ntype = \"link\"\npath = \"{to}\"\nlink = \"dots\"\n"),
+            data(),
+        );
+
+        t.remove_file(&dst);
+        t.mkdir(&dst);
+        t.run(&COPY.replace("\"dst\"", &format!("\"{to}\"")), data());
+
+        let files = t.files().into_values().map(|r| PathBuf::from(r.path));
+        assert_eq!(files.collect::<Vec<_>>(), std::slice::from_ref(&a));
+
+        t.run("systems = []\n", data());
+        assert!(!t.exists(&a));
+        assert!(t.is_dir(&dst));
+    }
+}
+
+/// The link is still what was written there, and is removed once nothing is
+/// copied through it.
+#[cfg(unix)]
+#[test]
+fn a_link_which_is_copied_through_stays_recorded() {
+    let t = Fixture::new();
+    let dst = t.root().join("dst");
+
+    t.write(t.root().join("src/a"), "a\n");
+    t.mkdir(&t.root().join("disk"));
+    t.run(
+        "[[systems]]\ntype = \"link\"\npath = \"dst\"\nlink = \"disk\"\n",
+        data(),
+    );
+
+    t.run(COPY, data());
+    assert!(t.is_symlink(&dst));
+    assert_eq!(t.read(t.root().join("disk/a")), "a\n");
+
+    let files = t.files();
+    assert_eq!(files[dst.to_str().unwrap()].kind, FileKind::Symlink);
+
+    t.run("systems = []\n", data());
+    assert!(!t.exists(&dst));
+}

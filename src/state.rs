@@ -7,6 +7,7 @@ use fxhash::FxHasher64;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
+use std::path::Path;
 
 #[derive(Deserialize, Serialize, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -61,6 +62,14 @@ pub struct FileRecord {
     /// it.
     pub source: Option<String>,
     pub updated: Timestamp,
+}
+
+impl FileRecord {
+    /// The path without a separator at its end, which the directory a system
+    /// copies to is recorded with. The system follows a symlink there.
+    pub fn path(&self) -> &Path {
+        Path::new(&self.path).components().as_path()
+    }
 }
 
 /// The persisted state, as stored in the database and in `.state.yml`.

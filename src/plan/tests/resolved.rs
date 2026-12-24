@@ -289,6 +289,27 @@ fn removed_through_a_link() {
     assert!(t.files().is_empty());
 }
 
+/// The directory copied to is recorded with a separator at its end, which
+/// makes the system follow a symlink there.
+#[cfg(unix)]
+#[test]
+fn moved_elsewhere_and_linked_is_forgotten() {
+    let t = Fixture::new();
+    let dirs = dirs(&t);
+    let (dst, moved) = (dirs.home.join("dst"), dirs.home.join("moved"));
+
+    t.write(t.root().join("src/a"), "a\n");
+    run(&t, &dirs, &copy("src", "home://dst"));
+    t.fs.rename(&dst, &moved).unwrap();
+    t.symlink("moved", &dst);
+
+    run(&t, &dirs, NONE);
+    assert!(!t.exists(&moved.join("a")));
+    assert!(t.is_symlink(&dst));
+    assert!(t.is_dir(&moved));
+    assert!(t.files().is_empty());
+}
+
 /// Such as by a tool which finds duplicate files.
 #[test]
 fn hard_linked_to_its_source_is_removed() {

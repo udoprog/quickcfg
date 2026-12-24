@@ -49,6 +49,7 @@ pub(super) fn plan(
     let mut dropped = Vec::new();
 
     for (key, file) in files {
+        // As recorded, since its URI is spelled like it.
         let path = Path::new(&file.path);
 
         if kept.contains(path) {
@@ -90,7 +91,7 @@ pub(super) fn plan(
     dirs.sort_by_key(|(_, file, _)| Reverse(Path::new(&file.path).components().count()));
 
     for (key, file, place) in dirs {
-        let path = Path::new(&file.path);
+        let path = file.path();
 
         // Holding something which stays.
         let Some(dependencies) = removed_entries(fs, path, &removed)? else {
@@ -168,7 +169,7 @@ impl<'a> Disk<'a> {
     /// * reached through a symlink which is produced.
     /// * in the configuration root, while the path is not.
     fn to_remove(&self, file: &FileRecord) -> Result<Option<Place>, Error> {
-        let path = Path::new(&file.path);
+        let path = file.path();
 
         let Some(meta) = file_system::try_open_meta(self.fs, path)? else {
             return Ok(None);
