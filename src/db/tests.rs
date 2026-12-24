@@ -414,3 +414,18 @@ fn snapshot_writes_nothing() {
     assert_eq!(fs::read(&path).unwrap(), before);
     assert_eq!(fs::read_to_string(&yml).unwrap(), STATE_YML);
 }
+
+#[test]
+fn snapshot_of_an_empty_file_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("qc.db");
+
+    fs::write(&path, "").unwrap();
+    let db = Db::snapshot(&path).unwrap();
+    assert_eq!(db.load().unwrap(), DiskState::default());
+    db.save(&state()).unwrap();
+    assert_eq!(db.load().unwrap(), state());
+    drop(db);
+
+    assert_eq!(fs::read(&path).unwrap(), b"");
+}
