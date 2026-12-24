@@ -69,10 +69,11 @@ Handlebars templates use default Handlebars behavior: an undefined variable
 renders as empty text, and values are HTML-escaped (so `&` becomes `&amp;`).
 Use triple braces when a value must be written literally: `{{{email}}}`.
 
-Each rendered file receives the same permissions as its source template. It is
-re-rendered when the template changes or when any of the values it uses
-change; see [State and change detection](state.md). `qc --plan` displays the
-rendered output as a diff against the file on disk.
+Each rendered file receives the same permissions as its source template.
+Templates are rendered on every run and written only when the result differs
+from the file on disk; see [State and change detection](state.md). A rendered
+file which was edited by hand is a [conflict](state.md#files-changed-outside-qc).
+`qc --plan` displays the rendered output as a diff against the file on disk.
 
 ## Jinja templates
 
@@ -114,6 +115,3 @@ A few details to keep in mind:
 * **Whitespace:** the newline after a block tag such as `{% for %}` or
   `{% endif %}` is stripped so standalone tag lines don't leave blank lines
   behind, while the file's trailing newline is preserved.
-
-Jinja templates are rendered on every run and written only when the result
-differs from the file on disk; see [State and change detection](state.md).

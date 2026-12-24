@@ -7,9 +7,7 @@
 use crate::{
     Data, Dirs, Facts, FileSystem, Opts, Timestamp, UnitAllocator, environment as e,
     error::{Error, Message},
-    file_system, git,
-    hierarchy::HashTable,
-    os, packages,
+    file_system, git, os, packages,
     stage::{self, Schedule},
     state::{FileKind, FileRecord, State},
     system::{self, System, SystemInput, Systems, Translated, Unchanged},
@@ -353,7 +351,7 @@ impl Plan {
 
     /// Describe what the plan would do, inspecting the filesystem without
     /// changing it.
-    pub fn report(&self, fs: &Filesystem, data: &Data, state: &State<'_>) -> Result<Report, Error> {
+    pub fn report(&self, fs: &Filesystem, state: &State<'_>) -> Result<Report, Error> {
         let mut providers = HashMap::<Dependency, BTreeSet<UnitId>>::new();
 
         for unit in self.units() {
@@ -386,7 +384,7 @@ impl Plan {
                 thread_local: unit.thread_local,
                 depends_on: depends_on.into_iter().collect(),
                 missing,
-                change: describe_change(fs, unit.unit(), data, state)?,
+                change: describe_change(fs, unit.unit())?,
             })
         };
 
@@ -434,7 +432,7 @@ impl Plan {
             summary.insert(Action::Unchanged, unchanged);
         }
 
-        let conflicts = self.check(fs, data, state)?.conflicts;
+        let conflicts = self.check(fs, state)?.conflicts;
 
         Ok(Report {
             systems,
@@ -662,43 +660,13 @@ impl Report {
 }
 
 /// Describe what the given unit does to the filesystem, if anything.
-fn describe_change(
-    fs: &Filesystem,
-    unit: &Unit,
-    data: &Data,
-    state: &State<'_>,
-) -> Result<Option<Change>, Error> {
+fn describe_change(fs: &Filesystem, unit: &Unit) -> Result<Option<Change>, Error> {
     let change = match unit {
         Unit::CopyFile(u) => {
             let (new, new_bytes) = inspect_source(fs, &u.from)?;
             let (old, old_bytes) = inspect(fs, &u.to)?;
             let action = content_action(old.as_ref(), &new);
             let content = content(old_bytes.as_deref(), new_bytes.as_deref());
-            file_change(&u.to, action, old, new, content)
-        }
-        Unit::CopyTemplate(u) => {
-            let (source, _) = inspect_source(fs, &u.from)?;
-            let (old, old_bytes) = inspect(fs, &u.to)?;
-            let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
-
-            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template)) {
-                let mut new = old.clone().unwrap_or_else(|| Meta::new(Kind::File));
-                new.mode = source.mode;
-                return Ok(Some(file_change(&u.to, Action::Touch, old, new, None)));
-            }
-
-            let rendered = unit::CopyTemplate::render(&u.from, &template, &values)?;
-
-            let new = Meta {
-                kind: Kind::File,
-                size: u64::try_from(rendered.len()).ok(),
-                mode: source.mode,
-                link: None,
-                checksum: Some(checksum(&rendered)),
-            };
-
-            let action = content_action(old.as_ref(), &new);
-            let content = content(old_bytes.as_deref(), Some(&rendered));
             file_change(&u.to, action, old, new, content)
         }
         Unit::WriteTemplate(u) => {

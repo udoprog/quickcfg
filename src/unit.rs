@@ -1,11 +1,10 @@
 //! A unit of work. Does a single thing and DOES IT WELL.
 
 use crate::{
-    FileSystem, Timestamp,
+    Timestamp,
     error::{Error, Message},
     file_system::{self, Permissions, Place},
     git::GitSystem,
-    hierarchy::{Data, HashTable, Table},
     http::Http,
     os, packages,
     packages::PackageManager,
@@ -61,11 +60,6 @@ pub struct UnitInput<'a, 's> {
     pub fs: &'a Filesystem,
     /// Primary package manager.
     pub packages: &'a packages::Provider,
-    /// Data loaded from the hierarchy.
-    pub data: &'a Data,
-    /// Read-only state.
-    /// If none, the read state is the mutated state.
-    pub read_state: &'a State<'s>,
     /// Unit-local state that can be mutated.
     pub state: &'a mut State<'s>,
     /// Current timestamp.
@@ -76,24 +70,6 @@ pub struct UnitInput<'a, 's> {
     pub http: &'a dyn Http,
     /// Where warnings are reported.
     pub scope: &'a Scope,
-}
-
-/// What a unit's apply returns: `bool` for one which might leave its file as
-/// it was.
-trait Outcome {
-    fn written(self) -> bool;
-}
-
-impl Outcome for () {
-    fn written(self) -> bool {
-        true
-    }
-}
-
-impl Outcome for bool {
-    fn written(self) -> bool {
-        self
-    }
 }
 
 /// Declare unit enum.
@@ -115,16 +91,15 @@ macro_rules! unit {
                 }
             }
 
-            /// Apply the unit, returning `false` if it left its file as it
-            /// was.
-            pub fn apply(&self, input: UnitInput) -> Result<bool, Error> {
+            /// Apply the unit.
+            pub fn apply(&self, input: UnitInput) -> Result<(), Error> {
                 use self::Unit::*;
 
                 match *self {
                     // do nothing.
-                    System => Ok(true),
+                    System => Ok(()),
                     // do something.
-                    $($name(ref unit) => unit.apply(input).map(Outcome::written),)*
+                    $($name(ref unit) => unit.apply(input),)*
                 }
             }
         }
@@ -144,7 +119,6 @@ macro_rules! unit {
 
 unit![
     CopyFile,
-    CopyTemplate,
     WriteTemplate,
     WriteFile,
     CopyPermissions,
@@ -215,8 +189,6 @@ impl SystemUnit {
         let UnitInput {
             fs,
             packages,
-            data,
-            read_state,
             state,
             now,
             git_system,
@@ -224,11 +196,9 @@ impl SystemUnit {
             scope,
         } = input;
 
-        let written = self.unit.apply(UnitInput {
+        self.unit.apply(UnitInput {
             fs,
             packages,
-            data,
-            read_state,
             state: &mut *state,
             now,
             git_system,
@@ -236,7 +206,7 @@ impl SystemUnit {
             scope,
         })?;
 
-        if let Some((uri, file)) = self.record.as_deref().filter(|_| written) {
+        if let Some((uri, file)) = self.record.as_deref() {
             let path = Path::new(&file.path);
 
             let checksum = checksum(fs, file.kind, path)
@@ -290,7 +260,6 @@ impl Unit {
     pub fn writes(&self) -> Option<(&Path, FileKind, Option<&Path>)> {
         match self {
             Unit::CopyFile(u) => Some((&u.to, FileKind::File, Some(&u.from))),
-            Unit::CopyTemplate(u) => Some((&u.to, FileKind::File, Some(&u.from))),
             Unit::WriteTemplate(u) => Some((&u.to, FileKind::File, Some(&u.from))),
             Unit::WriteFile(u) => Some((&u.to, FileKind::File, None)),
             Unit::Symlink(u) => Some((&u.path, FileKind::Symlink, Some(&u.from))),
@@ -465,154 +434,6 @@ impl CopyFile {
 impl From<CopyFile> for Unit {
     fn from(value: CopyFile) -> Unit {
         Unit::CopyFile(value)
-    }
-}
-
-/// The configuration for a unit to copy a single file.
-#[derive(Debug, Hash)]
-pub struct CopyTemplate {
-    /// The source file.
-    pub from: PathBuf,
-    /// Source file modification time.
-    pub from_modified: SystemTime,
-    /// The destination file.
-    pub to: PathBuf,
-    /// If the destination file exists, we assume that its content is the same.
-    pub to_exists: bool,
-}
-
-impl fmt::Display for CopyTemplate {
-    fn fmt(&self, fmt: &mut fmt::Formatter) -> fmt::Result {
-        write!(
-            fmt,
-            "template file {} -> {}",
-            self.from.display(),
-            self.to.display()
-        )
-    }
-}
-
-impl CopyTemplate {
-    /// Construct the ID for this unit.
-    pub(crate) fn id(&self) -> String {
-        use std::hash::{Hash, Hasher};
-
-        let mut state = fxhash::FxHasher64::default();
-        self.hash(&mut state);
-
-        format!("copy-template/{:x}", state.finish())
-    }
-
-    /// Read the template source and the hierarchy data it asks for.
-    pub(crate) fn load(
-        fs: &Filesystem,
-        from: &Path,
-        data: &Data,
-    ) -> Result<(String, Table), Error> {
-        let content = fs
-            .read_to_string(from)
-            .with_context(|| Message::Reading(from.to_owned()))?;
-
-        let data = data
-            .load_from_spec(&content)
-            .with_context(|| Message::LoadingHierarchy(from.to_owned()))?;
-
-        Ok((content, data))
-    }
-
-    /// Render the template source with the given data.
-    pub(crate) fn render(from: &Path, content: &str, data: &Table) -> Result<Vec<u8>, Error> {
-        use handlebars::{Context, Handlebars, Output, RenderContext, Renderable, Template};
-        use std::io::{Cursor, Write};
-
-        let reg = Handlebars::new();
-
-        let mut out = Vec::<u8>::new();
-
-        let rendering = || Message::RenderingTemplate(from.to_owned());
-
-        let mut tpl = Template::compile(content).with_context(rendering)?;
-        tpl.name = Some(from.display().to_string());
-
-        let context = Context::wraps(data).with_context(rendering)?;
-
-        tpl.render(
-            &reg,
-            &context,
-            &mut RenderContext::new(None),
-            &mut WriteOutput {
-                write: Cursor::new(&mut out),
-            },
-        )
-        .with_context(rendering)?;
-
-        return Ok(out);
-
-        struct WriteOutput<W: Write> {
-            write: W,
-        }
-
-        impl<W: Write> Output for WriteOutput<W> {
-            fn write(&mut self, seg: &str) -> Result<(), io::Error> {
-                self.write.write_all(seg.as_bytes())
-            }
-        }
-    }
-
-    /// Load and render the template at `from`, failing if it cannot be.
-    pub(crate) fn check(fs: &Filesystem, from: &Path, data: &Data) -> Result<(), Error> {
-        let (content, values) = Self::load(fs, from, data)?;
-        Self::render(from, &content, &values)?;
-        Ok(())
-    }
-
-    /// Returns `false` if the template would render the same, and the
-    /// destination is only touched.
-    fn apply(&self, input: UnitInput) -> Result<bool, Error> {
-        let CopyTemplate {
-            ref from,
-            ref from_modified,
-            ref to,
-            to_exists,
-        } = *self;
-
-        let UnitInput {
-            fs,
-            data,
-            read_state,
-            state,
-            ..
-        } = input;
-
-        // Reading the template up front tells us which hierarchy variables it
-        // uses, and so whether rendering can be skipped.
-        let (content, data) = Self::load(fs, from, data)?;
-
-        let id = self.id();
-        let hash = (HashTable(&data), &content);
-
-        if to_exists && read_state.is_hash_fresh(&id, hash) {
-            // Nothing about the template would change, only update the modified time of the file.
-            log::debug!("touching {}", to.display());
-            // permissions might still have drifted, so re-sync them.
-            os::copy_permissions(fs, from, to)?;
-            FileSystem::touch(fs, to, from_modified)?;
-            return Ok(false);
-        }
-
-        let out = Self::render(from, &content, &data)?;
-
-        log::debug!("{} -> {} (template)", from.display(), to.display());
-        file_system::replace_with(fs, to, Permissions::Of(from), &out)?;
-        state.touch_hash(&id, hash)?;
-        FileSystem::touch(fs, to, from_modified)?;
-        Ok(true)
-    }
-}
-
-impl From<CopyTemplate> for Unit {
-    fn from(value: CopyTemplate) -> Unit {
-        Unit::CopyTemplate(value)
     }
 }
 

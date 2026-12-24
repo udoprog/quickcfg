@@ -198,7 +198,7 @@ fn plan_and_apply_after<'a>(
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
     let fs = Real.into();
-    let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator, &data);
+    let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator);
     let git_system = git::setup().unwrap();
     let environment = HashMap::from([("HOME".to_string(), "/home/me".to_string())]);
     let scope = Recorder::new();
@@ -241,8 +241,6 @@ fn plan_and_apply_after<'a>(
         unit.apply(UnitInput {
             fs: &Real.into(),
             packages: &packages,
-            data: &data,
-            read_state: &*state,
             state: &mut local,
             now,
             git_system: &*git_system,

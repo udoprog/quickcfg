@@ -12,12 +12,12 @@ fn apply(t: &Fixture, systems: &str) -> Result<(), String> {
     let mut state = t.db.load().unwrap().into_state(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
 
-    let check = plan.check(&t.fs(), &data, &state).unwrap();
+    let check = plan.check(&t.fs(), &state).unwrap();
     assert!(check.conflicts.is_empty(), "{:?}", check.conflicts);
     check.record(&mut state);
 
     let recorder = Recorder::new();
-    let result = t.execute(plan, &config, &data, &mut state, &recorder);
+    let result = t.execute(plan, &config, &mut state, &recorder);
 
     if let Some(state) = state.serialize() {
         t.db.save(&state).unwrap();

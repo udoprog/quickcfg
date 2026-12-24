@@ -115,6 +115,23 @@ fn schema_is_what_migrations_lead_to() {
 }
 
 #[test]
+fn hashes_of_templates_are_deleted() {
+    let id = "2026-12-24-00-template-hashes";
+    let c = Connection::open_in_memory().unwrap();
+    let before = MIGRATIONS.iter().copied().filter(|(m, _)| *m < id);
+    Migrations::new().run(&c, before).unwrap();
+
+    c.execute(
+        "INSERT INTO hashes (id, hash, updated)
+         VALUES ('copy-template/1f', 1, 1), ('install/dnf', 2, 2)",
+    )
+    .unwrap();
+
+    super::migrate(&c).unwrap();
+    assert_eq!(rows(&c, "SELECT id FROM hashes"), ["install/dnf"]);
+}
+
+#[test]
 fn every_migration_is_listed_in_order() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
     let mut files = fs::read_dir(dir)
@@ -288,7 +305,9 @@ fn forgotten_files_are_deleted() {
 fn state_yml_is_imported_then_removed() {
     let dir = tempfile::tempdir().unwrap();
     let yml = dir.path().join(".state.yml");
-    fs::write(&yml, STATE_YML).unwrap();
+    // Hashes of templates are not imported.
+    let text = format!("{STATE_YML}  copy-template/1f:\n    hash: 1\n    updated: 1700000000004\n");
+    fs::write(&yml, text).unwrap();
 
     let path = dir.path().join("qc.db");
     let db = Db::open(&path).unwrap();

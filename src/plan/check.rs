@@ -3,10 +3,9 @@
 
 use super::{Change, Listed, Plan, describe_change};
 use crate::{
-    Data, UnitId,
+    UnitId,
     error::{Error, Message},
     file_system,
-    hierarchy::HashTable,
     state::{FileKind, FileRecord, State},
     unit::{self, Unit},
 };
@@ -113,7 +112,7 @@ impl Plan {
     ///
     /// A path which was recorded and is still as written, or is already what
     /// would be written, is fine. Otherwise it is a conflict.
-    pub fn check(&self, fs: &Filesystem, data: &Data, state: &State<'_>) -> Result<Check, Error> {
+    pub fn check(&self, fs: &Filesystem, state: &State<'_>) -> Result<Check, Error> {
         let mut check = Check {
             forget: self.forget.clone(),
             ..Check::default()
@@ -125,7 +124,7 @@ impl Plan {
                     continue;
                 }
 
-                let Some(change) = describe_change(fs, unit.unit(), data, state)? else {
+                let Some(change) = describe_change(fs, unit.unit())? else {
                     continue;
                 };
 
@@ -152,7 +151,7 @@ impl Plan {
                 continue;
             };
 
-            let Some(expected) = expected(fs, unit.unit(), data, state)? else {
+            let Some(expected) = expected(fs, unit.unit())? else {
                 continue;
             };
 
@@ -171,7 +170,7 @@ impl Plan {
                 None => Reason::Untracked,
             };
 
-            let Some(change) = describe_change(fs, unit.unit(), data, state)? else {
+            let Some(change) = describe_change(fs, unit.unit())? else {
                 continue;
             };
 
@@ -411,28 +410,13 @@ fn on_disk(fs: &Filesystem, path: &Path) -> Result<Option<Disk>, Error> {
 
 /// The checksum of what a unit writes, or `None` if it leaves the contents as
 /// they are.
-fn expected(
-    fs: &Filesystem,
-    unit: &Unit,
-    data: &Data,
-    state: &State<'_>,
-) -> Result<Option<String>, Error> {
+fn expected(fs: &Filesystem, unit: &Unit) -> Result<Option<String>, Error> {
     let checksum = match unit {
         Unit::CopyFile(u) => {
             let content = fs
                 .read(&u.from)
                 .with_context(|| Message::Reading(u.from.clone()))?;
             unit::sha256(&content)
-        }
-        Unit::CopyTemplate(u) => {
-            let (template, values) = unit::CopyTemplate::load(fs, &u.from, data)?;
-
-            // Only touched, see `CopyTemplate::apply`.
-            if u.to_exists && state.is_hash_fresh(&u.id(), (HashTable(&values), &template)) {
-                return Ok(None);
-            }
-
-            unit::sha256(&unit::CopyTemplate::render(&u.from, &template, &values)?)
         }
         Unit::WriteTemplate(u) => unit::sha256(&u.content),
         Unit::WriteFile(u) => unit::sha256(&u.content),

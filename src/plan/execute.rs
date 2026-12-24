@@ -7,7 +7,6 @@ use terrarium::Filesystem;
 
 use crate::error::{Error, Message};
 use crate::git::GitSystem;
-use crate::hierarchy::Data;
 use crate::http::Http;
 use crate::packages;
 use crate::stage;
@@ -24,7 +23,6 @@ pub struct Execute<'a, 's> {
     pub pool: &'a rayon::ThreadPool,
     pub config: &'a Config,
     pub now: Timestamp,
-    pub data: &'a Data,
     pub packages: &'a packages::Provider,
     /// The state, which every unit adds to once it has run.
     pub state: &'a mut State<'s>,
@@ -53,7 +51,6 @@ impl Plan {
             pool,
             config,
             now,
-            data,
             packages,
             state,
             db,
@@ -106,15 +103,13 @@ impl Plan {
                 }
             }
 
-            let apply = |unit: &SystemUnit, read_state: &State<'s>| {
+            let apply = |unit: &SystemUnit| {
                 let mut s = State::new(config, now);
 
                 let result = run(scope, &group, unit, |scope| {
                     unit.apply(UnitInput {
                         fs,
-                        data,
                         packages,
-                        read_state,
                         state: &mut s,
                         now,
                         git_system,
@@ -130,20 +125,18 @@ impl Plan {
                 let mut results = Vec::with_capacity(ready.len());
 
                 for unit in ready {
-                    let (ok, s) = apply(&unit, state);
+                    let (ok, s) = apply(&unit);
                     store(db, state, s)?;
                     results.push((ok, unit));
                 }
 
                 results
             } else {
-                let read_state = &*state;
-
                 let results = pool.install(|| {
                     ready
                         .into_par_iter()
                         .map(|unit| {
-                            let (ok, s) = apply(&unit, read_state);
+                            let (ok, s) = apply(&unit);
                             (ok, unit, s)
                         })
                         .collect::<Vec<_>>()

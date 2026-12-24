@@ -4,7 +4,6 @@ use because::Context as _;
 use serde::Deserialize;
 use std::env;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,63 +21,6 @@ const HEADER: &str = "quickcfg:";
 
 /// What may end the comment around a header.
 const COMMENT_ENDS: [&str; 5] = ["*/", "--}}", "-->", "#}", "%>"];
-
-/// Hashes a table of hierarchy data, which `toml` does not implement `Hash`
-/// for.
-#[derive(Clone, Copy)]
-pub(crate) struct HashTable<'a>(pub(crate) &'a Table);
-
-impl Hash for HashTable<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        hash_table(self.0, state);
-    }
-}
-
-fn hash_table<H: Hasher>(table: &Table, state: &mut H) {
-    state.write_usize(table.len());
-
-    for (key, value) in table {
-        key.hash(state);
-        hash_value(value, state);
-    }
-}
-
-fn hash_value<H: Hasher>(value: &Value, state: &mut H) {
-    match value {
-        Value::String(s) => {
-            state.write_u8(0);
-            s.hash(state);
-        }
-        Value::Integer(n) => {
-            state.write_u8(1);
-            n.hash(state);
-        }
-        Value::Float(f) => {
-            state.write_u8(2);
-            f.to_bits().hash(state);
-        }
-        Value::Boolean(b) => {
-            state.write_u8(3);
-            b.hash(state);
-        }
-        Value::Datetime(d) => {
-            state.write_u8(4);
-            d.to_string().hash(state);
-        }
-        Value::Array(values) => {
-            state.write_u8(5);
-            state.write_usize(values.len());
-
-            for value in values {
-                hash_value(value, state);
-            }
-        }
-        Value::Table(table) => {
-            state.write_u8(6);
-            hash_table(table, state);
-        }
-    }
-}
 
 /// Wrapper for hierarchy data.
 pub struct Data {

@@ -29,6 +29,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "2026-12-17-00-path-entries",
         include_str!("../migrations/2026-12-17-00-path-entries.sql"),
     ),
+    (
+        "2026-12-24-00-template-hashes",
+        include_str!("../migrations/2026-12-24-00-template-hashes.sql"),
+    ),
 ];
 
 fn migrate(c: &Connection) -> Result<(), sqll::Error> {
@@ -102,11 +106,16 @@ impl Db {
     /// Import the `.state.yml` at `path` in one transaction, then remove it
     /// unless `keep`.
     pub fn import(&self, path: &Path, keep: bool) -> Result<Legacy> {
-        let state = match DiskState::load(path) {
+        let mut state = match DiskState::load(path) {
             Ok(Some(state)) => state,
             Ok(None) => return Ok(Legacy::Missing),
             Err(error) => return Ok(Legacy::Invalid(error)),
         };
+
+        // Of Handlebars templates, which a migration deletes from a database.
+        state
+            .hashes
+            .retain(|id, _| !id.starts_with("copy-template/"));
 
         self.save(&state)?;
 

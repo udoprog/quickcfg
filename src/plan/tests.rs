@@ -146,7 +146,7 @@ impl Fixture {
         let config = empty_config();
         let state = State::new(&config, Timestamp::now());
         let plan = self.build(args, systems, &data, &state)?;
-        let report = plan.report(&self.fs(), &data, &state).unwrap();
+        let report = plan.report(&self.fs(), &state).unwrap();
         Ok(Planned { plan, report })
     }
 
@@ -160,7 +160,7 @@ impl Fixture {
             .into_state(&config, Timestamp::now());
         let data = Data::new(None, []);
         let plan = self.build(args, systems, &data, &state).unwrap();
-        let report = plan.report(&self.fs(), &data, &state).unwrap();
+        let report = plan.report(&self.fs(), &state).unwrap();
         Planned { plan, report }
     }
 
@@ -188,7 +188,7 @@ impl Fixture {
         let packages = <packages::Provider as Default>::default();
         let allocator = UnitAllocator::default();
         let fs = self.fs();
-        let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator, data);
+        let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator);
         let git_system = git::setup().unwrap();
         let systems = toml::from_str::<Configured>(systems).unwrap().systems;
 
@@ -256,7 +256,7 @@ impl Fixture {
         let plan = self.build_in(dirs, args, systems, &data, &state)?;
         assert!(plan.schedule.unscheduled.is_empty());
 
-        let check = plan.check(&self.fs(), &data, &state).unwrap();
+        let check = plan.check(&self.fs(), &state).unwrap();
         let recorder = Recorder::new();
         let result = check.guard(args.contains(&"--force"), &recorder);
         let out = printed(&recorder.end());
@@ -266,7 +266,7 @@ impl Fixture {
         }
 
         check.record(&mut state);
-        self.execute(plan, &config, &data, &mut state, &Recorder::new())
+        self.execute(plan, &config, &mut state, &Recorder::new())
             .unwrap();
 
         if let Some(state) = state.serialize() {
@@ -281,7 +281,6 @@ impl Fixture {
         &self,
         plan: Plan,
         config: &Config,
-        data: &Data,
         state: &mut State<'_>,
         scope: &Scope,
     ) -> Result<(), Error> {
@@ -299,7 +298,6 @@ impl Fixture {
             pool: &pool,
             config,
             now,
-            data,
             packages: &packages,
             state,
             db: &self.db,
@@ -499,7 +497,7 @@ fn templates_checked_when_fresh() {
     let t = Fixture::new();
     let root = t.root();
 
-    // The destination is as new as the template, so it would not be rendered.
+    // Rendered even though the destination is as new as the template.
     t.write(root.join(native("src/t.txt")), "{{#if true}}broken\n");
     t.write(root.join(native("dst/t.txt")), "broken\n");
     t.sync_mtime(
@@ -851,20 +849,52 @@ templates = "jinja"
     assert_eq!(jinja.source.as_deref(), Some("jinja/t.txt"));
     assert_eq!(jinja.system_index, 1);
     assert_eq!(jinja.system_type, "copy-dir");
+}
 
-    // An edit to a rendered template is only touched while the template
-    // renders the same, so what was written stays recorded.
-    let path = Path::new(&hbs.path);
+/// What a Handlebars template renders is compared, whatever the modification
+/// times are.
+#[test]
+fn handlebars_templates_are_compared_by_what_they_render() {
+    let t = Fixture::new();
+    let root = t.root();
+    let from = root.join(native("hbs/t.txt"));
+
+    t.write(&from, "# quickcfg: name\nhi {{name}}\n");
+    t.mkdir(&root.join(native("home/.config")));
+
+    let systems = r#"
+[[systems]]
+type = "copy-dir"
+from = "hbs"
+to = "qc://config/hbs"
+templates = "handlebars"
+"#;
+    t.run(systems, hierarchy("name = \"you\"\n"));
+    let recorded = t.files()["qc://config/hbs/t.txt"].clone();
+    let path = Path::new(&recorded.path);
+
+    // Neither a value it does not use nor a modification time matters.
     t.age(path);
-    t.run(systems, hierarchy("name = \"you\"\n"));
-    let hbs = t.files()["qc://config/hbs/t.txt"].clone();
-    assert_eq!(hbs.checksum, sha256("# quickcfg: name\nhi you\n"));
+    let modified = t.modified(path);
+    t.run(systems, hierarchy("name = \"you\"\nother = \"new\"\n"));
+    assert_eq!(t.modified(path), modified);
 
-    t.write(&hbs.path, "edited\n");
-    t.age(Path::new(&hbs.path));
-    t.run(systems, hierarchy("name = \"you\"\n"));
-    assert_eq!(t.read(&hbs.path), "edited\n");
-    assert_eq!(t.files()["qc://config/hbs/t.txt"], hbs);
+    // An edit is a conflict at once, even with the time of the template.
+    t.write(path, "edited\n");
+    t.sync_mtime(&from, path);
+    let error = t
+        .try_run(&[], systems, hierarchy("name = \"you\"\n"))
+        .unwrap_err();
+    assert!(error.contains("-edited"), "{error}");
+    assert_eq!(t.read(path), "edited\n");
+
+    t.try_run(&["--force"], systems, hierarchy("name = \"you\"\n"))
+        .unwrap();
+    assert_eq!(t.read(path), "# quickcfg: name\nhi you\n");
+
+    // A value it uses is rendered again.
+    t.run(systems, hierarchy("name = \"me\"\n"));
+    assert_eq!(t.read(path), "# quickcfg: name\nhi me\n");
 }
 
 #[cfg(unix)]
@@ -1616,9 +1646,7 @@ fn units_are_tasks() {
     t.write(dst.join("sub"), "in the way\n");
 
     let recorder = Recorder::new();
-    let error = t
-        .execute(plan, &config, &data, &mut state, &recorder)
-        .unwrap_err();
+    let error = t.execute(plan, &config, &mut state, &recorder).unwrap_err();
     assert_eq!(error.to_string(), "failed to run all units");
 
     let described = recorder.end();
@@ -1674,9 +1702,7 @@ fn failed_write_is_reported_and_keeps_the_source() {
     let _ = t.fs.fail(1, usize::MAX);
 
     let recorder = Recorder::new();
-    let error = t
-        .execute(plan, &config, &data, &mut state, &recorder)
-        .unwrap_err();
+    let error = t.execute(plan, &config, &mut state, &recorder).unwrap_err();
     assert_eq!(error.to_string(), "failed to run all units");
 
     let described = recorder.end();
@@ -1726,9 +1752,7 @@ fn unreadable_source_is_reported_and_not_copied() {
         t.fs.fail_reads(0, usize::MAX, io::ErrorKind::PermissionDenied);
 
     let recorder = Recorder::new();
-    let error = t
-        .execute(plan, &config, &data, &mut state, &recorder)
-        .unwrap_err();
+    let error = t.execute(plan, &config, &mut state, &recorder).unwrap_err();
     assert_eq!(error.to_string(), "failed to run all units");
 
     let described = recorder.end();

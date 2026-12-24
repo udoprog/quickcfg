@@ -129,7 +129,7 @@ fn the_state_is_stored_after_each_stage() {
 
     // The directory is created, and the file in it is not.
     let _ = t.fs.fail(1, usize::MAX);
-    t.execute(plan, &config, &data(), &mut state, &Recorder::new())
+    t.execute(plan, &config, &mut state, &Recorder::new())
         .unwrap_err();
     assert!(t.fs.fail(0, 0));
 

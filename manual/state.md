@@ -21,10 +21,8 @@ each kind of thing `qc` remembers:
   repository, and `git-applied` has the same time once it has been applied.
 * `once`: the ids of [`download-and-run`](systems.md#download-and-run)
   systems that have already run.
-* `hashes`: checksums of what was last applied, along with timestamps—one per
-  rendered Handlebars [template](templating.md) and one per
-  [`install`](systems.md#install) system (by id) covering the package list it
-  installed.
+* `hashes`: for each [`install`](systems.md#install) system (by id), a checksum
+  of the package list it last installed, and when it did.
 * `files`: every file, symlink and directory `qc` has written with
   [`copy-dir`](systems.md#copy-dir) (templates included),
   [`link-dir`](systems.md#link-dir), [`link`](systems.md#link) and
@@ -76,17 +74,9 @@ parsed, `qc` reports the error and asks whether to remove it
   make this decision, which keeps runs cheap. Only a destination modified after
   its row was last updated is read, to correct a checksum which is out of date. If only permissions differ, only
   permissions are updated.
-* **Handlebars templates** (`templates = true` or `templates = "handlebars"`):
-  compared against the newer of the template's modification time and the
-  newest hierarchy file's modification time, so editing any hierarchy file
-  triggers a check. When re-checked, `qc` compares the template and its
-  referenced values against the checksum in `hashes`. If the checksum still
-  matches, only timestamps and permissions are synced—which is why a manual
-  edit to a rendered file isn't overwritten until the template or its values
-  change.
-* **Jinja templates** (`templates = "jinja"`): rendered on every run and written
-  when the output differs from the destination file's contents; otherwise only
-  permissions are synced. Neither timestamps nor `hashes` are used.
+* **[Templates](templating.md)**: rendered on every run and written when the
+  output differs from the destination file's contents; otherwise only
+  permissions are synced. Modification times are not used.
 * **Directories**: created when missing.
 * **Symlinks** ([`link`](systems.md#link), [`link-dir`](systems.md#link-dir),
   and symlinks inside `copy-dir`): created when missing and left alone when
@@ -196,9 +186,9 @@ into your configuration (`qc edit <path>` opens its source), or run
 `qc --force` to overwrite or remove it: the diffs are still printed. `qc --plan` marks
 conflicts with `!` (see [Conflicts](plan.md#conflicts)).
 
-A file that is not rewritten is not checked. A Handlebars template whose
-template and values are unchanged is only touched, so an edit to its output
-stays until they change, and is a conflict then.
+A file that is not rewritten is not checked, such as a plain copy which was
+edited but has the modification time of its source. What a template renders is
+compared on every run, so an edit to a rendered file is a conflict at once.
 
 To see whether what is recorded still matches what is on disk, run
 [`qc verify`](cli.md#verifying).

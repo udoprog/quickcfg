@@ -3,7 +3,7 @@
 use crate::error::{Error, Message};
 use crate::facts::Facts;
 use crate::git::{Git, GitSystem};
-use crate::hierarchy::{self, Data};
+use crate::hierarchy;
 use crate::http::Http;
 use crate::opts::PlanFormat;
 use crate::plan::{Execute, Plan, PlanInput};
@@ -176,7 +176,7 @@ fn apply_config(apply: &Apply<'_>, config: &Config, state: &mut State<'_>) -> Re
     let packages = (apply.packages)(scope, &facts)?;
 
     let allocator = UnitAllocator::default();
-    let mut file_system = FileSystem::new(fs, &root.join(".state"), &allocator, &data);
+    let mut file_system = FileSystem::new(fs, &root.join(".state"), &allocator);
 
     if global_excludes {
         file_system = file_system.with_global_excludes();
@@ -214,10 +214,10 @@ fn apply_config(apply: &Apply<'_>, config: &Config, state: &mut State<'_>) -> Re
     }
 
     if opts.dry_run() {
-        return print_plan(scope, fs, &plan, opts, &data, state);
+        return print_plan(scope, fs, &plan, opts, state);
     }
 
-    let check = plan.check(fs, &data, state)?;
+    let check = plan.check(fs, state)?;
 
     check.guard(opts.force, scope)?;
 
@@ -228,7 +228,6 @@ fn apply_config(apply: &Apply<'_>, config: &Config, state: &mut State<'_>) -> Re
         pool: &pool,
         config,
         now,
-        data: &data,
         packages: &packages,
         state,
         db,
@@ -254,10 +253,9 @@ fn print_plan(
     fs: &Filesystem,
     plan: &Plan,
     opts: &Opts,
-    data: &Data,
     state: &State<'_>,
 ) -> Result<(), Error> {
-    let report = plan.report(fs, data, state)?;
+    let report = plan.report(fs, state)?;
 
     match opts.plan_format.unwrap_or_default() {
         PlanFormat::Text => report.print(scope),

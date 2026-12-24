@@ -238,8 +238,8 @@ fn expected(
 
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let mut file_system = FileSystem::new(verify.fs, &root.join(".state"), &allocator, &data)
-        .ignoring_modified_times();
+    let mut file_system =
+        FileSystem::new(verify.fs, &root.join(".state"), &allocator).ignoring_modified_times();
 
     if verify.global_excludes {
         file_system = file_system.with_global_excludes();
@@ -288,11 +288,6 @@ fn expected(
                     .fs
                     .read(&u.from)
                     .with_context(|| Message::Reading(u.from.clone()))?;
-                (&u.to, content)
-            }
-            Unit::CopyTemplate(u) => {
-                let (template, values) = unit::CopyTemplate::load(verify.fs, &u.from, &data)?;
-                let content = unit::CopyTemplate::render(&u.from, &template, &values)?;
                 (&u.to, content)
             }
             Unit::WriteTemplate(u) => (&u.to, u.content.clone()),

@@ -3,8 +3,8 @@ use crate::{
     error::{Error, Message},
     state::FileKind,
     system::SystemInput,
-    template::{Template, jinja},
-    unit::{CopyTemplate, SystemUnit},
+    template::{Template, handlebars, jinja},
+    unit::SystemUnit,
 };
 use because::Context as _;
 use serde::{Deserialize, Deserializer, de};
@@ -143,39 +143,40 @@ impl CopyDir {
             }
 
             if source_type == Kind::File {
-                let unit = match self.templates {
+                let read = || {
+                    file_system
+                        .fs()
+                        .read_to_string(from_path)
+                        .with_context(|| Message::Reading(from_path.to_owned()))
+                };
+
+                let content = match self.templates {
                     Templates::None => {
-                        file_system.copy_file(from_path, &from, &to_path, to.as_ref(), false)?
+                        match file_system.copy_file(from_path, &from, &to_path, to.as_ref())? {
+                            Some(unit) => units.push(unit),
+                            None => input.record_same_time(&to_path, from_path)?,
+                        }
+
+                        continue;
                     }
-                    Templates::Handlebars => {
-                        // Checked even when it would not be rendered, so a broken
-                        // template fails the plan.
-                        CopyTemplate::check(file_system.fs(), from_path, data)?;
-                        file_system.copy_file(from_path, &from, &to_path, to.as_ref(), true)?
-                    }
+                    Templates::Handlebars => handlebars::render(from_path, &read()?, data)?,
                     Templates::Jinja => {
-                        let source = file_system
-                            .fs()
-                            .read_to_string(from_path)
-                            .with_context(|| Message::Reading(from_path.to_owned()))?;
                         let name = from_path.display().to_string();
-                        let content = jinja::render(&name, &source, data, environment)
-                            .with_context(|| Message::RenderingTemplate(from_path.to_owned()))?;
-                        file_system.write_template(
-                            from_path,
-                            &from,
-                            &to_path,
-                            to.as_ref(),
-                            content.into_bytes(),
-                        )?
+
+                        jinja::render(&name, &read()?, data, environment)
+                            .with_context(|| Message::RenderingTemplate(from_path.to_owned()))?
+                            .into_bytes()
                     }
                 };
 
-                match unit {
+                match file_system.write_template(
+                    from_path,
+                    &from,
+                    &to_path,
+                    to.as_ref(),
+                    content,
+                )? {
                     Some(unit) => units.push(unit),
-                    None if self.templates != Templates::Jinja => {
-                        input.record_same_time(&to_path, from_path)?
-                    }
                     None => input.record_unchanged(&to_path, FileKind::File, Some(from_path))?,
                 }
 

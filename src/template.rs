@@ -8,6 +8,7 @@ use serde::de;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) mod handlebars;
 pub(crate) mod jinja;
 
 /// A loaded template string.

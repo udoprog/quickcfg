@@ -329,8 +329,7 @@ fn replaced_after_planning_is_kept() {
     t.symlink("src", &dst);
 
     let recorder = Recorder::new();
-    t.execute(plan, &config, &data(), &mut state, &recorder)
-        .unwrap();
+    t.execute(plan, &config, &mut state, &recorder).unwrap();
 
     assert_eq!(t.read(root.join("src/a")), "a\n");
     assert_eq!(t.read(root.join("src/sub/b")), "b\n");

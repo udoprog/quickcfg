@@ -23,7 +23,7 @@ fn run(t: &Fixture, systems: &str) -> Result<Vec<String>, String> {
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
     let recorder = Recorder::new();
-    let result = t.execute(plan, &config, &data, &mut state, &recorder);
+    let result = t.execute(plan, &config, &mut state, &recorder);
     let once = state.once.into_keys().collect::<Vec<_>>();
 
     if result.is_err() {

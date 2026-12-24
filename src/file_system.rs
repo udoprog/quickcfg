@@ -1,11 +1,10 @@
 //! Thread-safe utilities for creating files and directories.
 
 use crate::error::{Error, Message};
-use crate::hierarchy::Data;
 use crate::os;
 use crate::unit::{
-    CopyFile, CopyPermissions, CopyTemplate, CreateDir, Dependency, Symlink, SystemUnit,
-    UnitAllocator, WriteFile, WriteTemplate,
+    CopyFile, CopyPermissions, CreateDir, Dependency, Symlink, SystemUnit, UnitAllocator,
+    WriteFile, WriteTemplate,
 };
 use crate::walk;
 use because::Context as _;
@@ -30,7 +29,6 @@ pub struct FileSystem<'a> {
     fs: &'a Filesystem,
     state_dir: PathBuf,
     allocator: &'a UnitAllocator,
-    data: &'a Data,
     /// Plan every file as out of date, whatever its modification time.
     ignore_modified: bool,
     global_excludes: Gitignore,
@@ -60,13 +58,11 @@ impl<'a> FileSystem<'a> {
         fs: &'a Filesystem,
         state_dir: &Path,
         allocator: &'a UnitAllocator,
-        data: &'a Data,
     ) -> FileSystem<'a> {
         FileSystem {
             fs,
             state_dir: state_dir.to_owned(),
             allocator,
-            data,
             ignore_modified: false,
             global_excludes: Gitignore::empty(),
             inner: Mutex::new(FileSystemInner::default()),
@@ -254,29 +250,19 @@ impl<'a> FileSystem<'a> {
         from_meta: &Metadata,
         to: &Path,
         to_meta: Option<&Metadata>,
-        template: bool,
     ) -> Result<Option<SystemUnit>, Error> {
-        let from_modified = match self.should_copy_file(from_meta, to, to_meta, template)? {
+        let from_modified = match self.should_copy_file(from_meta, to, to_meta)? {
             Some(modified) => modified,
             // The contents are up to date, but the permissions might still have drifted.
             None => return self.copy_permissions(from, from_meta, to, to_meta),
         };
 
-        let mut unit = if template {
-            self.allocator.unit(CopyTemplate {
-                from: from.to_owned(),
-                from_modified,
-                to: to.to_owned(),
-                to_exists: to_meta.is_some(),
-            })
-        } else {
-            self.allocator.unit(CopyFile {
-                from: from.to_owned(),
-                from_modified,
-                to: to.to_owned(),
-                to_exists: to_meta.is_some(),
-            })
-        };
+        let mut unit = self.allocator.unit(CopyFile {
+            from: from.to_owned(),
+            from_modified,
+            to: to.to_owned(),
+            to_exists: to_meta.is_some(),
+        });
 
         if let Some(parent) = to.parent()
             && !self.is_dir(parent)
@@ -580,7 +566,6 @@ impl<'a> FileSystem<'a> {
         from: &Metadata,
         to: &Path,
         to_meta: Option<&Metadata>,
-        template: bool,
     ) -> Result<Option<SystemTime>, Error> {
         let from_modified = from
             .modified()
@@ -599,18 +584,8 @@ impl<'a> FileSystem<'a> {
             .modified()
             .with_context(|| Message::ComparingModified(to.to_owned()))?;
 
-        let modified = if template {
-            // use the modification time of the hierarchy if modified more recently.
-            match self.data.last_modified.as_ref() {
-                Some(data_modified) if from_modified < *data_modified => data_modified,
-                _ => &from_modified,
-            }
-        } else {
-            &from_modified
-        };
-
-        if self.ignore_modified || *modified != to_modified {
-            return Ok(Some(*modified));
+        if self.ignore_modified || from_modified != to_modified {
+            return Ok(Some(from_modified));
         }
 
         Ok(None)
