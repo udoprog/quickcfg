@@ -133,9 +133,9 @@ fn the_state_is_stored_after_each_stage() {
         .unwrap_err();
     assert!(t.fs.fail(0, 0));
 
-    // Compared as paths, since the directory copied to ends in a separator.
-    let files = t.files().into_values().map(|r| PathBuf::from(r.path));
-    assert_eq!(files.collect::<Vec<_>>(), [t.root().join("dst")]);
+    let dst = t.root().join("dst");
+    let files = t.files().into_values().map(|r| r.path);
+    assert_eq!(files.collect::<Vec<_>>(), [dst.to_str().unwrap()]);
 }
 
 /// Only the permissions are planned then, but what the file has is recorded.
@@ -251,6 +251,81 @@ fn a_directory_copied_to_which_replaced_a_link_is_not_recorded() {
         assert!(!t.exists(&a));
         assert!(t.is_dir(&dst));
     }
+}
+
+/// A path has one record, whatever is written there and however it is spelled.
+#[cfg(unix)]
+#[test]
+fn what_replaced_a_deleted_link_or_directory_has_its_record() {
+    for (to, dst) in [("dst", "dst"), ("home://dst", "home/dst")] {
+        let copy = COPY.replace("\"dst\"", &format!("\"{to}\""));
+        let link = format!("[[systems]]\ntype = \"link\"\npath = \"{to}\"\nlink = \"dots\"\n");
+
+        let setup = || {
+            let t = Fixture::new();
+            t.write(t.root().join("src/a"), "a\n");
+            t.mkdir(&t.root().join("dots"));
+            t.mkdir(&t.dirs().home);
+            t
+        };
+
+        let recorded = |t: &Fixture| {
+            let files = t.files().into_values().map(|r| (r.path, r.kind));
+            files.collect::<Vec<_>>()
+        };
+
+        let t = setup();
+        let dst = t.root().join(dst);
+        let path = dst.to_str().unwrap().to_owned();
+
+        t.run(&link, data());
+        t.remove_file(&dst);
+        t.run(&copy, data());
+        let expected = [
+            (path.clone(), FileKind::Directory),
+            (format!("{path}/a"), FileKind::File),
+        ];
+        assert_eq!(recorded(&t), expected);
+        t.run(&copy, data());
+        assert_eq!(recorded(&t), expected);
+
+        t.run("systems = []\n", data());
+        assert!(!t.exists(&dst));
+        assert!(t.files().is_empty());
+
+        // The other way around.
+        let t = setup();
+        t.run(&copy, data());
+        t.remove_dir_all(&dst);
+        t.run(&link, data());
+        assert_eq!(recorded(&t), [(path, FileKind::Symlink)]);
+
+        t.run("systems = []\n", data());
+        assert!(!t.exists(&dst));
+        assert!(t.is_dir(&t.root().join("dots")));
+        assert!(t.files().is_empty());
+    }
+}
+
+/// As an older version records the directory it copies to.
+#[cfg(unix)]
+#[test]
+fn a_record_which_ends_in_a_separator_is_forgotten() {
+    let t = Fixture::new();
+    let a = t.root().join("dst/a");
+    t.write(t.root().join("src/a"), "a\n");
+    t.run(COPY, data());
+    let files = t.files();
+
+    let mut stored = t.db.load().unwrap();
+    let mut dir = files[t.root().join("dst").to_str().unwrap()].clone();
+    dir.path.push('/');
+    stored.files.insert(dir.path.clone(), dir);
+    t.db.save(&stored).unwrap();
+
+    t.run(COPY, data());
+    assert_eq!(t.files(), files);
+    assert_eq!(t.read(&a), "a\n");
 }
 
 /// The link is still what was written there, and is removed once nothing is

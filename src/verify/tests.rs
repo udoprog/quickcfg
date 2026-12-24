@@ -19,6 +19,16 @@ impl Fixture {
     fn new(templates: &str) -> Self {
         let fs = Memory::new();
         let root = fs.current_dir().unwrap().join("qc");
+
+        let config = format!(
+            "hierarchy = []\n\n[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\n\
+             to = \"qc://home\"\ntemplates = {templates}\n"
+        );
+
+        Self::with_config(fs, root, &config)
+    }
+
+    fn with_config(fs: Memory, root: PathBuf, config: &str) -> Self {
         fs.create_dir_all(&root).unwrap();
         let f = Self {
             fs,
@@ -26,12 +36,7 @@ impl Fixture {
             db: Db::memory(),
         };
 
-        let config = format!(
-            "hierarchy = []\n\n[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\n\
-             to = \"qc://home\"\ntemplates = {templates}\n"
-        );
-
-        f.write("quickcfg.toml", &config);
+        f.write("quickcfg.toml", config);
         f
     }
 
@@ -204,6 +209,26 @@ fn changed_templates_are_rendered() {
         assert!(out.contains("what src/a renders now"), "{templates}: {out}");
         assert!(!out.contains("does not know"), "{templates}: {out}");
     }
+}
+
+#[test]
+fn files_of_from_db_entries_are_rendered() {
+    // The hierarchy is only read from disk.
+    let dir = tempfile::tempdir().unwrap();
+    let data = "[[copies]]\nfrom = \"src\"\nto = \"home://\"\ntemplates = \"jinja\"\n";
+    std::fs::write(dir.path().join("data.toml"), data).unwrap();
+
+    let config = "hierarchy = [\"data.toml\"]\n\n[[systems]]\ntype = \"from-db\"\n\
+                  system = \"copy-dir\"\nkey = \"copies\"\n";
+    let f = Fixture::with_config(Memory::new(), dir.path().to_owned(), config);
+    f.write("src/a", "{{ 'rendered' }}\n");
+    let a = f.write("home/a", "edited\n");
+    f.record(&a, FileKind::File, "rendered\n");
+
+    let out = f.problems(1);
+    assert!(out.contains("+rendered"), "{out}");
+    assert!(out.contains("what src/a renders now"), "{out}");
+    assert!(!out.contains("does not know"), "{out}");
 }
 
 #[test]

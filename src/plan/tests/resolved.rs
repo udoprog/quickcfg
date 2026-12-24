@@ -289,8 +289,7 @@ fn removed_through_a_link() {
     assert!(t.files().is_empty());
 }
 
-/// The directory copied to is recorded with a separator at its end, which
-/// makes the system follow a symlink there.
+/// The symlink is not what was written, nor is the directory it leads to.
 #[cfg(unix)]
 #[test]
 fn moved_elsewhere_and_linked_is_forgotten() {

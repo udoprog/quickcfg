@@ -323,7 +323,7 @@ pub struct Remove {
 
 impl Remove {
     pub fn path(&self) -> &Path {
-        self.file.path()
+        Path::new(&self.file.path)
     }
 
     fn apply(&self, input: UnitInput) -> Result<(), Error> {

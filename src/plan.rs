@@ -466,6 +466,8 @@ fn record<E>(
 where
     E: e::Environment,
 {
+    let path = without_separator(path);
+
     let (Some(uri), Some(text)) = (uri(path, input.dirs), path.to_str()) else {
         input.scope.warning(format_args!(
             "not recording a path which is not UTF-8: {}",
@@ -495,8 +497,19 @@ where
     Some((uri, file))
 }
 
+/// A path as it is recorded.
+///
+/// The directory a system copies to can end in a separator, which makes the OS
+/// follow a symlink there, and would tell its record from that of a file or
+/// symlink at the same path.
+fn without_separator(path: &Path) -> &Path {
+    path.components().as_path()
+}
+
 /// The URI a path is recorded under.
 fn uri(path: &Path, dirs: Option<&Dirs>) -> Option<String> {
+    let path = without_separator(path);
+
     match dirs {
         Some(dirs) => dirs.uri(path),
         None => path.to_str().map(str::to_owned),

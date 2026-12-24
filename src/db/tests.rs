@@ -132,6 +132,44 @@ fn hashes_of_templates_are_deleted() {
 }
 
 #[test]
+fn separators_at_the_end_are_removed() {
+    let id = "2026-12-24-01-trailing-separators";
+    let c = Connection::open_in_memory().unwrap();
+    let before = MIGRATIONS.iter().copied().filter(|(m, _)| *m < id);
+    Migrations::new().run(&c, before).unwrap();
+
+    c.execute(
+        r"INSERT INTO files (uri, path, kind, system_index, system_type, updated) VALUES
+         ('/a/', '/a/', 'directory', 0, 'copy-dir', 1),
+         ('/a/file', '/a/file', 'file', 0, 'copy-dir', 1),
+         ('/newer-dir', '/newer-dir', 'symlink', 0, 'link', 1),
+         ('/newer-dir/', '/newer-dir/', 'directory', 0, 'copy-dir', 2),
+         ('/newer-link', '/newer-link', 'symlink', 0, 'link', 2),
+         ('/newer-link/', '/newer-link/', 'directory', 0, 'copy-dir', 1),
+         ('/unknown', '/unknown', 'symlink', 0, 'link', 1),
+         ('/unknown/', '/unknown/', 'directory', 0, 'copy-dir', 1),
+         ('/name\', '/name\', 'directory', 0, 'copy-dir', 1),
+         ('C:\b\', 'C:\b\', 'directory', 0, 'copy-dir', 1),
+         ('qc://home/c', '/h/c/', 'directory', 0, 'copy-dir', 1)",
+    )
+    .unwrap();
+
+    super::migrate(&c).unwrap();
+
+    let sql = "SELECT concat_ws(' ', uri, path, kind) FROM files ORDER BY uri";
+    let expected = [
+        "/a /a directory",
+        "/a/file /a/file file",
+        "/name\\ /name\\ directory",
+        "/newer-dir /newer-dir directory",
+        "/newer-link /newer-link symlink",
+        "C:\\b C:\\b directory",
+        "qc://home/c /h/c directory",
+    ];
+    assert_eq!(rows(&c, sql), expected);
+}
+
+#[test]
 fn every_migration_is_listed_in_order() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/migrations");
     let mut files = fs::read_dir(dir)

@@ -1306,8 +1306,7 @@ fn shared_directory_stays_with_its_system() {
     let one = copy_into_dst("one");
     let two = copy_into_dst("two");
     t.run(&two, Data::new([]));
-    // The root of a copy is recorded with a trailing separator.
-    let dst = root.join("dst").join("");
+    let dst = root.join("dst");
     let uri = dst.to_str().unwrap();
 
     // Inserting a system which shares the directory renumbers its owner.

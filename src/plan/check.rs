@@ -162,7 +162,7 @@ impl Plan {
             let recorded = unit
                 .record
                 .as_deref()
-                .and_then(|(uri, file)| state.files.get(uri).filter(|r| r.path() == file.path()));
+                .and_then(|(uri, file)| state.files.get(uri).filter(|r| r.path == file.path));
 
             let reason = match recorded {
                 Some(r) if disk.kind == Some(r.kind) && disk.checksum == r.checksum => continue,
@@ -198,11 +198,11 @@ impl Plan {
             // written, and the directory is not ours to remove.
             if let Some(first) = files.first()
                 && first.kind == FileKind::Directory
-                && let Some((uri, r)) = recorded_at(state, uri)
-                && r.path() == first.path()
+                && let Some(r) = state.files.get(uri)
+                && r.path == first.path
                 && r.kind != FileKind::Directory
             {
-                let disk = on_disk(fs, r.path())?;
+                let disk = on_disk(fs, Path::new(&r.path))?;
 
                 if disk.is_some_and(|d| d.kind == Some(FileKind::Directory)) {
                     check.forget.push((uri.to_owned(), r.path.clone()));
@@ -263,13 +263,6 @@ impl Plan {
     }
 }
 
-/// The record under `uri`, with its own URI. That of a directory a system
-/// copies to can end in a separator, unlike that of a file or symlink there.
-fn recorded_at<'a>(state: &'a State<'_>, uri: &str) -> Option<(&'a String, &'a FileRecord)> {
-    let find = |uri: &str| state.files.get_key_value(uri);
-    find(uri).or_else(|| find(uri.trim_end_matches(std::path::is_separator)))
-}
-
 /// The record of a directory, as if listed by the system which wrote `file`.
 fn listed_by(dir: &FileRecord, file: &FileRecord) -> FileRecord {
     let same_system = dir.system_id == file.system_id && dir.system_type == file.system_type;
@@ -301,7 +294,7 @@ fn adopt(
         return Ok(None);
     };
 
-    let recorded = state.files.get(uri).filter(|r| r.path() == first.path());
+    let recorded = state.files.get(uri).filter(|r| r.path == first.path);
     let owned = recorded.and_then(|r| files.iter().find(|f| same_owner(r, f)));
 
     let file = match (recorded, owned) {

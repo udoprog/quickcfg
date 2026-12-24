@@ -33,6 +33,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "2026-12-24-00-template-hashes",
         include_str!("../migrations/2026-12-24-00-template-hashes.sql"),
     ),
+    (
+        "2026-12-24-01-trailing-separators",
+        include_str!("../migrations/2026-12-24-01-trailing-separators.sql"),
+    ),
 ];
 
 fn migrate(c: &Connection) -> Result<(), sqll::Error> {
