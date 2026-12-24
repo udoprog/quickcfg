@@ -197,6 +197,10 @@ impl Opts {
 }
 
 /// Make `path` absolute, keeping any symlinks named in it as they are.
+#[allow(
+    clippy::disallowed_methods,
+    reason = "a filesystem can not make a path absolute without looking it up"
+)]
 fn absolute(path: &Path) -> Result<PathBuf> {
     let making = || Message::MakingAbsolute(path.to_owned());
 

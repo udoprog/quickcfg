@@ -56,6 +56,7 @@ impl WinGet {
     ///
     /// They are exported to a file, since `winget list` prints a translated
     /// table which cuts long identifiers.
+    #[allow(clippy::disallowed_methods, reason = "the file is shared with winget")]
     pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
         let dir = tempfile::tempdir().context(Message::ReadingExport)?;
         let path = dir.path().join("packages.json");

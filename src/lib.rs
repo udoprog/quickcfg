@@ -116,6 +116,15 @@
 //! [system]: https://udoprog.github.io/quickcfg/#/manual/systems
 //! [command line]: https://udoprog.github.io/quickcfg/#/manual/cli
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        clippy::disallowed_types,
+        reason = "tests may use the disk"
+    )
+)]
+
 pub mod add_path;
 pub mod apply;
 mod command;

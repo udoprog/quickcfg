@@ -11,7 +11,9 @@ use quickcfg::{
 };
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use terrarium::{DirBuilder, Filesystem, Real};
+#[allow(clippy::disallowed_types, reason = "handed to everything else")]
+use terrarium::Real;
+use terrarium::{DirBuilder, Filesystem};
 
 fn main() -> ExitCode {
     let opts = Opts::parse();

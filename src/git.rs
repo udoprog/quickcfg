@@ -8,6 +8,10 @@ use relative_path::{RelativePath, RelativePathBuf};
 use std::fmt;
 use std::path::Path;
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "gitoxide opens the repository itself"
+)]
 #[path = "git/gix.rs"]
 mod system;
 
@@ -147,6 +151,10 @@ fn rebase(path: &Path, upstream: &Upstream) -> Result<Rebase> {
     Ok(Rebase::Conflict(conflicts))
 }
 
+#[allow(
+    clippy::disallowed_methods,
+    reason = "the repository is shared with git"
+)]
 fn rebasing(path: &Path) -> Result<bool> {
     for name in ["rebase-merge", "rebase-apply"] {
         let mut command = command(path);

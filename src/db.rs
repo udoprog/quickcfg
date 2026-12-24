@@ -79,6 +79,10 @@ impl Db {
 
     /// A copy in memory of the database at `path`, or an empty one if there is
     /// none. Nothing done to it is written back.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "SQLite opens the database itself"
+    )]
     pub fn snapshot(path: &Path) -> Result<Self> {
         let reading = || Message::ReadingDatabase(path.to_owned());
         let c = Connection::open_in_memory().with_context(reading)?;
