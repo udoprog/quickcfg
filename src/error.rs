@@ -94,6 +94,8 @@ pub enum Message {
     ReadingDirectory(PathBuf),
     #[message("writing {0}")]
     Writing(PathBuf),
+    #[message("another run is writing {0} at the same time")]
+    WrittenByAnother(PathBuf),
     #[message("copying {from} to {to}")]
     Copying { from: PathBuf, to: PathBuf },
     #[message("parsing {0} as YAML")]

@@ -5,8 +5,8 @@ use crate::unit::AddMode;
 use because::Context as _;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
-use terrarium::unix::MetadataExt as _;
-use terrarium::{Filesystem, Metadata};
+use terrarium::unix::{MetadataExt as _, OpenOptionsExt as _};
+use terrarium::{Filesystem, Metadata, OpenOptions};
 
 /// Convert into an executable path.
 pub fn exe_path(path: &Path) -> Cow<'_, Path> {
@@ -47,6 +47,11 @@ pub fn permissions_differ(from: &Metadata, to: &Metadata) -> bool {
 /// The permission bits of the given metadata.
 pub fn mode(meta: &Metadata) -> Option<u32> {
     Some(meta.mode())
+}
+
+/// Let only the owner open the file which is created.
+pub fn only_for_owner(options: &mut OpenOptions) {
+    options.mode(0o600);
 }
 
 /// Copy the permissions of `from` onto `to`.

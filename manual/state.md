@@ -102,6 +102,31 @@ If a path already exists as the wrong kind of entry (for example, a directory
 where a file should go, or a regular file where a symlink should go), `qc`
 reports an error rather than deleting it.
 
+## How files are written
+
+`qc` writes a new file beside the one it replaces, named `.qc-<hash>.tmp`, and
+moves it into place once it is complete. If the disk is full or `qc` is killed,
+what was there stays as it was; a temporary file left behind is replaced the
+next time the same file is written. Until it is complete, only you can read a
+file whose permissions are copied from its source. A symlink is replaced in the
+same way.
+
+Since the result is a new file:
+
+* **Contents, permissions and, for files which are copied as they are, the
+  modification time** are those of the source. The files of the
+  [`path`](systems.md#path) system, which have no source, keep the permissions
+  they have.
+* **Hard links** to the old file keep the old contents.
+* **The owner** is the user who runs `qc`, even if the old file belonged to
+  someone else. Its group is what a new file in that directory gets.
+* **Extended attributes**, access control lists among them, are those of a new
+  file. Any set on the old one are gone.
+
+You need to be allowed to create files in the directory, not only to write to
+the file. A file which is only readable, such as one copied from a source with
+mode 444, is replaced like any other.
+
 ## Removing what is no longer written
 
 A row in `files` whose path no system writes any more is undone at the

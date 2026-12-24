@@ -589,27 +589,65 @@ pub(crate) fn is_file(fs: &Filesystem, path: &Path) -> bool {
     fs.metadata(path).is_ok_and(|m| m.kind() == Kind::File)
 }
 
+/// What gives a file written by [`replace`] its permissions.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Permissions<'a> {
+    /// The file it replaces, or the defaults if there is none.
+    Keep,
+    /// The given file.
+    Of(&'a Path),
+}
+
 /// Put a new file at `path`, replacing any there, once `fill` has written all
 /// of it. If anything fails, what is at `path` stays as it was.
 ///
 /// It is written to a temporary file beside `path`, whose name only depends on
 /// that of `path`, so that one left by a run which was killed is replaced by
-/// the next.
+/// the next. Another run which is still writing it is not told apart from
+/// that, and fails once it finds its file gone, rather than moving what it did
+/// not write into place.
+///
+/// Where the permissions are those of another file, nobody else can open the
+/// temporary file until it has them.
 pub(crate) fn replace(
     fs: &Filesystem,
     path: &Path,
+    permissions: Permissions<'_>,
     fill: impl FnOnce(&mut File) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let like = match permissions {
+        Permissions::Keep => is_file(fs, path).then_some(path),
+        Permissions::Of(from) => Some(from),
+    };
+
     let temporary = temporary_path(path);
 
-    match fs.remove_file(&temporary) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => {
-            return Err(e).with_context(|| Message::Removing(temporary));
-        }
-        _ => {}
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+
+    if like.is_some() {
+        os::only_for_owner(&mut options);
     }
 
-    let result = write_temporary(fs, &temporary, fill).and_then(|()| {
+    let mut file = create_temporary(fs, &temporary, || fs.open_with(&temporary, &options))
+        .with_context(|| Message::Creating(temporary.clone()))?;
+
+    let result = fill(&mut file).and_then(|()| match like {
+        Some(like) => os::copy_permissions(fs, like, &temporary),
+        None => Ok(()),
+    });
+
+    // While it is open, since nothing else can have its id until then.
+    let ours = is_at(fs, &file, &temporary)?;
+
+    // Windows does not move or remove an open file.
+    drop(file);
+
+    if !ours {
+        return Err(Message::WrittenByAnother(path.to_owned()).into());
+    }
+
+    let result = result.and_then(|()| {
         fs.rename(&temporary, path)
             .with_context(|| Message::Writing(path.to_owned()))
     });
@@ -622,21 +660,71 @@ pub(crate) fn replace(
     result
 }
 
-/// Write a new file at `path`, closing it before returning, since Windows does
-/// not move or remove an open one.
-fn write_temporary(
+/// Put a new file with the given contents at `path`, see [`replace`].
+pub(crate) fn replace_with(
     fs: &Filesystem,
     path: &Path,
-    fill: impl FnOnce(&mut File) -> Result<(), Error>,
+    permissions: Permissions<'_>,
+    contents: &[u8],
 ) -> Result<(), Error> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
+    use std::io::Write as _;
 
-    let mut file = fs
-        .open_with(path, &options)
-        .with_context(|| Message::Creating(path.to_owned()))?;
+    replace(fs, path, permissions, |file| {
+        file.write_all(contents)
+            .with_context(|| Message::Writing(path.to_owned()))
+    })
+}
 
-    fill(&mut file)
+/// Point the symlink at `path` to `link`, without a moment where there is
+/// none.
+pub(crate) fn replace_link(fs: &Filesystem, path: &Path, link: &Path) -> io::Result<()> {
+    let temporary = temporary_path(path);
+    create_temporary(fs, &temporary, || fs.symlink(link, &temporary))?;
+
+    // Windows does not replace a symlink to a directory.
+    let removed = if cfg!(windows) {
+        fs.remove_file(path)
+    } else {
+        Ok(())
+    };
+
+    let result = removed.and_then(|()| fs.rename(&temporary, path));
+
+    if result.is_err() {
+        let _ = fs.remove_file(&temporary);
+    }
+
+    result
+}
+
+/// Call `create`, removing what is at the path it creates if that is taken.
+fn create_temporary<T>(
+    fs: &Filesystem,
+    path: &Path,
+    create: impl Fn() -> io::Result<T>,
+) -> io::Result<T> {
+    match create() {
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+        result => return result,
+    }
+
+    match fs.remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+
+    create()
+}
+
+/// Whether `file` is what is at `path`.
+fn is_at(fs: &Filesystem, file: &File, path: &Path) -> Result<bool, Error> {
+    let reading = || Message::ReadingMetadata(path.to_owned());
+
+    let Some(there) = try_open_meta(fs, path)? else {
+        return Ok(false);
+    };
+
+    Ok(file.metadata().with_context(reading)?.id() == there.id())
 }
 
 /// The name is hashed to not go over the length limit when that of `path` is
@@ -654,20 +742,7 @@ pub(crate) fn temporary_path(path: &Path) -> PathBuf {
 pub(crate) fn write(fs: &Filesystem, path: &Path, contents: &[u8]) -> io::Result<()> {
     use std::io::Write as _;
 
-    fs.open_with(path, &write_options())?.write_all(contents)
-}
-
-/// Copy the contents of `from` to `to`, replacing what a file there has, like
-/// [`std::fs::copy`] without the permissions.
-pub(crate) fn copy(fs: &Filesystem, from: &Path, to: &Path) -> io::Result<()> {
-    let mut from = fs.open(from)?;
-    let mut to = fs.open_with(to, &write_options())?;
-    io::copy(&mut from, &mut to)?;
-    Ok(())
-}
-
-fn write_options() -> OpenOptions {
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    options
+    fs.open_with(path, &options)?.write_all(contents)
 }

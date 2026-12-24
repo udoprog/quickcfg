@@ -1589,6 +1589,7 @@ mod from_db;
 mod removals;
 mod requires;
 mod resolved;
+mod writes;
 
 #[test]
 fn units_are_tasks() {

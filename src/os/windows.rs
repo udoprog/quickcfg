@@ -5,7 +5,7 @@ use crate::unit::AddMode;
 use std::borrow::Cow;
 use std::env::consts;
 use std::path::Path;
-use terrarium::{Filesystem, Metadata};
+use terrarium::{Filesystem, Metadata, OpenOptions};
 
 /// Convert into an executable path.
 pub fn exe_path<P>(path: &P) -> Cow<'_, Path>
@@ -56,6 +56,11 @@ pub fn permissions_differ(_: &Metadata, _: &Metadata) -> bool {
 pub fn mode(_: &Metadata) -> Option<u32> {
     None
 }
+
+/// Let only the owner open the file which is created.
+///
+/// NB: a new file has the permissions of the directory it is in.
+pub fn only_for_owner(_: &mut OpenOptions) {}
 
 /// Copy the permissions of `from` onto `to`.
 ///

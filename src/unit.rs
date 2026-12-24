@@ -3,7 +3,7 @@
 use crate::{
     FileSystem, Timestamp,
     error::{Error, Message},
-    file_system::{self, Place},
+    file_system::{self, Permissions, Place},
     git::GitSystem,
     hierarchy::{Data, HashTable, Table},
     http::Http,
@@ -444,13 +444,21 @@ impl CopyFile {
         } = *self;
 
         log::debug!("{} -> {}", from.display(), to.display());
-        file_system::copy(input.fs, from, to).with_context(|| Message::Copying {
+
+        let copying = || Message::Copying {
             from: from.clone(),
             to: to.clone(),
-        })?;
-        os::copy_permissions(input.fs, from, to)?;
-        // make sure timestamp is in sync.
-        FileSystem::touch(input.fs, to, from_modified)
+        };
+
+        let mut source = input.fs.open(from).with_context(copying)?;
+
+        file_system::replace(input.fs, to, Permissions::Of(from), |file| {
+            io::copy(&mut source, file).with_context(copying)?;
+
+            // make sure timestamp is in sync.
+            file.set_modified(*from_modified)
+                .with_context(|| Message::UpdatingTimestamps(to.clone()))
+        })
     }
 }
 
@@ -595,8 +603,7 @@ impl CopyTemplate {
         let out = Self::render(from, &content, &data)?;
 
         log::debug!("{} -> {} (template)", from.display(), to.display());
-        file_system::write(fs, to, &out).with_context(|| Message::Writing(to.clone()))?;
-        os::copy_permissions(fs, from, to)?;
+        file_system::replace_with(fs, to, Permissions::Of(from), &out)?;
         state.touch_hash(&id, hash)?;
         FileSystem::touch(fs, to, from_modified)?;
         Ok(true)
@@ -638,9 +645,12 @@ impl WriteTemplate {
             self.from.display(),
             self.to.display()
         );
-        file_system::write(input.fs, &self.to, &self.content)
-            .with_context(|| Message::Writing(self.to.clone()))?;
-        os::copy_permissions(input.fs, &self.from, &self.to)
+        file_system::replace_with(
+            input.fs,
+            &self.to,
+            Permissions::Of(&self.from),
+            &self.content,
+        )
     }
 }
 
@@ -668,8 +678,7 @@ impl fmt::Display for WriteFile {
 impl WriteFile {
     fn apply(&self, input: UnitInput) -> Result<(), Error> {
         log::debug!("write {}", self.to.display());
-        file_system::write(input.fs, &self.to, &self.content)
-            .with_context(|| Message::Writing(self.to.clone()))
+        file_system::replace_with(input.fs, &self.to, Permissions::Keep, &self.content)
     }
 }
 
@@ -722,7 +731,7 @@ impl From<CopyPermissions> for Unit {
 pub struct Symlink {
     /// What the link stands for: the copied symlink or the file linked to.
     pub from: PathBuf,
-    /// `true` if the destination file needs to be removed.
+    /// `true` if there is a symlink to replace.
     pub remove: bool,
     /// destination file to create.
     pub path: PathBuf,
@@ -750,25 +759,18 @@ impl Symlink {
             ..
         } = *self;
 
-        if remove {
+        let result = if remove {
             log::debug!("re-linking {} to {}", path.display(), link.display());
-            input
-                .fs
-                .remove_file(path)
-                .with_context(|| Message::Removing(path.clone()))?;
+            file_system::replace_link(input.fs, path, link)
         } else {
             log::debug!("linking {} to {}", path.display(), link.display());
-        }
+            input.fs.symlink(link, path)
+        };
 
-        input
-            .fs
-            .symlink(link, path)
-            .with_context(|| Message::Linking {
-                path: path.clone(),
-                link: link.clone(),
-            })?;
-
-        Ok(())
+        result.with_context(|| Message::Linking {
+            path: path.clone(),
+            link: link.clone(),
+        })
     }
 }
 
@@ -868,7 +870,7 @@ impl Download {
                 .with_context(downloading);
         }
 
-        file_system::replace(fs, path, |file| {
+        file_system::replace(fs, path, Permissions::Keep, |file| {
             io::copy(&mut response.body, file).with_context(downloading)?;
 
             // A file which is there counts as complete from now on, so it has
