@@ -254,3 +254,31 @@ fn moved_directory() {
     );
     assert_eq!(recorded.len(), 2);
 }
+
+/// What the system which failed would have written is not known.
+#[test]
+fn nothing_is_removed_when_a_system_fails() {
+    let t = Fixture::new();
+    setup(&t);
+
+    let missing = "[[systems]]\ntype = \"from-db\"\nsystem = \"link\"\nkey = \"links\"\n";
+    let fails = DOTS.replace("\"dst\"", "\"qc://missing/dst\"");
+    assert_ne!(fails, DOTS);
+
+    let config = empty_config();
+    let state = t.db.load().unwrap().into_state(&config, Timestamp::now());
+
+    // Neither one which can't be planned, nor one whose entries can't be read.
+    for (systems, data) in [
+        (fails.as_str(), Data::new([])),
+        (missing, hierarchy("[[links]]\npath = \"a\"\n")),
+    ] {
+        let (plan, errors) = t
+            .build_failing(&t.dirs(), &[], systems, &data, &state)
+            .unwrap();
+
+        assert_eq!(errors.len(), 1);
+        assert_eq!(plan.units().count(), 0);
+        assert!(plan.forget.is_empty());
+    }
+}

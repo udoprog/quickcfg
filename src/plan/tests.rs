@@ -182,6 +182,23 @@ impl Fixture {
         data: &Data,
         state: &State<'_>,
     ) -> Result<Plan, String> {
+        let (plan, errors) = self.build_failing(dirs, args, systems, data, state)?;
+
+        match errors.first() {
+            Some(e) => Err(format!("{}: {:#}", e.system, e.error)),
+            None => Ok(plan),
+        }
+    }
+
+    /// Plan, returning the systems which failed beside the plan of the rest.
+    fn build_failing(
+        &self,
+        dirs: &Dirs,
+        args: &[&str],
+        systems: &str,
+        data: &Data,
+        state: &State<'_>,
+    ) -> Result<(Plan, Vec<SystemError>), String> {
         let root = self.root();
         let opts = Opts::try_parse_from(["qc"].iter().chain(args)).unwrap();
         let facts = Facts::new([]);
@@ -215,17 +232,10 @@ impl Fixture {
             },
         );
 
-        let (plan, errors) = match result {
-            Ok(result) => result,
-            Err(error) => return Err(format!("{error:#}\n{}", reported(&recorder.end()))),
-        };
-
-        if let Some(e) = errors.first() {
-            return Err(format!("{}: {:#}", e.system, e.error));
-        }
+        let result = result.map_err(|error| format!("{error:#}\n{}", reported(&recorder.end())))?;
 
         file_system.validate().unwrap();
-        Ok(plan)
+        Ok(result)
     }
 
     /// Plan and run every unit stage by stage, with the state stored in the

@@ -278,3 +278,27 @@ fn a_link_which_is_copied_through_stays_recorded() {
     t.run("systems = []\n", data());
     assert!(!t.exists(&dst));
 }
+
+/// Someone replaces a file while the plan which found it up to date is checked.
+#[test]
+fn what_replaced_a_file_after_planning_is_not_recorded() {
+    let t = Fixture::new();
+    let (src, dst) = (
+        t.root().join(native("src/a")),
+        t.root().join(native("dst/a")),
+    );
+
+    t.write(&src, "a\n");
+    t.write(&dst, "a\n");
+    t.sync_mtime(&src, &dst);
+
+    let config = empty_config();
+    let state = State::new(&config, Timestamp::now());
+    let plan = t.build(&[], COPY, &data(), &state).unwrap();
+    let adopted = plan.check(&t.fs(), &state).unwrap().adopt;
+    assert_eq!(adopted.len(), 1);
+
+    t.remove_file(&dst);
+    t.mkdir(&dst);
+    assert!(plan.check(&t.fs(), &state).unwrap().adopt.is_empty());
+}

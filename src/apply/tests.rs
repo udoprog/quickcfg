@@ -453,6 +453,19 @@ fn a_missing_configuration_removes_nothing() {
 }
 
 #[test]
+fn a_system_which_fails_removes_nothing() {
+    let f = Fixture::new(HOME);
+    f.ok(&[]);
+
+    f.write("quickcfg.toml", &HOME.replace("qc://home", "qc://missing"));
+
+    for args in [&[][..], &["--plan"], &["--force"]] {
+        f.fails(args);
+        assert_eq!(f.user(), ["a", "b"], "{args:?}");
+    }
+}
+
+#[test]
 fn a_failed_check_applies_what_is_there() {
     for fail in [Fail::Open, Fail::Fetch] {
         let f = Fixture::new(HOME);
