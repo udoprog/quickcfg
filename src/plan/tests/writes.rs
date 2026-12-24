@@ -2,6 +2,7 @@
 //! failed.
 
 use super::*;
+#[cfg(unix)]
 use std::sync::Arc;
 
 /// Run `systems` without any conflicts, storing the state even if a unit
@@ -64,7 +65,7 @@ fn failed_write_keeps_the_destination() {
 
         assert!(error.contains("no storage space"), "{error}");
         assert_eq!(t.read(&dst), "one\n");
-        assert_eq!(names(&t, &t.root().join("dst")), [dst.clone()]);
+        assert_eq!(names(&t, &t.root().join("dst")), std::slice::from_ref(&dst));
 
         // Nor does it look changed by someone else.
         apply(&t, COPY).unwrap();

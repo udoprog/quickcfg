@@ -494,8 +494,8 @@ paths = []
             ("c", vec![Dependency::Direct(id)]),
         ]);
 
-        let resolved = Dependency::Transitive(&b).resolve(&systems);
-        let resolved = resolved.into_iter().collect::<Vec<_>>();
+        let dependency = Dependency::Transitive(&b);
+        let resolved = dependency.resolve(&systems).into_iter().collect::<Vec<_>>();
         assert_eq!(resolved, [unit::Dependency::Unit(id)]);
     }
 

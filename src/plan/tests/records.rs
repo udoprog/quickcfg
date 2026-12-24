@@ -133,8 +133,9 @@ fn the_state_is_stored_after_each_stage() {
         .unwrap_err();
     assert!(t.fs.fail(0, 0));
 
-    let paths = t.files().into_values().map(|r| r.path).collect::<Vec<_>>();
-    assert_eq!(paths, [t.root().join("dst").to_str().unwrap()]);
+    // Compared as paths, since the directory copied to ends in a separator.
+    let files = t.files().into_values().map(|r| PathBuf::from(r.path));
+    assert_eq!(files.collect::<Vec<_>>(), [t.root().join("dst")]);
 }
 
 /// Only the permissions are planned then, but what the file has is recorded.
