@@ -69,13 +69,14 @@ pub struct PlannedSystem {
     pub requires: Vec<String>,
     /// Managed paths which are already up to date.
     pub unchanged: Vec<PathBuf>,
-    /// What to record for the unchanged paths and existing directories.
+    /// What to record for the unchanged paths, existing directories and files
+    /// of which only the permissions change.
     records: Vec<Listed>,
     /// Managed directories which already exist.
     directories: Vec<PathBuf>,
 }
 
-/// An unchanged path or existing directory a system manages.
+/// An existing path a system manages, of which it does not write the contents.
 struct Listed {
     uri: String,
     /// What to record for it. Its checksum is filled in then.
@@ -192,6 +193,7 @@ impl Plan {
                 kind,
                 from,
                 by_time,
+                permissions,
             } in unchanged
             {
                 claims.push(overlap::Claim {
@@ -214,7 +216,7 @@ impl Plan {
 
                 if kind == FileKind::Directory {
                     entry.directories.push(path);
-                } else {
+                } else if !permissions {
                     entry.unchanged.push(path);
                 }
             }

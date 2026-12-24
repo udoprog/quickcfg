@@ -7,6 +7,7 @@ use crate::{
     packages,
     plan::SystemError,
     state::{FileKind, State},
+    unit::Unit,
 };
 use fanfare::Scope;
 use serde::Deserialize;
@@ -322,6 +323,8 @@ pub struct Unchanged {
     /// Whether it was only found to have the modification time of `from`,
     /// without comparing the contents.
     pub by_time: bool,
+    /// Whether a unit still changes its permissions, but not its contents.
+    pub permissions: bool,
 }
 
 impl<E> SystemInput<'_, '_, E>
@@ -340,17 +343,34 @@ where
             kind,
             from: from.map(Path::to_owned),
             by_time: false,
+            permissions: false,
         })
     }
 
-    /// Record a file which has the modification time of the one it is copied
-    /// from, and so is taken as up to date.
-    pub fn record_same_time(&self, path: &Path, from: &Path) -> Result<(), Error> {
+    /// Record a file which is copied or rendered from another, unless `unit`
+    /// writes its contents.
+    ///
+    /// With `by_time` it is taken as up to date for having the modification
+    /// time of `from`.
+    pub fn record_file(
+        &self,
+        path: &Path,
+        from: &Path,
+        by_time: bool,
+        unit: Option<&SystemUnit>,
+    ) -> Result<(), Error> {
+        let permissions = match unit.map(SystemUnit::unit) {
+            None => false,
+            Some(Unit::CopyPermissions(..)) => true,
+            Some(..) => return Ok(()),
+        };
+
         self.push_unchanged(Unchanged {
             path: path.to_owned(),
             kind: FileKind::File,
             from: Some(from.to_owned()),
-            by_time: true,
+            by_time,
+            permissions,
         })
     }
 

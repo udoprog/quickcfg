@@ -136,3 +136,87 @@ fn the_state_is_stored_after_each_stage() {
     let paths = t.files().into_values().map(|r| r.path).collect::<Vec<_>>();
     assert_eq!(paths, [t.root().join("dst").to_str().unwrap()]);
 }
+
+/// Only the permissions are planned then, but what the file has is recorded.
+#[cfg(unix)]
+#[test]
+fn an_edit_taken_into_a_template_with_another_mode_is_recorded() {
+    let t = Fixture::new();
+    let (src, dst) = (
+        t.root().join(native("src/a")),
+        t.root().join(native("dst/a")),
+    );
+    let systems = format!("{COPY}templates = \"jinja\"\n");
+
+    t.write(&src, "{{ \"one\" }}");
+    t.run(&systems, data());
+
+    t.write(&dst, "two");
+    t.write(&src, "{{ \"two\" }}");
+    t.fs.set_mode(&src, 0o600).unwrap();
+    t.fs.set_mode(&dst, 0o644).unwrap();
+
+    let p = t.plan_with(&["--plan"], &systems);
+    assert_eq!(p.change(&dst).action, Action::Permissions);
+    assert!(p.report.systems[0].unchanged.is_empty());
+
+    t.run(&systems, data());
+    assert_eq!(recorded(&t, &dst), sha256("two"));
+
+    // So the next change is not a conflict.
+    t.write(&src, "{{ \"three\" }}");
+    t.run(&systems, data());
+    assert_eq!(t.read(&dst), "three");
+}
+
+/// A plain copy is only known to have the time of its source, so an edit which
+/// has that is still not recorded when the mode differs.
+#[cfg(unix)]
+#[test]
+fn an_edit_with_the_time_of_the_source_and_another_mode_is_not_recorded() {
+    let t = Fixture::new();
+    let (src, dst) = (
+        t.root().join(native("src/a")),
+        t.root().join(native("dst/a")),
+    );
+
+    t.write(&src, "one\n");
+    t.run(COPY, data());
+    let before = t.files();
+
+    t.write(&dst, "mine\n");
+    touch_later(&t, &src);
+    t.sync_mtime(&src, &dst);
+    t.fs.set_mode(&src, 0o600).unwrap();
+    t.fs.set_mode(&dst, 0o644).unwrap();
+    t.run(COPY, data());
+    assert_eq!(t.files(), before);
+}
+
+/// A file which was written is replaced with a directory, both by hand and in
+/// the configuration.
+#[test]
+fn a_directory_which_replaced_a_file_is_not_recorded() {
+    let t = Fixture::new();
+    let (src, dst) = (
+        t.root().join(native("src/a")),
+        t.root().join(native("dst/a")),
+    );
+
+    t.write(t.root().join(native("src/b")), "b\n");
+    t.write(&src, "a\n");
+    t.run(COPY, data());
+
+    for path in [&src, &dst] {
+        t.remove_file(path);
+        t.mkdir(path);
+    }
+
+    t.run(COPY, data());
+    assert!(!t.files().contains_key(dst.to_str().unwrap()));
+
+    // Nor is it removed once it is no longer listed.
+    t.remove_dir_all(&src);
+    t.run(COPY, data());
+    assert!(t.is_dir(&dst));
+}

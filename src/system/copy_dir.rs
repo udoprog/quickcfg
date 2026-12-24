@@ -152,11 +152,10 @@ impl CopyDir {
 
                 let content = match self.templates {
                     Templates::None => {
-                        match file_system.copy_file(from_path, &from, &to_path, to.as_ref())? {
-                            Some(unit) => units.push(unit),
-                            None => input.record_same_time(&to_path, from_path)?,
-                        }
-
+                        let unit =
+                            file_system.copy_file(from_path, &from, &to_path, to.as_ref())?;
+                        input.record_file(&to_path, from_path, true, unit.as_ref())?;
+                        units.extend(unit);
                         continue;
                     }
                     Templates::Handlebars => handlebars::render(from_path, &read()?, data)?,
@@ -169,17 +168,11 @@ impl CopyDir {
                     }
                 };
 
-                match file_system.write_template(
-                    from_path,
-                    &from,
-                    &to_path,
-                    to.as_ref(),
-                    content,
-                )? {
-                    Some(unit) => units.push(unit),
-                    None => input.record_unchanged(&to_path, FileKind::File, Some(from_path))?,
-                }
+                let unit =
+                    file_system.write_template(from_path, &from, &to_path, to.as_ref(), content)?;
 
+                input.record_file(&to_path, from_path, false, unit.as_ref())?;
+                units.extend(unit);
                 continue;
             }
 

@@ -193,6 +193,18 @@ impl Plan {
             let files = paths.iter().map(|p| &p.file).collect::<Vec<_>>();
             let by_time = paths.iter().find_map(|p| p.by_time.as_deref());
 
+            // Someone else replaced what was written with a directory, which is
+            // not ours to remove.
+            if let Some(first) = files.first()
+                && first.kind == FileKind::Directory
+                && let Some(r) = state.files.get(uri)
+                && r.path == first.path
+                && r.kind != FileKind::Directory
+            {
+                check.forget.push((uri.to_owned(), r.path.clone()));
+                continue;
+            }
+
             if let Some(file) = adopt(fs, state, uri, &files, by_time)? {
                 check.adopt.push((uri.to_owned(), file));
             }
