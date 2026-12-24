@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::path::Path;
 
 use sqll::{Connection, Migrations};
+use terrarium::{Filesystem, Memory};
 
 use super::{Db, Legacy, MIGRATIONS, SCHEMA};
 use crate::Timestamp;
@@ -353,51 +355,62 @@ fn forgotten_files_are_deleted() {
 #[test]
 fn state_yml_is_imported_then_removed() {
     let dir = tempfile::tempdir().unwrap();
-    let yml = dir.path().join(".state.yml");
+    let files = Filesystem::from(Memory::new());
+    let yml = Path::new(".state.yml");
     // Hashes of templates are not imported.
     let text = format!("{STATE_YML}  copy-template/1f:\n    hash: 1\n    updated: 1700000000004\n");
-    fs::write(&yml, text).unwrap();
+    files.write(yml, text).unwrap();
 
     let path = dir.path().join("qc.db");
     let db = Db::open(&path).unwrap();
-    assert!(matches!(db.import(&yml, false).unwrap(), Legacy::Imported));
-    assert!(!yml.exists());
+    assert!(matches!(
+        db.import(&files, yml, false).unwrap(),
+        Legacy::Imported
+    ));
+    assert!(!files.exists(yml));
     drop(db);
 
     let db = Db::open(&path).unwrap();
     assert_eq!(db.load().unwrap(), state());
-    assert!(matches!(db.import(&yml, false).unwrap(), Legacy::Missing));
+    assert!(matches!(
+        db.import(&files, yml, false).unwrap(),
+        Legacy::Missing
+    ));
 }
 
 #[test]
 fn invalid_state_yml_is_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let yml = dir.path().join(".state.yml");
-    fs::write(&yml, "last_update: [").unwrap();
+    let files = Filesystem::from(Memory::new());
+    let yml = Path::new(".state.yml");
+    files.write(yml, "last_update: [").unwrap();
 
-    let db = Db::open(&dir.path().join("qc.db")).unwrap();
+    let db = Db::memory();
     assert!(matches!(
-        db.import(&yml, false).unwrap(),
+        db.import(&files, yml, false).unwrap(),
         Legacy::Invalid(..)
     ));
-    assert!(yml.exists());
+    assert!(files.exists(yml));
     assert_eq!(db.load().unwrap(), DiskState::default());
 }
 
 #[test]
 fn snapshot_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let yml = dir.path().join(".state.yml");
+    let files = Filesystem::from(Memory::new());
+    let yml = Path::new(".state.yml");
     let path = dir.path().join("qc.db");
 
     // Without a database, none is created.
-    fs::write(&yml, STATE_YML).unwrap();
+    files.write(yml, STATE_YML).unwrap();
     let db = Db::snapshot(&path).unwrap();
-    assert!(matches!(db.import(&yml, true).unwrap(), Legacy::Imported));
+    assert!(matches!(
+        db.import(&files, yml, true).unwrap(),
+        Legacy::Imported
+    ));
     assert_eq!(db.load().unwrap(), state());
     drop(db);
     assert!(!path.exists());
-    assert_eq!(fs::read_to_string(&yml).unwrap(), STATE_YML);
+    assert_eq!(files.read_to_string(yml).unwrap(), STATE_YML);
 
     // With one, it is read but not changed.
     let mut stored = DiskState::default();
@@ -407,12 +420,15 @@ fn snapshot_writes_nothing() {
 
     let db = Db::snapshot(&path).unwrap();
     assert_eq!(db.load().unwrap(), stored);
-    assert!(matches!(db.import(&yml, true).unwrap(), Legacy::Imported));
+    assert!(matches!(
+        db.import(&files, yml, true).unwrap(),
+        Legacy::Imported
+    ));
     db.save(&state()).unwrap();
     drop(db);
 
     assert_eq!(fs::read(&path).unwrap(), before);
-    assert_eq!(fs::read_to_string(&yml).unwrap(), STATE_YML);
+    assert_eq!(files.read_to_string(yml).unwrap(), STATE_YML);
 }
 
 #[test]

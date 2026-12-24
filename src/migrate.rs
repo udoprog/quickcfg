@@ -8,7 +8,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +16,11 @@ use fanfare::{List, Scope, Text};
 use nondestructive::{toml, yaml};
 use relative_path::{RelativePath, RelativePathBuf};
 use serde_yaml::{Mapping, Value};
+#[cfg(unix)]
+use terrarium::Permissions;
+#[cfg(unix)]
+use terrarium::unix::{OpenOptionsExt as _, PermissionsExt as _};
+use terrarium::{File, Filesystem, OpenOptions};
 
 use crate::error::{Message, Result};
 use crate::{Template, git};
@@ -47,22 +51,21 @@ pub trait Files {
     fn remove(&mut self, path: &RelativePath) -> io::Result<()>;
 }
 
-/// The files of a configuration root on disk.
-pub struct Disk {
-    root: PathBuf,
+/// The files of a configuration root in a filesystem.
+pub struct Disk<'a> {
+    fs: &'a Filesystem,
+    root: &'a Path,
 }
 
-impl Disk {
-    pub fn new(root: &Path) -> Self {
-        Self {
-            root: root.to_owned(),
-        }
+impl<'a> Disk<'a> {
+    pub fn new(fs: &'a Filesystem, root: &'a Path) -> Self {
+        Self { fs, root }
     }
 }
 
-impl Files for Disk {
+impl Files for Disk<'_> {
     fn read(&self, path: &RelativePath) -> io::Result<Option<String>> {
-        match fs::read_to_string(path.to_path(&self.root)) {
+        match self.fs.read_to_string(path.to_path(self.root)) {
             Ok(s) => Ok(Some(s)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e),
@@ -70,7 +73,7 @@ impl Files for Disk {
     }
 
     fn list(&self, dir: &RelativePath) -> io::Result<Vec<(String, bool)>> {
-        let entries = match fs::read_dir(dir.to_path(&self.root)) {
+        let entries = match self.fs.read_dir(dir.to_path(self.root)) {
             Ok(entries) => entries,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(e),
@@ -82,7 +85,7 @@ impl Files for Disk {
             let entry = entry?;
 
             if let Ok(name) = entry.file_name().into_string() {
-                out.push((name, entry.path().is_dir()));
+                out.push((name, self.fs.is_dir(entry.path())));
             }
         }
 
@@ -94,50 +97,43 @@ impl Files for Disk {
         path: &RelativePath,
         like: &RelativePath,
     ) -> io::Result<Box<dyn io::Write + '_>> {
-        let file = create_like(&path.to_path(&self.root), &like.to_path(&self.root))?;
+        let file = create_like(self.fs, &path.to_path(self.root), &like.to_path(self.root))?;
         Ok(Box::new(file))
     }
 
     fn remove(&mut self, path: &RelativePath) -> io::Result<()> {
-        fs::remove_file(path.to_path(&self.root))
+        self.fs.remove_file(path.to_path(self.root))
     }
 }
 
 #[cfg(unix)]
-fn create_like(path: &Path, like: &Path) -> io::Result<fs::File> {
-    use std::os::unix::fs::PermissionsExt as _;
-
-    let (file, mode) = open_like(path, like)?;
+fn create_like(fs: &Filesystem, path: &Path, like: &Path) -> io::Result<File> {
+    let (file, permissions) = open_like(fs, path, like)?;
 
     // The umask can only have taken permissions away. A filesystem which
     // refuses to give them back leaves the file stricter than the original.
-    let _ = file.set_permissions(fs::Permissions::from_mode(mode));
+    let _ = fs.set_permissions(path, permissions);
     Ok(file)
 }
 
 /// Create a file which never has more permissions than the one at `like`, and
-/// return the mode of that.
+/// return the permissions of that.
 #[cfg(unix)]
-fn open_like(path: &Path, like: &Path) -> io::Result<(fs::File, u32)> {
-    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+fn open_like(fs: &Filesystem, path: &Path, like: &Path) -> io::Result<(File, Permissions)> {
+    let mode = fs.metadata(like)?.permissions().mode() & 0o777;
 
-    let mode = fs::metadata(like)?.permissions().mode() & 0o777;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true).mode(mode);
 
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(path)?;
-
-    Ok((file, mode))
+    let file = fs.open_with(path, &options)?;
+    Ok((file, Permissions::from_mode(mode)))
 }
 
 #[cfg(not(unix))]
-fn create_like(path: &Path, _: &Path) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
+fn create_like(fs: &Filesystem, path: &Path, _: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    fs.open_with(path, &options)
 }
 
 /// A file converted in memory.
@@ -268,16 +264,16 @@ pub fn apply(files: &mut dyn Files, migration: &Migration) -> Result<()> {
     Ok(())
 }
 
-/// Run `qc migrate` in `root`.
+/// Run `qc migrate` in `root` of `fs`.
 ///
 /// Planning prints the files which would be written. Otherwise each file
 /// written is a note.
-pub fn run(scope: &Scope, root: &Path, dry_run: bool) -> Result<()> {
-    if !root.is_dir() {
+pub fn run(scope: &Scope, fs: &Filesystem, root: &Path, dry_run: bool) -> Result<()> {
+    if !fs.is_dir(root) {
         return Err(Message::MissingRoot(root.to_owned()).into());
     }
 
-    let mut disk = Disk::new(root);
+    let mut disk = Disk::new(fs, root);
     let migration = plan(&disk)?;
 
     for warning in &migration.warnings {

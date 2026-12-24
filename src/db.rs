@@ -1,12 +1,12 @@
 //! The state database, `.state/qc.db` in the configuration root.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
 
 use because::Context as _;
 use sqll::{Connection, Migrations, OpenOptions};
+use terrarium::Filesystem;
 
 use crate::error::{Cause, Error, Message, Result};
 use crate::state::{DiskState, FileKind, FileRecord, Hashed};
@@ -107,10 +107,10 @@ impl Db {
         Self { c }
     }
 
-    /// Import the `.state.yml` at `path` in one transaction, then remove it
-    /// unless `keep`.
-    pub fn import(&self, path: &Path, keep: bool) -> Result<Legacy> {
-        let mut state = match DiskState::load(path) {
+    /// Import the `.state.yml` at `path` of `fs` in one transaction, then remove
+    /// it unless `keep`.
+    pub fn import(&self, fs: &Filesystem, path: &Path, keep: bool) -> Result<Legacy> {
+        let mut state = match DiskState::load(fs, path) {
             Ok(Some(state)) => state,
             Ok(None) => return Ok(Legacy::Missing),
             Err(error) => return Ok(Legacy::Invalid(error)),
@@ -124,7 +124,7 @@ impl Db {
         self.save(&state)?;
 
         if !keep {
-            match fs::remove_file(path) {
+            match fs.remove_file(path) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
                     return Err(e).with_context(|| Message::Removing(path.to_owned()));
                 }

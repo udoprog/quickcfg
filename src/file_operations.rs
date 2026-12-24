@@ -3,28 +3,28 @@
 use because::Context as _;
 use serde::de::DeserializeOwned;
 use serde::ser::Serialize;
-use std::fs::File;
 use std::io;
 use std::path::Path;
+use terrarium::{Filesystem, OpenOptions};
 
 use crate::error::{Error, Message};
 
 pub trait Load: Sized {
-    /// Load the file from the given path.
-    fn load(path: &Path) -> Result<Option<Self>, Error>;
+    /// Load the file from the given path of `fs`.
+    fn load(fs: &Filesystem, path: &Path) -> Result<Option<Self>, Error>;
 }
 
 pub trait Save {
-    /// Save the state to the given file.
-    fn save(&self, path: &Path) -> Result<(), Error>;
+    /// Save the state to the given file of `fs`.
+    fn save(&self, fs: &Filesystem, path: &Path) -> Result<(), Error>;
 }
 
 impl<T> Load for T
 where
     T: DeserializeOwned,
 {
-    fn load(path: &Path) -> Result<Option<Self>, Error> {
-        let f = match File::open(path) {
+    fn load(fs: &Filesystem, path: &Path) -> Result<Option<Self>, Error> {
+        let f = match fs.open(path) {
             Ok(f) => f,
             Err(e) => match e.kind() {
                 io::ErrorKind::NotFound => return Ok(None),
@@ -42,8 +42,14 @@ impl<T> Save for T
 where
     T: Serialize,
 {
-    fn save(&self, path: &Path) -> Result<(), Error> {
-        let f = File::create(path).with_context(|| Message::Creating(path.to_owned()))?;
+    fn save(&self, fs: &Filesystem, path: &Path) -> Result<(), Error> {
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+
+        let f = fs
+            .open_with(path, &options)
+            .with_context(|| Message::Creating(path.to_owned()))?;
+
         serde_yaml::to_writer(f, self).with_context(|| Message::Writing(path.to_owned()))?;
         Ok(())
     }

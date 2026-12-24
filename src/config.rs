@@ -40,11 +40,11 @@ pub struct Config {
 }
 
 impl Config {
-    /// The configuration file to edit in `root`.
-    pub fn edit_path(root: &Path) -> Result<PathBuf> {
+    /// The configuration file to edit in `root` of `fs`.
+    pub fn edit_path(fs: &Filesystem, root: &Path) -> Result<PathBuf> {
         let path = root.join(CONFIG);
 
-        if !path.is_file() && root.join(YAML_CONFIG).is_file() {
+        if !fs.is_file(&path) && fs.is_file(root.join(YAML_CONFIG)) {
             return Err(Message::YamlConfiguration.into());
         }
 
@@ -123,6 +123,7 @@ mod tests {
     use crate::error::Result;
     use std::collections::HashMap;
     use std::io;
+    use terrarium::{Filesystem, Memory};
 
     fn load(files: &[(&str, &str)]) -> Result<Option<Config>> {
         let files = files.iter().copied().collect::<HashMap<_, _>>();
@@ -142,6 +143,21 @@ mod tests {
         assert_eq!(config.git_refresh.as_secs(), 3600 * 24);
         assert_eq!(config.hierarchy.len(), 1);
         assert_eq!(config.systems.len(), 1);
+    }
+
+    #[test]
+    fn yaml_config_is_not_edited() {
+        let fs = Filesystem::from(Memory::new());
+        let root = fs.current_dir().unwrap();
+        let path = root.join("quickcfg.toml");
+        assert_eq!(Config::edit_path(&fs, &root).unwrap(), path);
+
+        fs.write(root.join("quickcfg.yml"), "").unwrap();
+        let error = Config::edit_path(&fs, &root).unwrap_err().to_string();
+        assert!(error.contains("qc migrate"), "{error}");
+
+        fs.write(&path, "").unwrap();
+        assert_eq!(Config::edit_path(&fs, &root).unwrap(), path);
     }
 
     #[test]

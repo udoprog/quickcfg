@@ -9,10 +9,9 @@ use quickcfg::{
     opts::{Action, Opts, PathAction},
     packages, self_update, sync, verify,
 };
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use terrarium::Real;
+use terrarium::{DirBuilder, Filesystem, Real};
 
 fn main() -> ExitCode {
     let opts = Opts::parse();
@@ -30,6 +29,8 @@ fn main() -> ExitCode {
 }
 
 fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
+    // The only one of the program, which everything else is given.
+    let fs = &Filesystem::from(Real);
     let base_dirs = BaseDirs::new();
 
     if let Some(Action::Edit { path }) = &opts.action {
@@ -39,22 +40,22 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
 
         let root = opts.root(base_dirs.as_ref())?;
 
-        if !root.is_dir() {
+        if !fs.is_dir(&root) {
             return Err(Message::MissingRoot(root).into());
         }
 
-        let config_path = Config::edit_path(&root)?;
+        let config_path = Config::edit_path(fs, &root)?;
 
         let files = match path {
-            Some(path) => edit_sources(scope, path, &root, &config_path, base_dirs.as_ref())?,
+            Some(path) => edit_sources(scope, fs, path, &root, &config_path, base_dirs.as_ref())?,
             None => vec![config_path],
         };
 
-        let git = edit_repository(&root)?;
+        let git = edit_repository(fs, &root)?;
 
         let commit = match &git {
             Some(git) => {
-                let cwd = std::env::current_dir().context(Message::CurrentDirectory)?;
+                let cwd = fs.current_dir().context(Message::CurrentDirectory)?;
                 Some(edit::Commit::new(&**git, &cwd, &root, &files)?)
             }
             None => None,
@@ -98,7 +99,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
 
         let root = opts.root(base_dirs.as_ref())?;
 
-        if !root.is_dir() {
+        if !fs.is_dir(&root) {
             return Err(Message::MissingRoot(root).into());
         }
 
@@ -108,7 +109,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let git = git_system.open(&root)?;
 
         add_path::run(add_path::AddPath {
-            fs: &Real.into(),
+            fs,
             git: &*git,
             root: &root,
             home: base_dirs.home_dir(),
@@ -163,17 +164,17 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
     }
 
     if let Some(Action::Migrate(m)) = &opts.action {
-        migrate::run(scope, &root, m.dry_run || opts.dry_run())?;
+        migrate::run(scope, fs, &root, m.dry_run || opts.dry_run())?;
         return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Sync) = &opts.action {
-        try_sync(scope, &opts, &root)?;
+        try_sync(scope, fs, &opts, &root)?;
         return Ok(ExitCode::SUCCESS);
     }
 
     if let Some(Action::Verify) = &opts.action {
-        if !root.is_dir() {
+        if !fs.is_dir(&root) {
             return Err(Message::MissingRoot(root).into());
         }
 
@@ -182,7 +183,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         let dirs = base_dirs.as_ref().map(Dirs::from);
 
         verify::run(verify::Verify {
-            fs: &Real.into(),
+            fs,
             root: &root,
             dirs: dirs.as_ref(),
             db: &db,
@@ -198,7 +199,7 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         return Err(Message::InitWithPlan.into());
     }
 
-    if !root.is_dir()
+    if !fs.is_dir(&root)
         && !opts.dry_run()
         && opts.init.is_none()
         && opts.prompt(
@@ -219,16 +220,16 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
         log::trace!("Using config from {}", root.display());
     }
 
-    if !root.is_dir() {
+    if !fs.is_dir(&root) {
         return Err(Message::MissingRoot(root).into());
     }
 
-    let Some(db) = open_db(scope, &opts, &state_path, &state_dir, &db_path)? else {
+    let Some(db) = open_db(scope, fs, &opts, &state_path, &state_dir, &db_path)? else {
         return Ok(ExitCode::SUCCESS);
     };
 
     apply::run(apply::Apply {
-        fs: &Real.into(),
+        fs,
         root: &root,
         dirs: base_dirs.as_ref().map(Dirs::from).as_ref(),
         db: &db,
@@ -249,13 +250,14 @@ fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
 /// Returns `None` if the legacy state is invalid and the user wants to keep it.
 fn open_db(
     scope: &Scope,
+    fs: &Filesystem,
     opts: &Opts,
     state_path: &Path,
     state_dir: &Path,
     db_path: &Path,
 ) -> Result<Option<Db>, Error> {
-    if !opts.dry_run() && !state_dir.is_dir() {
-        fs::create_dir(state_dir)
+    if !opts.dry_run() && !fs.is_dir(state_dir) {
+        fs.create_dir_with(state_dir, &DirBuilder::new())
             .with_context(|| Message::CreatingDirectory(state_dir.to_owned()))?;
     }
 
@@ -265,7 +267,7 @@ fn open_db(
         Db::open(db_path)?
     };
 
-    match db.import(state_path, opts.dry_run())? {
+    match db.import(fs, state_path, opts.dry_run())? {
         Legacy::Missing => {}
         Legacy::Imported => {
             log::trace!("Imported state: {}", state_path.display());
@@ -281,7 +283,7 @@ fn open_db(
                     return Ok(None);
                 }
 
-                fs::remove_file(state_path)
+                fs.remove_file(state_path)
                     .with_context(|| Message::Removing(state_path.to_owned()))?;
             }
         }
@@ -294,8 +296,8 @@ fn open_db(
 ///
 /// The configuration is not loaded, so that a broken one can be fixed by
 /// pulling.
-fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
-    if !root.is_dir() {
+fn try_sync(scope: &Scope, fs: &Filesystem, opts: &Opts, root: &Path) -> Result<(), Error> {
+    if !fs.is_dir(root) {
         return Err(Message::MissingRoot(root.to_owned()).into());
     }
 
@@ -304,6 +306,7 @@ fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
 
     let Some(db) = open_db(
         scope,
+        fs,
         opts,
         &root.join(".state.yml"),
         &state_dir,
@@ -337,12 +340,13 @@ fn try_sync(scope: &Scope, opts: &Opts, root: &Path) -> Result<(), Error> {
 /// The files to edit to change what `qc` has written to `path`.
 fn edit_sources(
     scope: &Scope,
+    fs: &Filesystem,
     path: &Path,
     root: &Path,
     config_path: &Path,
     base_dirs: Option<&BaseDirs>,
 ) -> Result<Vec<PathBuf>, Error> {
-    let cwd = std::env::current_dir().context(Message::CurrentDirectory)?;
+    let cwd = fs.current_dir().context(Message::CurrentDirectory)?;
     let state = Db::snapshot(&root.join(".state").join("qc.db"))?.load()?;
     let dirs = base_dirs.map(Dirs::from);
 
@@ -353,7 +357,7 @@ fn edit_sources(
         dirs: dirs.as_ref(),
     };
 
-    let sources = lookup.sources(&state, path, Path::is_file)?;
+    let sources = lookup.sources(&state, path, |path| fs.is_file(path))?;
 
     if let Some(note) = sources.note {
         scope.note(note);
@@ -364,8 +368,8 @@ fn edit_sources(
 
 /// The repository in which to commit what `qc edit` changes, `None` if the
 /// configuration root is not one.
-fn edit_repository(root: &Path) -> Result<Option<Box<dyn git::Git>>, Error> {
-    if !root.join(".git").exists() {
+fn edit_repository(fs: &Filesystem, root: &Path) -> Result<Option<Box<dyn git::Git>>, Error> {
+    if !fs.exists(root.join(".git")) {
         return Ok(None);
     }
 

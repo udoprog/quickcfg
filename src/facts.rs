@@ -5,10 +5,10 @@ use crate::template::Vars;
 use because::Context as _;
 use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::fs;
 use std::hash::Hash;
 use std::io;
 use std::path::Path;
+use terrarium::{Filesystem, Metadata};
 
 /// The `distro` fact key.
 pub const DISTRO: &str = "distro";
@@ -25,11 +25,11 @@ impl Facts {
         Facts(facts.into_iter().collect())
     }
 
-    /// Load facts about the system.
-    pub fn load() -> Result<Facts> {
+    /// Load facts about the system whose files are in `fs`.
+    pub fn load(fs: &Filesystem) -> Result<Facts> {
         let mut facts = HashMap::new();
 
-        if let Some(distro) = detect_distro()? {
+        if let Some(distro) = detect_distro(fs)? {
             facts.insert(DISTRO.to_string(), distro);
         }
 
@@ -38,22 +38,22 @@ impl Facts {
 
         /// Detect which distro we appear to be running.
         #[allow(unreachable_code)]
-        fn detect_distro() -> Result<Option<String>> {
-            if metadata("/etc/redhat-release")?
+        fn detect_distro(fs: &Filesystem) -> Result<Option<String>> {
+            if metadata(fs, "/etc/redhat-release")?
                 .map(|m| m.is_file())
                 .unwrap_or(false)
             {
                 return Ok(Some("fedora".to_string()));
             }
 
-            if metadata("/etc/gentoo-release")?
+            if metadata(fs, "/etc/gentoo-release")?
                 .map(|m| m.is_file())
                 .unwrap_or(false)
             {
                 return Ok(Some("gentoo".to_string()));
             }
 
-            if metadata("/etc/debian_version")?
+            if metadata(fs, "/etc/debian_version")?
                 .map(|m| m.is_file())
                 .unwrap_or(false)
             {
@@ -63,10 +63,10 @@ impl Facts {
             Ok(None)
         }
 
-        fn metadata<P: AsRef<Path>>(path: P) -> Result<Option<fs::Metadata>> {
+        fn metadata<P: AsRef<Path>>(fs: &Filesystem, path: P) -> Result<Option<Metadata>> {
             let p = path.as_ref();
 
-            let m = match fs::metadata(p) {
+            let m = match fs.metadata(p) {
                 Ok(m) => m,
                 Err(e) => match e.kind() {
                     io::ErrorKind::NotFound => return Ok(None),
@@ -91,5 +91,26 @@ impl Facts {
 impl Vars for &Facts {
     fn get(&self, k: &str) -> Option<&str> {
         Facts::get(self, k)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::{DISTRO, Facts};
+    use terrarium::Memory;
+
+    #[test]
+    fn distro_is_detected() {
+        for (path, distro) in [
+            ("/etc/redhat-release", Some("fedora")),
+            ("/etc/gentoo-release", Some("gentoo")),
+            ("/etc/debian_version", Some("debian")),
+            ("/etc/other", None),
+        ] {
+            let fs = Memory::new();
+            fs.put(path, b"").unwrap();
+            let facts = Facts::load(&fs.into()).unwrap();
+            assert_eq!(facts.get(DISTRO), distro, "{path}");
+        }
     }
 }

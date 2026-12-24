@@ -3,10 +3,10 @@
 use because::Context as _;
 use serde::Deserialize;
 use std::env;
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
+use terrarium::Filesystem;
 
 use crate::error::{Message, Result};
 use crate::{Template, environment as e, facts::Facts};
@@ -216,8 +216,9 @@ impl Data {
     }
 }
 
-/// Load a hierarchy.
+/// Load a hierarchy from `root` of `fs`.
 pub fn load<'a>(
+    fs: &Filesystem,
     it: impl IntoIterator<Item = &'a Template>,
     root: &Path,
     facts: &Facts,
@@ -237,7 +238,7 @@ pub fn load<'a>(
 
         let path = path.to_path(root);
 
-        let source = match fs::read_to_string(&path) {
+        let source = match fs.read_to_string(&path) {
             Ok(source) => source,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
                 log::trace!("skipping missing file: {}", path.display());

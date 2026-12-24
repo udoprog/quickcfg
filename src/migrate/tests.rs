@@ -3,10 +3,11 @@ use std::io;
 
 use fanfare::testing::Recorder;
 use relative_path::{RelativePath, RelativePathBuf};
+use terrarium::{Filesystem, Real};
 
 #[cfg(unix)]
-use super::{Disk, open_like};
-use super::{Files, apply, convert, plan, run};
+use super::open_like;
+use super::{Disk, Files, apply, convert, plan, run};
 
 #[derive(Default)]
 struct Memory {
@@ -506,7 +507,8 @@ fn permissions_are_kept() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().unwrap();
-    let mut disk = Disk::new(dir.path());
+    let real = Real.into();
+    let mut disk = Disk::new(&real, dir.path());
 
     for mode in [0o600, 0o400, 0o644, 0o664] {
         let from = RelativePathBuf::from(format!("{mode:o}.yml"));
@@ -536,17 +538,37 @@ fn permissions_are_kept() {
 fn created_without_more_permissions() {
     use std::fs;
     use std::os::unix::fs::PermissionsExt as _;
+    use terrarium::unix::PermissionsExt as _;
 
     let dir = tempfile::tempdir().unwrap();
     let from = dir.path().join("secrets.yml");
     fs::write(&from, "a: 1\n").unwrap();
     fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
 
-    let (file, mode) = open_like(&dir.path().join("secrets.toml"), &from).unwrap();
-    assert_eq!(mode, 0o600);
+    let (file, permissions) =
+        open_like(&Real.into(), &dir.path().join("secrets.toml"), &from).unwrap();
+    assert_eq!(permissions.mode(), 0o600);
 
     let created = file.metadata().unwrap().permissions().mode() & 0o777;
     assert_eq!(created & !0o600, 0, "{created:o}");
+}
+
+#[test]
+fn existing_files_are_not_overwritten() {
+    let fs = Filesystem::from(terrarium::Memory::new());
+    let root = fs.current_dir().unwrap();
+    fs.write(root.join("a.yml"), "a: 1\n").unwrap();
+    fs.write(root.join("a.toml"), "mine = true\n").unwrap();
+
+    let mut disk = Disk::new(&fs, &root);
+    let result = disk.create(RelativePath::new("a.toml"), RelativePath::new("a.yml"));
+    let error = result.map(|_| ()).unwrap_err();
+
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(
+        fs.read_to_string(root.join("a.toml")).unwrap(),
+        "mine = true\n"
+    );
 }
 
 #[test]
@@ -567,7 +589,7 @@ fn files_which_are_no_longer_ignored_are_warned_about() {
 
     for dry_run in [true, false] {
         let recorder = Recorder::new();
-        run(&recorder, root, dry_run).unwrap();
+        run(&recorder, &Real.into(), root, dry_run).unwrap();
         let described = recorder.end();
 
         let [warning] = &described.warnings()[..] else {

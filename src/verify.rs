@@ -228,8 +228,8 @@ fn expected(
     let now = Timestamp::now();
     let state: State<'_> = state.into_state(&config, now);
 
-    let facts = Facts::load().context(Message::LoadingFacts)?;
-    let data = hierarchy::load(&config.hierarchy, root, &facts, e::Real)
+    let facts = Facts::load(verify.fs).context(Message::LoadingFacts)?;
+    let data = hierarchy::load(verify.fs, &config.hierarchy, root, &facts, e::Real)
         .with_context(|| Message::LoadingHierarchy(root.to_owned()))?;
 
     // Only systems which write files are planned, which need no package

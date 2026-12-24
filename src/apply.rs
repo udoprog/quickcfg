@@ -168,9 +168,9 @@ fn apply_config(apply: &Apply<'_>, config: &Config, state: &mut State<'_>) -> Re
         .build()
         .context(Message::ConstructingThreadPool)?;
 
-    let facts = Facts::load().context(Message::LoadingFacts)?;
+    let facts = Facts::load(fs).context(Message::LoadingFacts)?;
     let environment = e::Real;
-    let data = hierarchy::load(&config.hierarchy, root, &facts, environment)
+    let data = hierarchy::load(fs, &config.hierarchy, root, &facts, environment)
         .with_context(|| Message::LoadingHierarchy(root.to_owned()))?;
 
     let packages = (apply.packages)(scope, &facts)?;
