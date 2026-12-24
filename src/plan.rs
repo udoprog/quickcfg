@@ -71,11 +71,19 @@ pub struct PlannedSystem {
     pub requires: Vec<String>,
     /// Managed paths which are already up to date.
     pub unchanged: Vec<PathBuf>,
-    /// What to record for the unchanged paths and existing directories, by
-    /// URI.
-    records: Vec<(String, FileRecord)>,
+    /// What to record for the unchanged paths and existing directories.
+    records: Vec<Listed>,
     /// Managed directories which already exist.
     directories: Vec<PathBuf>,
+}
+
+/// An unchanged path or existing directory a system manages.
+struct Listed {
+    uri: String,
+    /// What to record for it. Its checksum is filled in then.
+    file: FileRecord,
+    /// What it is copied from, if only their modification times were compared.
+    by_time: Option<PathBuf>,
 }
 
 /// A system which failed to plan.
@@ -181,7 +189,13 @@ impl Plan {
                 }
             };
 
-            for Unchanged { path, kind, from } in unchanged {
+            for Unchanged {
+                path,
+                kind,
+                from,
+                by_time,
+            } in unchanged
+            {
                 claims.push(overlap::Claim {
                     path: path.clone(),
                     system: index,
@@ -192,9 +206,13 @@ impl Plan {
                     from: from.clone(),
                 });
 
-                entry
-                    .records
-                    .extend(record(&path, kind, from.as_deref(), &input, index, system));
+                let recorded = record(&path, kind, from.as_deref(), &input, index, system);
+
+                entry.records.extend(recorded.map(|(uri, file)| Listed {
+                    uri,
+                    file,
+                    by_time: from.filter(|_| by_time),
+                }));
 
                 if kind == FileKind::Directory {
                     entry.directories.push(path);

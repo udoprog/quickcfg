@@ -302,6 +302,7 @@ impl Fixture {
             data,
             packages: &packages,
             state,
+            db: &self.db,
             git_system: &*git_system,
             http: &self.http,
             scope,
@@ -1586,6 +1587,7 @@ paths = [
 
 mod downloads;
 mod from_db;
+mod records;
 mod removals;
 mod requires;
 mod resolved;

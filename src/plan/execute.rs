@@ -12,7 +12,7 @@ use crate::http::Http;
 use crate::packages;
 use crate::stage;
 use crate::unit::{SystemUnit, UnitInput};
-use crate::{Config, State, Timestamp};
+use crate::{Config, Db, State, Timestamp};
 
 use super::Plan;
 
@@ -28,6 +28,8 @@ pub struct Execute<'a, 's> {
     pub packages: &'a packages::Provider,
     /// The state, which every unit adds to once it has run.
     pub state: &'a mut State<'s>,
+    /// Where what a stage adds to the state is stored once it has run.
+    pub db: &'a Db,
     pub git_system: &'a dyn GitSystem,
     /// What files are downloaded with.
     pub http: &'a dyn Http,
@@ -40,6 +42,9 @@ impl Plan {
     ///
     /// A unit runs only once all of its dependencies have run successfully.
     /// Those which do not are skipped.
+    ///
+    /// The state is stored after every stage, and after each unit of one which
+    /// runs one at a time, so that a run which is killed knows what it did.
     pub fn execute<'s>(self, input: Execute<'_, 's>) -> Result<(), Error> {
         use rayon::prelude::*;
 
@@ -51,6 +56,7 @@ impl Plan {
             data,
             packages,
             state,
+            db,
             git_system,
             http,
             scope,
@@ -125,7 +131,7 @@ impl Plan {
 
                 for unit in ready {
                     let (ok, s) = apply(&unit, state);
-                    state.extend(s);
+                    store(db, state, s)?;
                     results.push((ok, unit));
                 }
 
@@ -144,12 +150,14 @@ impl Plan {
                 });
 
                 let mut out = Vec::with_capacity(results.len());
+                let mut added = State::new(config, now);
 
                 for (ok, unit, s) in results {
-                    state.extend(s);
+                    added.extend(s);
                     out.push((ok, unit));
                 }
 
+                store(db, state, added)?;
                 out
             };
 
@@ -190,6 +198,17 @@ impl Plan {
 
         Ok(())
     }
+}
+
+/// Extend `state` with what was `added` to it, and store that.
+fn store(db: &Db, state: &mut State<'_>, added: State<'_>) -> Result<(), Error> {
+    let Some(added) = added.serialize() else {
+        return Ok(());
+    };
+
+    let result = db.save(&added);
+    state.extend_stored(added);
+    result
 }
 
 /// Run a unit as a task of `group`.

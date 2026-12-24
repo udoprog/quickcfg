@@ -23,6 +23,11 @@ impl Timestamp {
             .is_ok_and(|passed| passed < age)
     }
 
+    /// Whether this is before `time`.
+    pub(crate) fn is_before(self, time: SystemTime) -> bool {
+        self.0 < time
+    }
+
     /// The timestamp `millis` milliseconds after the Unix epoch.
     pub(crate) fn from_millis(millis: u64) -> Option<Self> {
         UNIX_EPOCH

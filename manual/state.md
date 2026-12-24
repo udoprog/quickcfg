@@ -40,17 +40,21 @@ each kind of thing `qc` remembers:
   deleted once no system writes it any more (see [Removing what is no longer
   written](#removing-what-is-no-longer-written)). A path that is already up
   to date but has no row, such as every file `qc` wrote before it kept this
-  record, is recorded as it is by the next run. If the system writing an up to
-  date path no longer matches its row, for example after `[[systems]]` entries
-  were reordered, the next run updates the system and source in the row, unless
-  the path was changed since `qc` wrote it. A directory which was only created
-  to hold other paths follows the systems which write inside of it in the same
-  way.
+  record, is recorded as it is by the next run. So is one whose row has another
+  checksum although the path is what the configuration writes, for example
+  because you took an edit into the configuration, or because a run was killed
+  after writing it. If the system writing an up to date path no longer matches
+  its row, for example after `[[systems]]` entries were reordered, the next run
+  updates the system and source in the row, unless the path was changed since
+  `qc` wrote it. A directory which was only created to hold other paths follows
+  the systems which write inside of it in the same way.
 
 Timestamps are stored in milliseconds since the Unix epoch. One in the future,
 stored while the clock was ahead, counts as if its interval has passed. The
 database is created on the first run and only written when something in it
-changes, never during `qc --plan`.
+changes, never during `qc --plan`. What a run did is stored after each of its
+[stages](plan.md), so the next run after one which was killed only repeats what
+was running at that moment.
 
 `.state/` also stores the executables downloaded by
 [`download-and-run`](systems.md#download-and-run).
@@ -69,7 +73,8 @@ parsed, `qc` reports the error and asks whether to remove it
   is missing or its modification time differs from the source. After copying,
   `qc` sets the destination's modification time to match the source so it is
   skipped on future runs until either file changes. Contents aren't read to
-  make this decision, which keeps runs cheap. If only permissions differ, only
+  make this decision, which keeps runs cheap. Only a destination modified after
+  its row was last updated is read, to correct a checksum which is out of date. If only permissions differ, only
   permissions are updated.
 * **Handlebars templates** (`templates = true` or `templates = "handlebars"`):
   compared against the newer of the template's modification time and the

@@ -231,11 +231,13 @@ impl<'a> State<'a> {
 
     /// Extend this state with another.
     pub fn extend(&mut self, other: State) {
-        // nothing to extend.
-        if !other.dirty {
-            return;
+        if let Some(other) = other.serialize() {
+            self.extend_stored(other);
         }
+    }
 
+    /// Extend this state with what is to be stored of another.
+    pub fn extend_stored(&mut self, other: DiskState) {
         self.dirty = true;
         self.last_update.extend(other.last_update);
         self.once.extend(other.once);
@@ -247,9 +249,9 @@ impl<'a> State<'a> {
 
         self.files.extend(other.files);
 
-        if other.path_entries_dirty {
+        if let Some(entries) = other.path_entries {
             self.path_entries_dirty = true;
-            self.path_entries = other.path_entries;
+            self.path_entries = entries;
         }
     }
 

@@ -1,7 +1,7 @@
 //! Checking what a plan would overwrite against what was last written, before
 //! anything runs.
 
-use super::{Change, Plan, describe_change};
+use super::{Change, Listed, Plan, describe_change};
 use crate::{
     Data, UnitId,
     error::{Error, Message},
@@ -67,8 +67,9 @@ pub struct Conflict {
 pub struct Check {
     pub conflicts: Vec<Conflict>,
     /// Records to write for up to date paths and parent directories, by URI:
-    /// those not recorded yet, or recorded for a system which is now described
-    /// differently.
+    /// those not recorded yet, recorded for a system which is now described
+    /// differently, or recorded with other contents than the configuration
+    /// writes.
     pub adopt: Vec<(String, FileRecord)>,
     /// Records to drop, by URI and recorded path.
     pub forget: Vec<(String, String)>,
@@ -183,24 +184,35 @@ impl Plan {
         }
 
         // A directory can be listed by several systems.
-        let mut listed = BTreeMap::<&str, Vec<&FileRecord>>::new();
+        let mut listed = BTreeMap::<&str, Vec<&Listed>>::new();
 
-        for (uri, file) in self.systems.iter().flat_map(|s| &s.records) {
-            listed.entry(uri).or_default().push(file);
+        for path in self.systems.iter().flat_map(|s| &s.records) {
+            listed.entry(&path.uri).or_default().push(path);
         }
 
-        for (&uri, files) in &listed {
-            if let Some(file) = adopt(fs, state, uri, files)? {
+        for (&uri, paths) in &listed {
+            let files = paths.iter().map(|p| &p.file).collect::<Vec<_>>();
+            let by_time = paths.iter().find_map(|p| p.by_time.as_deref());
+
+            if let Some(file) = adopt(fs, state, uri, &files, by_time)? {
                 check.adopt.push((uri.to_owned(), file));
             }
         }
 
         // What each system lists or writes inside of each directory, in the
         // order of the configuration.
-        let written = self.units().filter_map(|u| u.record.as_deref());
+        let written = self
+            .units()
+            .filter_map(|u| u.record.as_deref())
+            .map(|(_, file)| file);
+        let unchanged = self
+            .systems
+            .iter()
+            .flat_map(|s| &s.records)
+            .map(|p| &p.file);
         let mut inside = BTreeMap::<&Path, BTreeMap<usize, &FileRecord>>::new();
 
-        for (_, file) in self.systems.iter().flat_map(|s| &s.records).chain(written) {
+        for file in unchanged.chain(written) {
             for dir in Path::new(&file.path).ancestors() {
                 inside
                     .entry(dir)
@@ -225,7 +237,7 @@ impl Plan {
                 .map(|file| listed_by(dir, file))
                 .collect::<Vec<_>>();
 
-            if let Some(file) = adopt(fs, state, uri, &files.iter().collect::<Vec<_>>())? {
+            if let Some(file) = adopt(fs, state, uri, &files.iter().collect::<Vec<_>>(), None)? {
                 check.adopt.push((uri.clone(), file));
             }
         }
@@ -250,28 +262,40 @@ fn listed_by(dir: &FileRecord, file: &FileRecord) -> FileRecord {
 
 /// What to record for an up to date path, given what each system listing it
 /// would record, or `None` to leave the state as it is.
+///
+/// Its contents are what the configuration writes, unless `by_time` has what
+/// it is copied from. Then only their modification times are known to be the
+/// same.
 fn adopt(
     fs: &Filesystem,
     state: &State<'_>,
     uri: &str,
     files: &[&FileRecord],
+    by_time: Option<&Path>,
 ) -> Result<Option<FileRecord>, Error> {
     let Some(&first) = files.first() else {
         return Ok(None);
     };
 
     let recorded = state.files.get(uri).filter(|r| r.path == first.path);
+    let owned = recorded.and_then(|r| files.iter().find(|f| same_owner(r, f)));
 
-    let file = match recorded {
-        Some(r) if files.iter().any(|f| same_owner(r, f)) => return Ok(None),
+    let file = match (recorded, owned) {
+        (Some(r), Some(file)) => {
+            if first.kind == FileKind::Directory || by_time.is_some() && !written_since(fs, r)? {
+                return Ok(None);
+            }
+
+            *file
+        }
         // Stay with the same system if it still lists the path.
-        Some(r) => files
+        (Some(r), None) => files
             .iter()
             .find(|f| f.system_id == r.system_id && f.system_type == r.system_type)
             .map_or(first, |f| *f),
         // A directory which was already there is not ours to remove.
-        None if first.kind == FileKind::Directory => return Ok(None),
-        None => first,
+        (None, _) if first.kind == FileKind::Directory => return Ok(None),
+        (None, _) => first,
     };
 
     let Some(disk) = on_disk(fs, Path::new(&file.path))? else {
@@ -283,10 +307,17 @@ fn adopt(
     }
 
     let updated = match recorded {
-        // Only who wrote it changes, and only while the record still holds.
-        Some(r) if r.kind == file.kind && r.checksum == disk.checksum => r.updated,
-        Some(..) => return Ok(None),
-        None => state.now,
+        Some(r) if r.kind == file.kind && r.checksum == disk.checksum => {
+            if owned.is_some() {
+                return Ok(None);
+            }
+
+            // Only who wrote it changes.
+            r.updated
+        }
+        // Changed since, but not to what would be written.
+        Some(..) if !matches_source(fs, &disk, by_time)? => return Ok(None),
+        _ => state.now,
     };
 
     Ok(Some(FileRecord {
@@ -294,6 +325,39 @@ fn adopt(
         updated,
         ..file.clone()
     }))
+}
+
+/// Whether the modification time of a recorded file is after it was recorded.
+///
+/// This is so when a run copied a newer source but was killed before storing
+/// that, or when the same change was made to both files. It saves reading
+/// every file on each run to find those.
+fn written_since(fs: &Filesystem, r: &FileRecord) -> Result<bool, Error> {
+    let path = Path::new(&r.path);
+
+    let Some(meta) = file_system::try_open_meta(fs, path)? else {
+        return Ok(false);
+    };
+
+    let modified = meta
+        .modified()
+        .with_context(|| Message::ComparingModified(path.to_owned()))?;
+
+    Ok(r.updated.is_before(modified))
+}
+
+/// Whether what is on disk is the same as `source`, if there is one to compare
+/// with.
+fn matches_source(fs: &Filesystem, disk: &Disk, source: Option<&Path>) -> Result<bool, Error> {
+    let Some(source) = source else {
+        return Ok(true);
+    };
+
+    let content = fs
+        .read(source)
+        .with_context(|| Message::Reading(source.to_owned()))?;
+
+    Ok(disk.checksum == Some(unit::sha256(&content)))
 }
 
 fn same_owner(a: &FileRecord, b: &FileRecord) -> bool {

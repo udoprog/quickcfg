@@ -319,6 +319,9 @@ pub struct Unchanged {
     pub path: PathBuf,
     pub kind: FileKind,
     pub from: Option<PathBuf>,
+    /// Whether it was only found to have the modification time of `from`,
+    /// without comparing the contents.
+    pub by_time: bool,
 }
 
 impl<E> SystemInput<'_, '_, E>
@@ -332,14 +335,30 @@ where
         kind: FileKind,
         from: Option<&Path>,
     ) -> Result<(), Error> {
+        self.push_unchanged(Unchanged {
+            path: path.to_owned(),
+            kind,
+            from: from.map(Path::to_owned),
+            by_time: false,
+        })
+    }
+
+    /// Record a file which has the modification time of the one it is copied
+    /// from, and so is taken as up to date.
+    pub fn record_same_time(&self, path: &Path, from: &Path) -> Result<(), Error> {
+        self.push_unchanged(Unchanged {
+            path: path.to_owned(),
+            kind: FileKind::File,
+            from: Some(from.to_owned()),
+            by_time: true,
+        })
+    }
+
+    fn push_unchanged(&self, unchanged: Unchanged) -> Result<(), Error> {
         self.unchanged
             .lock()
             .map_err(|_| Message::LockPoisoned)?
-            .push(Unchanged {
-                path: path.to_owned(),
-                kind,
-                from: from.map(Path::to_owned),
-            });
+            .push(unchanged);
         Ok(())
     }
 }

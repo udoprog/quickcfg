@@ -173,6 +173,9 @@ impl CopyDir {
 
                 match unit {
                     Some(unit) => units.push(unit),
+                    None if self.templates != Templates::Jinja => {
+                        input.record_same_time(&to_path, from_path)?
+                    }
                     None => input.record_unchanged(&to_path, FileKind::File, Some(from_path))?,
                 }
 
