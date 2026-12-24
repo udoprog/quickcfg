@@ -201,13 +201,10 @@ impl Plan {
                 && first.kind == FileKind::Directory
                 && let Some(r) = state.files.get(uri)
                 && r.path == first.path
+                && was_replaced(fs, r)?
             {
-                let disk = on_disk(fs, Path::new(&r.path))?;
-
-                if disk.is_some_and(|d| d.kind != Some(r.kind) || d.checksum != r.checksum) {
-                    check.forget.push((uri.to_owned(), r.path.clone()));
-                    continue;
-                }
+                check.forget.push((uri.to_owned(), r.path.clone()));
+                continue;
             }
 
             if let Some(file) = adopt(fs, state, uri, &files, by_time)? {
@@ -238,7 +235,8 @@ impl Plan {
         }
 
         // A directory created as the parent of what a system writes is not
-        // listed again, so it counts as listed by the systems writing in it.
+        // listed again, so it counts as listed by the systems writing in it,
+        // and is forgotten like one if something else is there now.
         for (uri, dir) in &state.files {
             if dir.kind != FileKind::Directory || listed.contains_key(uri.as_str()) {
                 continue;
@@ -247,6 +245,11 @@ impl Plan {
             let Some(systems) = inside.get(Path::new(&dir.path)) else {
                 continue;
             };
+
+            if was_replaced(fs, dir)? {
+                check.forget.push((uri.clone(), dir.path.clone()));
+                continue;
+            }
 
             let files = systems
                 .values()
@@ -383,6 +386,12 @@ fn same_owner(a: &FileRecord, b: &FileRecord) -> bool {
         && a.source == b.source
 }
 
+/// Whether something else than what was recorded is at its path.
+fn was_replaced(fs: &Filesystem, r: &FileRecord) -> Result<bool, Error> {
+    let disk = on_disk(fs, Path::new(&r.path))?;
+    Ok(disk.is_some_and(|d| d.kind != Some(r.kind) || d.checksum != r.checksum))
+}
+
 /// Whether what is at a path to remove differs from what was recorded.
 fn removal_conflicts(fs: &Filesystem, u: &unit::Remove) -> Result<bool, Error> {
     // Only empty directories are removed.
@@ -390,11 +399,7 @@ fn removal_conflicts(fs: &Filesystem, u: &unit::Remove) -> Result<bool, Error> {
         return Ok(false);
     }
 
-    let Some(disk) = on_disk(fs, u.path())? else {
-        return Ok(false);
-    };
-
-    Ok(disk.kind != Some(u.file.kind) || disk.checksum != u.file.checksum)
+    was_replaced(fs, &u.file)
 }
 
 /// What is at a path.

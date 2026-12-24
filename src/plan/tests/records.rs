@@ -423,6 +423,53 @@ fn what_was_replaced_is_recorded_as_it_is_or_forgotten() {
     }
 }
 
+/// The directory created above what is written is moved elsewhere, and linked
+/// to where it was.
+#[cfg(unix)]
+#[test]
+fn a_created_parent_which_was_moved_and_linked_to_is_forgotten() {
+    for (to, up) in [("up", "up"), ("home://up", "home/up")] {
+        let copy = COPY.replace("\"dst\"", &format!("\"{to}/dst\""));
+        let link = format!("[[systems]]\ntype = \"link\"\npath = \"{to}/dst\"\nlink = \"dots\"\n");
+
+        for (system, below) in [(copy, &["dst", "dst/a"][..]), (link, &["dst"])] {
+            let t = Fixture::new();
+            let up = t.root().join(up);
+            let moved = t.root().join("moved");
+
+            t.write(t.root().join("src/a"), "a\n");
+            t.mkdir(&t.root().join("dots"));
+            t.mkdir(&t.dirs().home);
+            t.run(&system, data());
+
+            let recorded = || {
+                let files = t.files().into_values().map(|r| PathBuf::from(r.path));
+                files.collect::<HashSet<_>>()
+            };
+
+            let below = below.iter().map(|p| up.join(p)).collect::<HashSet<_>>();
+            assert!(recorded().contains(&up), "{system}");
+
+            t.fs().rename(&up, &moved).unwrap();
+            t.symlink(moved.to_str().unwrap(), &up);
+
+            // Another run changes nothing.
+            for _ in 0..2 {
+                t.run(&system, data());
+                assert_eq!(recorded(), below, "{system}");
+                assert_eq!(t.verify(), Ok(()), "{system}");
+            }
+
+            // Only what was written is removed, through the link.
+            t.run("systems = []\n", data());
+            assert!(t.files().is_empty(), "{system}");
+            assert!(t.is_symlink(&up), "{system}");
+            assert!(t.is_dir(&moved), "{system}");
+            assert_eq!(t.kind(&moved.join("dst")), None, "{system}");
+        }
+    }
+}
+
 /// As an older version records the directory it copies to.
 #[cfg(unix)]
 #[test]
