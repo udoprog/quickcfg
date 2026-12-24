@@ -193,22 +193,21 @@ impl Plan {
             let files = paths.iter().map(|p| &p.file).collect::<Vec<_>>();
             let by_time = paths.iter().find_map(|p| p.by_time.as_deref());
 
-            // A directory where something else was written. Unless that is a
-            // symlink which leads to it, someone else replaced what was
-            // written, and the directory is not ours to remove.
+            // What was written where a directory is listed can be a symlink
+            // which leads to it. If something else is there now, someone else
+            // replaced what was written, and it is not ours to remove. That can
+            // also be a symlink, to where the directory was moved.
             if let Some(first) = files.first()
                 && first.kind == FileKind::Directory
                 && let Some(r) = state.files.get(uri)
                 && r.path == first.path
-                && r.kind != FileKind::Directory
             {
                 let disk = on_disk(fs, Path::new(&r.path))?;
 
-                if disk.is_some_and(|d| d.kind == Some(FileKind::Directory)) {
+                if disk.is_some_and(|d| d.kind != Some(r.kind) || d.checksum != r.checksum) {
                     check.forget.push((uri.to_owned(), r.path.clone()));
+                    continue;
                 }
-
-                continue;
             }
 
             if let Some(file) = adopt(fs, state, uri, &files, by_time)? {

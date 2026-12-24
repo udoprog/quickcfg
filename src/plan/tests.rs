@@ -286,6 +286,24 @@ impl Fixture {
         Ok(out)
     }
 
+    /// Compare what is recorded with what is there, as `qc verify` does.
+    #[cfg(unix)]
+    fn verify(&self) -> Result<(), String> {
+        let recorder = Recorder::new();
+
+        let result = crate::verify::run(crate::verify::Verify {
+            fs: &self.fs(),
+            root: self.root(),
+            dirs: Some(&self.dirs()),
+            db: &self.db,
+            global_excludes: false,
+            opts: &Opts::try_parse_from(["qc", "verify"]).unwrap(),
+            scope: &recorder,
+        });
+
+        result.map_err(|error| format!("{error:#}\n{}", printed(&recorder.end())))
+    }
+
     /// Run every unit of `plan`, reporting to `scope`.
     fn execute(
         &self,

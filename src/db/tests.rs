@@ -149,7 +149,14 @@ fn separators_at_the_end_are_removed() {
          ('/unknown', '/unknown', 'symlink', 0, 'link', 1),
          ('/unknown/', '/unknown/', 'directory', 0, 'copy-dir', 1),
          ('/name\', '/name\', 'directory', 0, 'copy-dir', 1),
+         ('/last\', '/last\', 'symlink', 0, 'link', 2),
+         ('/last\/', '/last\/', 'directory', 0, 'copy-dir', 1),
+         ('/other', '/other', 'symlink', 0, 'link', 1),
+         ('/other\', '/other\', 'symlink', 0, 'link', 2),
+         ('/other\/', '/other\/', 'directory', 0, 'copy-dir', 1),
          ('C:\b\', 'C:\b\', 'directory', 0, 'copy-dir', 1),
+         ('C:\both\', 'C:\both\', 'directory', 0, 'copy-dir', 1),
+         ('C:\both/', 'C:\both/', 'directory', 0, 'link-dir', 2),
          ('qc://home/c', '/h/c/', 'directory', 0, 'copy-dir', 1)",
     )
     .unwrap();
@@ -160,10 +167,14 @@ fn separators_at_the_end_are_removed() {
     let expected = [
         "/a /a directory",
         "/a/file /a/file file",
+        "/last\\ /last\\ symlink",
         "/name\\ /name\\ directory",
         "/newer-dir /newer-dir directory",
         "/newer-link /newer-link symlink",
+        "/other /other symlink",
+        "/other\\ /other\\ symlink",
         "C:\\b C:\\b directory",
+        "C:\\both C:\\both directory",
         "qc://home/c /h/c directory",
     ];
     assert_eq!(rows(&c, sql), expected);

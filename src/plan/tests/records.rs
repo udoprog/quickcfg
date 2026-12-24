@@ -307,6 +307,122 @@ fn what_replaced_a_deleted_link_or_directory_has_its_record() {
     }
 }
 
+/// What can be at a path which was written, once someone else changed it.
+#[cfg(unix)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Now {
+    Same,
+    Nothing,
+    LinkToDirectory,
+    LinkToFile,
+    Directory,
+    File,
+}
+
+/// Whatever is where something was written, a run which succeeds leaves only
+/// records of what is there, and nothing of someone else is removed later.
+#[cfg(unix)]
+#[test]
+fn what_was_replaced_is_recorded_as_it_is_or_forgotten() {
+    use Now::*;
+
+    let systems = |to: &str| {
+        let link = format!("[[systems]]\ntype = \"link\"\npath = \"{to}\"\nlink = \"dots\"\n");
+        let copy = COPY.replace("\"dst\"", &format!("\"{to}\""));
+        let link_dir = copy.replace("copy-dir", "link-dir");
+
+        // What is written, below the path of the system, and when a run with
+        // it succeeds.
+        [
+            (link, "", &[Same, Nothing][..]),
+            (
+                copy.clone(),
+                "",
+                &[Same, Nothing, LinkToDirectory, Directory],
+            ),
+            (link_dir, "", &[Same, Nothing, LinkToDirectory, Directory]),
+            (copy, "a", &[Same, Nothing]),
+        ]
+    };
+
+    for (to, dst) in [("dst", "dst"), ("home://dst", "home/dst")] {
+        for (system, below, succeeds) in systems(to) {
+            for now in [Same, Nothing, LinkToDirectory, LinkToFile, Directory, File] {
+                let case = format!("{now:?} at {below:?} of {system}");
+                let t = Fixture::new();
+                let mine = t.root().join("mine");
+                let path = t.root().join(dst).join(below);
+                let path = without_separator(&path).to_owned();
+
+                t.write(t.root().join("src/a"), "a\n");
+                t.write(t.root().join("dots/b"), "b\n");
+                t.write(mine.join("file"), "mine\n");
+                t.mkdir(&t.dirs().home);
+                t.run(&system, data());
+
+                if now != Same {
+                    match t.kind(&path) {
+                        Some(Kind::Dir) => t.remove_dir_all(&path),
+                        _ => t.remove_file(&path),
+                    }
+                }
+
+                // What someone else made, with its contents.
+                let theirs = match now {
+                    Same | Nothing => None,
+                    LinkToDirectory => {
+                        t.symlink(mine.to_str().unwrap(), &path);
+                        Some(path.join("file"))
+                    }
+                    LinkToFile => {
+                        t.symlink(mine.join("file").to_str().unwrap(), &path);
+                        Some(path.clone())
+                    }
+                    Directory => {
+                        t.write(path.join("file"), "mine\n");
+                        Some(path.join("file"))
+                    }
+                    File => {
+                        t.write(&path, "mine\n");
+                        Some(path.clone())
+                    }
+                };
+
+                let kind = t.kind(&path);
+                let result = t.try_run(&[], &system, data());
+                assert_eq!(result.is_ok(), succeeds.contains(&now), "{case}{result:?}");
+
+                if result.is_ok() {
+                    // Another run changes nothing.
+                    let files = t.files();
+                    t.run(&system, data());
+                    assert_eq!(t.files(), files, "{case}");
+
+                    let paths = files.values().map(|r| Path::new(&r.path));
+                    let paths = paths.collect::<HashSet<_>>();
+                    assert_eq!(paths.len(), files.len(), "{case}");
+                    assert_eq!(t.verify(), Ok(()), "{case}");
+
+                    t.run("systems = []\n", data());
+                    assert!(t.files().is_empty(), "{case}");
+                }
+
+                match theirs {
+                    Some(theirs) => {
+                        assert_eq!(t.kind(&path), kind, "{case}");
+                        assert_eq!(t.read(&theirs), "mine\n", "{case}");
+                    }
+                    None => assert!(!t.exists(&path), "{case}"),
+                }
+
+                assert_eq!(t.read(mine.join("file")), "mine\n", "{case}");
+                assert_eq!(t.read(t.root().join("src/a")), "a\n", "{case}");
+                assert_eq!(t.read(t.root().join("dots/b")), "b\n", "{case}");
+            }
+        }
+    }
+}
+
 /// As an older version records the directory it copies to.
 #[cfg(unix)]
 #[test]
@@ -352,6 +468,32 @@ fn a_link_which_is_copied_through_stays_recorded() {
 
     t.run("systems = []\n", data());
     assert!(!t.exists(&dst));
+}
+
+/// The link which is copied through is no longer the one which was written.
+#[cfg(unix)]
+#[test]
+fn a_link_pointed_elsewhere_and_copied_through_is_forgotten() {
+    let t = Fixture::new();
+    let dst = t.root().join("dst");
+
+    t.write(t.root().join("src/a"), "a\n");
+    t.mkdir(&t.root().join("disk"));
+    t.mkdir(&t.root().join("other"));
+    t.run(
+        "[[systems]]\ntype = \"link\"\npath = \"dst\"\nlink = \"disk\"\n",
+        data(),
+    );
+
+    t.remove_file(&dst);
+    t.symlink("other", &dst);
+    t.run(COPY, data());
+    assert!(!t.files().contains_key(dst.to_str().unwrap()));
+    assert_eq!(t.verify(), Ok(()));
+
+    t.run("systems = []\n", data());
+    assert!(t.is_symlink(&dst));
+    assert!(!t.exists(&t.root().join("other/a")));
 }
 
 /// Someone replaces a file while the plan which found it up to date is checked.
