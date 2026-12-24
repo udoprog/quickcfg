@@ -1,10 +1,11 @@
 use crate::{
     environment as e,
     error::Error,
+    packages,
     system::SystemInput,
     unit::{self, SystemUnit},
 };
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fmt;
 
 system_struct! {
@@ -111,19 +112,16 @@ impl Install {
             }
         };
 
-        let mut to_install = all_packages.iter().cloned().collect::<HashSet<_>>();
-
         // Listing can refresh package metadata over the network.
         let checked = !opts.dry_run();
 
-        if checked {
-            for package in package_manager.list_packages()? {
-                to_install.remove(&package.name);
-            }
-        }
+        let installed = if checked {
+            package_manager.list_packages()?
+        } else {
+            Vec::new()
+        };
 
-        let mut to_install = to_install.into_iter().collect::<Vec<_>>();
-        to_install.sort();
+        let to_install = packages::missing(&*package_manager, &all_packages, &installed);
 
         // thread-local if package manager requires user interaction.
         let thread_local = package_manager.needs_interaction();

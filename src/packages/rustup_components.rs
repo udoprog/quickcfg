@@ -14,7 +14,7 @@ impl PackageManager {
     /// Construct a new rustup package manager.
     pub fn new() -> Self {
         PackageManager {
-            rustup: rustup::Rustup::new("component", "add"),
+            rustup: rustup::Rustup::new("component", "add", &["--installed"]),
         }
     }
 }

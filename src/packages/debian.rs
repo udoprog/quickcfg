@@ -44,57 +44,82 @@ impl Apt {
 }
 
 #[derive(Debug)]
-pub struct DpkgQuery {
+pub struct Dpkg {
+    dpkg: command::Command,
     dpkg_query: command::Command,
 }
 
-impl DpkgQuery {
-    /// Create a new dpkg-query command wrapper.
+impl Dpkg {
+    /// Create a new dpkg command wrapper.
     pub fn new() -> Self {
-        DpkgQuery {
+        Dpkg {
+            dpkg: command::Command::new(os::command("dpkg")),
             dpkg_query: command::Command::new(os::command("dpkg-query")),
         }
     }
 
     /// List all the packages which are installed.
     pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
-        let mut out = Vec::new();
+        let mut dpkg = self.dpkg.clone();
+        dpkg.arg("--print-architecture");
+        let native = dpkg.run_stdout()?;
 
         let mut dpkg_query = self.dpkg_query.clone();
-        dpkg_query.args(&["-W", "--showformat=${db:Status-Abbrev}${binary:Package}\\n"]);
+        dpkg_query.args([
+            "-W",
+            "--showformat=${db:Status-Abbrev} ${Package} ${Architecture}\\n",
+        ]);
 
-        for line in dpkg_query.run_lines()? {
-            let line = line.trim();
+        parse_installed(&dpkg_query.run_stdout()?, native.trim())
+    }
+}
 
-            if line.is_empty() {
-                continue;
-            }
+/// The installed packages in lines of a status, a name and an architecture.
+///
+/// Each is there as `name:arch`, and as `name` unless it is for another
+/// architecture than `native`, since `apt install name` picks the native one.
+fn parse_installed(output: &str, native: &str) -> Result<Vec<Package>, Error> {
+    let mut out = Vec::new();
 
-            let mut it = line.split(' ');
-            let status = it
-                .next()
-                .with_context(|| Message::MissingPackageStatus(line.to_owned()))?;
-            let name = it
-                .next()
-                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
+    for line in output.lines() {
+        let mut it = line.split_whitespace();
 
-            if status != "ii" {
-                continue;
-            }
+        let Some(status) = it.next() else {
+            continue;
+        };
 
+        // What is wanted, then what it is, then any error: a package on hold
+        // is `hi`.
+        if status.len() != 2 || !status.ends_with('i') {
+            continue;
+        }
+
+        let name = it
+            .next()
+            .with_context(|| Message::MissingPackageName(line.to_owned()))?;
+
+        let arch = it
+            .next()
+            .with_context(|| Message::MissingArchitecture(name.to_owned()))?;
+
+        if arch == native || arch == "all" {
             out.push(Package {
-                name: name.to_string(),
+                name: name.to_owned(),
             });
         }
 
-        Ok(out)
+        out.push(Package {
+            name: format!("{name}:{arch}"),
+        });
     }
+
+    Ok(out)
 }
 
 /// Packages abstraction for Debian.
 #[derive(Debug)]
 pub struct PackageManager {
-    dpkg_query: DpkgQuery,
+    dpkg: Dpkg,
     apt: Apt,
 }
 
@@ -102,7 +127,7 @@ impl PackageManager {
     /// Construct a new debian package manager.
     pub fn new() -> Self {
         PackageManager {
-            dpkg_query: DpkgQuery::new(),
+            dpkg: Dpkg::new(),
             apt: Apt::new(),
         }
     }
@@ -128,10 +153,49 @@ impl super::PackageManager for PackageManager {
     }
 
     fn list_packages(&self) -> Result<Vec<Package>, Error> {
-        self.dpkg_query.list_installed()
+        self.dpkg.list_installed()
     }
 
     fn install_packages(&self, scope: &Scope, packages: &[String]) -> Result<(), Error> {
         self.apt.install_packages(scope, packages)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_installed;
+
+    #[test]
+    fn installed() {
+        let output = "\
+ii  adduser all
+ii  libssl-dev amd64
+ii  libssl-dev i386
+hi  linux-image-amd64 amd64
+rc  removed amd64
+iU  unpacked amd64
+iiR broken amd64
+ii  wine32 i386
+";
+
+        let names = parse_installed(output, "amd64")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            names,
+            [
+                "adduser",
+                "adduser:all",
+                "libssl-dev",
+                "libssl-dev:amd64",
+                "libssl-dev:i386",
+                "linux-image-amd64",
+                "linux-image-amd64:amd64",
+                "wine32:i386",
+            ]
+        );
     }
 }

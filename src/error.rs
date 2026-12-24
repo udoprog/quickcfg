@@ -41,9 +41,7 @@ pub enum Message {
     UnknownPackageManager(String),
     #[message("no package name in `{0}`")]
     MissingPackageName(String),
-    #[message("no package status in `{0}`")]
-    MissingPackageStatus(String),
-    #[message("no architecture in package name `{0}`")]
+    #[message("no architecture for package `{0}`")]
     MissingArchitecture(String),
     #[cfg(windows)]
     #[message("listing installed MSI products")]

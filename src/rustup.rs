@@ -1,9 +1,9 @@
 //! Packages abstraction for rustup.
 
-use crate::error::{Error, Message};
+use crate::error::Error;
 use crate::{command, os, packages::Package};
-use because::Context as _;
 use fanfare::Scope;
+use std::env::consts;
 use std::ffi::OsStr;
 
 #[derive(Debug)]
@@ -11,15 +11,22 @@ pub struct Rustup {
     rustup: command::Command,
     sub_command: &'static str,
     install: &'static str,
+    list_args: &'static [&'static str],
 }
 
 impl Rustup {
-    /// Create a new rustup command wrapper.
-    pub fn new(sub_command: &'static str, install: &'static str) -> Self {
+    /// Create a new rustup command wrapper, passing `list_args` on to `list` so
+    /// that it only prints what is installed.
+    pub fn new(
+        sub_command: &'static str,
+        install: &'static str,
+        list_args: &'static [&'static str],
+    ) -> Self {
         Rustup {
             rustup: command::Command::new(os::command("rustup")),
             sub_command,
             install,
+            list_args,
         }
     }
 
@@ -48,47 +55,112 @@ impl Rustup {
 
     /// List all the packages which are installed.
     pub fn list_installed(&self) -> Result<Vec<Package>, Error> {
-        use std::env::consts;
-
-        let mut out = Vec::new();
-
         let mut rustup = self.rustup.clone();
         rustup.arg(self.sub_command);
         rustup.arg("list");
+        rustup.args(self.list_args);
 
-        for line in rustup.run_lines()? {
-            if line.starts_with(char::is_whitespace) {
-                continue;
-            }
+        // What Rust calls `x86` is `i686` in the name of a host.
+        let arch = match consts::ARCH {
+            "x86" => "i686",
+            arch => arch,
+        };
 
-            let line = line.trim();
+        Ok(parse_installed(&rustup.run_stdout()?, arch))
+    }
+}
 
-            if line.is_empty() {
-                continue;
-            }
+/// The names in a list of toolchains or installed components, both as they are
+/// and without the target if it is one for `arch`.
+fn parse_installed(output: &str, arch: &str) -> Vec<Package> {
+    let target = format!("-{arch}-");
+    let mut out = Vec::new();
 
-            let mut it = line.split(' ');
+    for line in output.lines() {
+        let mut it = line.split_whitespace();
 
-            let name = it
-                .next()
-                .with_context(|| Message::MissingPackageName(line.to_owned()))?;
+        let Some(name) = it.next() else {
+            continue;
+        };
 
-            match it.next() {
-                Some("(default)") => {}
-                Some("(installed)") => {}
-                _ => continue,
-            }
+        // Anything but a note like `(active, default)` after the name makes it
+        // a sentence, such as `no installed toolchains`.
+        if it.next().is_some_and(|note| !note.starts_with('(')) {
+            continue;
+        }
 
-            let name = match name.split_once(consts::ARCH) {
-                Some((name, _)) => name.trim_matches('-'),
-                None => continue,
-            };
-
+        if let Some((short, _)) = name.split_once(&target) {
             out.push(Package {
-                name: name.to_string(),
+                name: short.to_owned(),
             });
         }
 
-        Ok(out)
+        out.push(Package {
+            name: name.to_owned(),
+        });
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_installed;
+
+    fn names(output: &str) -> Vec<String> {
+        parse_installed(output, "x86_64")
+            .into_iter()
+            .map(|p| p.name)
+            .collect()
+    }
+
+    #[test]
+    fn toolchains() {
+        let output = "\
+stable-x86_64-unknown-linux-gnu (active, default)
+nightly-x86_64-unknown-linux-gnu
+1.98.1-x86_64-unknown-linux-gnu
+nightly-aarch64-unknown-linux-gnu
+custom
+";
+
+        assert_eq!(
+            names(output),
+            [
+                "stable",
+                "stable-x86_64-unknown-linux-gnu",
+                "nightly",
+                "nightly-x86_64-unknown-linux-gnu",
+                "1.98.1",
+                "1.98.1-x86_64-unknown-linux-gnu",
+                "nightly-aarch64-unknown-linux-gnu",
+                "custom",
+            ]
+        );
+    }
+
+    #[test]
+    fn no_toolchains() {
+        assert!(names("no installed toolchains\n").is_empty());
+        assert!(names("").is_empty());
+    }
+
+    #[test]
+    fn components() {
+        let output = "\
+clippy-x86_64-unknown-linux-gnu
+rust-src
+rust-std-wasm32-unknown-unknown
+";
+
+        assert_eq!(
+            names(output),
+            [
+                "clippy",
+                "clippy-x86_64-unknown-linux-gnu",
+                "rust-src",
+                "rust-std-wasm32-unknown-unknown",
+            ]
+        );
     }
 }

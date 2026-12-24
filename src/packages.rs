@@ -14,6 +14,7 @@ mod winget;
 use crate::error::{Error, Message};
 use crate::facts::{self, Facts};
 use fanfare::Scope;
+use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -113,6 +114,24 @@ fn test(manager: impl PackageManager + 'static) -> Result<Option<Arc<dyn Package
     }
 }
 
+/// The packages in `wanted` which are not in `installed`, in order.
+pub(crate) fn missing(
+    manager: &dyn PackageManager,
+    wanted: &BTreeSet<String>,
+    installed: &[Package],
+) -> Vec<String> {
+    let installed = installed
+        .iter()
+        .map(|p| manager.normalize(&p.name))
+        .collect::<HashSet<_>>();
+
+    wanted
+        .iter()
+        .filter(|name| !installed.contains(&manager.normalize(name)))
+        .cloned()
+        .collect()
+}
+
 /// The trait that describes a package manager.
 pub trait PackageManager: fmt::Debug + Sync + Send {
     /// Is this a primary package manager?
@@ -132,6 +151,12 @@ pub trait PackageManager: fmt::Debug + Sync + Send {
 
     /// Get the name of the current package manager.
     fn name(&self) -> &str;
+
+    /// The form of a package's name which is equal for every spelling the
+    /// package manager takes as the same.
+    fn normalize(&self, package: &str) -> String {
+        package.to_owned()
+    }
 
     /// Test if package manager is usable.
     fn test(&self) -> Result<bool, Error>;
