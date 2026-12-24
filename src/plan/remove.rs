@@ -140,7 +140,7 @@ impl<'a> Disk<'a> {
 
         for path in produced {
             above.add(fs, path)?;
-            places.extend(place(fs, path)?);
+            places.extend(Place::of(fs, path)?);
         }
 
         above.places.extend(places);
@@ -153,7 +153,7 @@ impl<'a> Disk<'a> {
             produced: above.places,
             leaves: leaves
                 .iter()
-                .filter_map(|path| place(fs, path).transpose())
+                .filter_map(|path| Place::of(fs, path).transpose())
                 .collect::<Result<_, _>>()?,
         })
     }
@@ -197,7 +197,7 @@ impl<'a> Disk<'a> {
     fn is_source(&self, file: &FileRecord, found: Place) -> bool {
         file.source.as_deref().is_some_and(|source| {
             // A source which can't be read is not what was just found.
-            place(self.fs, &self.root.join(source)).is_ok_and(|source| source == Some(found))
+            Place::of(self.fs, &self.root.join(source)).is_ok_and(|source| source == Some(found))
         })
     }
 
@@ -232,12 +232,6 @@ impl<'a> Disk<'a> {
 
         Ok(false)
     }
-}
-
-fn place(fs: &Filesystem, path: &Path) -> Result<Option<Place>, Error> {
-    file_system::try_open_meta(fs, path)?
-        .map(|meta| Place::new(fs, path, &meta))
-        .transpose()
 }
 
 /// Every directory and symlink passed through to get to the paths added.

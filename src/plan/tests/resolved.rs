@@ -83,18 +83,22 @@ fn sources_are_kept_when_linked_instead() {
     let t = Fixture::new();
     let dirs = linked_to_source(&t);
 
-    // The link differs in how it is written, so it is replaced.
+    let dst = dirs.home.join("dst");
+
+    // The link leads there through another one, so it is replaced.
+    symlink(&t, &t.root().join("src"), &dirs.home.join("other"));
+    t.remove_file(&dst);
+    t.symlink("other", &dst);
+
     let link = link("home://dst", "src");
     t.try_run_in(&dirs, &["--force"], &link, data()).unwrap();
+    assert_eq!(t.read_link(&dst), Path::new("../qc/src"));
     assert_sources(&t, "src");
     assert_eq!(t.files().len(), 1);
 
-    // As it does when it is already what is wanted.
+    // As it does when it already leads there, however that is written.
     let t = Fixture::new();
     let dirs = linked_to_source(&t);
-    let dst = dirs.home.join("dst");
-    t.remove_file(&dst);
-    t.symlink("../qc/src", &dst);
 
     run(&t, &dirs, &link);
     assert_sources(&t, "src");

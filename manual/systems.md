@@ -69,9 +69,11 @@ to = "qc://home/.config/nvim"
 * `to` (required): where to create the directories and symlinks.
 
 Symlinks are created as relative paths, so they keep working if the
-configuration root and your home directory move together. Unlike symlinking
-the whole directory at once, mirroring files leaves room in `to` for local
-files that aren't in your repository.
+configuration root and your home directory move together. They are relative to
+where `to` is on disk, so they also work if it is below a symlink, such as a
+`~/.config` which is kept somewhere else. Unlike symlinking the whole directory
+at once, mirroring files leaves room in `to` for local files that aren't in your
+repository.
 
 ## `link`
 
@@ -84,18 +86,21 @@ path = "qc://home/.vimrc"
 link = "qc://home/.config/nvim/init.vim"
 ```
 
-* `path` (required): where to create the symlink.
+* `path` (required): where to create the symlink. Missing parent directories are
+  created.
 * `link` (required): what the symlink points to.
 
 `link` uses the same path rules as any other path—relative to the
 configuration root unless it starts with `qc://`. It is written into the
 symlink relative to `path`'s parent directory, so the example above creates
-`~/.vimrc -> .config/nvim/init.vim`.
+`~/.vimrc -> .config/nvim/init.vim`. If that directory is below a symlink, it is
+relative to where the directory is on disk.
 
-An existing symlink pointing elsewhere is repointed if `qc` made it and it
-has not been changed since; otherwise `qc` stops before changing anything
-unless `--force` is given (see [Files changed outside
-qc](state.md#files-changed-outside-qc)). An existing regular file or
+An existing symlink which already leads to `link` is left alone, even if it is
+written in another way, such as with an absolute path. One pointing elsewhere is
+repointed if `qc` made it and it has not been changed since; otherwise `qc`
+stops before changing anything unless `--force` is given (see [Files changed
+outside qc](state.md#files-changed-outside-qc)). An existing regular file or
 directory at `path` is always an error.
 
 ## `git-sync`

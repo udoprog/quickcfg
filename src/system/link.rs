@@ -1,5 +1,5 @@
 use crate::{
-    FileSystem, environment as e,
+    environment as e,
     error::{Error, Message},
     state::FileKind,
     system::SystemInput,
@@ -58,16 +58,11 @@ impl Link {
 
         let m = file_system.try_open_meta(&path)?;
 
-        // try to relativize link.
-        let relative = if link.is_absolute() {
-            path.parent()
-                .and_then(|p| FileSystem::path_relative_from(&link, p))
-                .unwrap_or_else(|| link.clone())
-        } else {
-            link.clone()
-        };
+        if let Some(parent) = path.parent() {
+            units.extend(file_system.create_dir_all(parent)?);
+        }
 
-        match file_system.symlink(&link, &path, relative, m.as_ref())? {
+        match file_system.link_to(&link, &path, m.as_ref())? {
             Some(unit) => units.push(unit),
             None => input.record_unchanged(&path, FileKind::Symlink, Some(&link))?,
         }

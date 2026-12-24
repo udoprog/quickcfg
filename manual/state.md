@@ -90,8 +90,9 @@ parsed, `qc` reports the error and asks whether to remove it
 * **Directories**: created when missing.
 * **Symlinks** ([`link`](systems.md#link), [`link-dir`](systems.md#link-dir),
   and symlinks inside `copy-dir`): created when missing and left alone when
-  they already point to the right target. A symlink pointing elsewhere is
-  repointed, once checked as below.
+  they already point to the right target. For `link` and `link-dir` it does not
+  matter how the target is written, only where it leads to. A symlink pointing
+  elsewhere is repointed, once checked as below.
 * **Packages** ([`install`](systems.md#install)): skipped if the package list
   matches the last successful install and that install happened less than
   `package_refresh` ago. Otherwise `qc` queries installed packages and

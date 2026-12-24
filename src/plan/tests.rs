@@ -1587,6 +1587,8 @@ paths = [
 
 mod downloads;
 mod from_db;
+#[cfg(unix)]
+mod links;
 mod records;
 mod removals;
 mod requires;

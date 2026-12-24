@@ -118,6 +118,85 @@ impl<'a> FileSystem<'a> {
         dependency!(Dir, self, path)
     }
 
+    /// Try to create a symlink at `path` which leads to `to`, replacing one
+    /// which leads elsewhere. One which leads there is kept, however its target
+    /// is written.
+    pub fn link_to(
+        &self,
+        to: &Path,
+        path: &Path,
+        meta: Option<&Metadata>,
+    ) -> Result<Option<SystemUnit>, Error> {
+        if meta.is_some_and(|m| m.kind() == Kind::Symlink) && self.leads_to(path, to)? {
+            return Ok(None);
+        }
+
+        self.symlink(to, path, self.relative_link(to, path)?, meta)
+    }
+
+    /// Whether the target of the symlink at `path` names the same thing as
+    /// `to`. What can't be looked up does not.
+    fn leads_to(&self, path: &Path, to: &Path) -> Result<bool, Error> {
+        let link = self
+            .fs
+            .read_link(path)
+            .with_context(|| Message::ReadingLink(path.to_owned()))?;
+
+        let target = path.parent().unwrap_or(path).join(link);
+        let place = |path: &Path| Place::of(self.fs, path).ok().flatten();
+        Ok(place(&target).is_some_and(|target| place(to) == Some(target)))
+    }
+
+    /// The target of a symlink at `path` which leads to `to`, relative to the
+    /// directory `path` is in.
+    ///
+    /// The system follows `..` from where that directory is on disk, which is
+    /// somewhere else than its path says if anything in it is a symlink.
+    fn relative_link(&self, to: &Path, path: &Path) -> Result<PathBuf, Error> {
+        let Some(parent) = path.parent() else {
+            return Ok(to.to_owned());
+        };
+
+        // Resolved in both, so that they still have it in common. What follows
+        // in `to` is kept, as symlinks there may be meant to be changed.
+        let shared = parent
+            .components()
+            .zip(to.components())
+            .take_while(|(a, b)| a == b)
+            .map(|(a, _)| a)
+            .collect::<PathBuf>();
+
+        let target = match to.strip_prefix(&shared) {
+            Ok(rest) if !shared.as_os_str().is_empty() => self.resolve(&shared)?.join(rest),
+            _ => to.to_owned(),
+        };
+
+        let link = Self::path_relative_from(&target, &self.resolve(parent)?);
+        Ok(link.unwrap_or_else(|| to.to_owned()))
+    }
+
+    /// Where `dir` is on disk, or will be once the directories missing from it
+    /// are created.
+    fn resolve(&self, dir: &Path) -> Result<PathBuf, Error> {
+        for existing in dir.ancestors() {
+            if !self.is_dir(existing) {
+                continue;
+            }
+
+            let real = self
+                .fs
+                .canonicalize(existing)
+                .with_context(|| Message::ReadingMetadata(existing.to_owned()))?;
+
+            return Ok(match dir.strip_prefix(existing) {
+                Ok(rest) => real.join(rest),
+                Err(..) => real,
+            });
+        }
+
+        Ok(dir.to_owned())
+    }
+
     /// Try to create a symlink, replacing one which points elsewhere.
     pub fn symlink(
         &self,
@@ -560,6 +639,13 @@ pub(crate) struct Place {
 }
 
 impl Place {
+    /// The place of `path`, or `None` if nothing is there.
+    pub(crate) fn of(fs: &Filesystem, path: &Path) -> Result<Option<Self>, Error> {
+        try_open_meta(fs, path)?
+            .map(|meta| Place::new(fs, path, &meta))
+            .transpose()
+    }
+
     /// The place of `path`, given its metadata as [`try_open_meta`] reads it.
     pub(crate) fn new(fs: &Filesystem, path: &Path, meta: &Metadata) -> Result<Self, Error> {
         let parent = if meta.kind() == Kind::Dir {
