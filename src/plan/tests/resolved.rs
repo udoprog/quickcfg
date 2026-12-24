@@ -163,6 +163,29 @@ fn below_a_written_link_is_kept() {
     );
 }
 
+/// The link is there before it is planned, so nothing changes during the run.
+#[cfg(unix)]
+#[test]
+fn below_an_unchanged_link_is_kept() {
+    let t = Fixture::new();
+    let dirs = dirs(&t);
+    let home = &dirs.home;
+
+    t.write(t.root().join("src/a"), "a\n");
+    t.write(home.join("two/x/a"), "a\n");
+    run(&t, &dirs, &copy("src", "home://l/x"));
+
+    t.remove_dir_all(&home.join("l"));
+    t.symlink("two", &home.join("l"));
+
+    run(&t, &dirs, &link("home://l", "home://two"));
+    assert_eq!(t.read(home.join("two/x/a")), "a\n");
+    assert_eq!(
+        t.files().into_keys().collect::<Vec<_>>(),
+        ["qc://home/l".to_owned()]
+    );
+}
+
 /// `~/link` is a symlink to `~/disk`.
 #[cfg(unix)]
 #[test]
