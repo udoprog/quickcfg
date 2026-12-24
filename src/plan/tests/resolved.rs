@@ -294,7 +294,7 @@ fn replaced_after_planning_is_kept() {
     t.write(root.join("src/sub/b"), "b\n");
     t.run(&copy("src", "dst"), data());
 
-    let config = config();
+    let config = empty_config();
     let mut state = t.db.load().unwrap().into_state(&config, Timestamp::now());
     let plan = t.build(&[], NONE, &data(), &state).unwrap();
 

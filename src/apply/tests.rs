@@ -11,6 +11,7 @@ use std::fmt;
 use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
+use std::slice;
 use std::sync::{Arc, Mutex};
 use terrarium::Memory;
 
@@ -539,7 +540,7 @@ fn only_reset_repos_resets_repositories() {
         f.repo.fs.read_to_string(f.user.join("a")).unwrap(),
         "mine\n"
     );
-    assert_eq!(f.resets(), [f.repo.root.clone()]);
+    assert_eq!(f.resets(), slice::from_ref(&f.repo.root));
 
     // Neither is due, but the hint to use it must not lead nowhere.
     f.repo.fs.put(f.user.join("a"), b"a2\n").unwrap();

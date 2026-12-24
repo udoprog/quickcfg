@@ -1,5 +1,6 @@
 use super::*;
 use reqwest::StatusCode;
+use std::slice;
 
 const DOWNLOAD: &str = r#"
 [[systems]]
@@ -17,7 +18,7 @@ url = "https://example.com/program"
 
 /// Plan and run, returning the ids which have run once, or what failed.
 fn run(t: &Fixture, systems: &str) -> Result<Vec<String>, String> {
-    let config = config();
+    let config = empty_config();
     let data = Data::new(None, []);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
@@ -46,7 +47,7 @@ fn saves_the_body() {
 
     run(&t, DOWNLOAD).unwrap();
     assert_eq!(t.read(&file), "contents");
-    assert_eq!(names(&t, &t.root().join("out")), [file.clone()]);
+    assert_eq!(names(&t, &t.root().join("out")), slice::from_ref(&file));
 
     // It is there, so it is not downloaded again.
     t.http.body = "other";
