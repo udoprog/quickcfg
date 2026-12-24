@@ -6,7 +6,7 @@ use super::*;
 const NONE: &str = "systems = []\n";
 
 fn data() -> Data {
-    Data::new(None, [])
+    Data::new([])
 }
 
 fn copy(from: &str, to: &str) -> String {

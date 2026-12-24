@@ -3,7 +3,7 @@
 use super::*;
 
 fn data() -> Data {
-    Data::new(None, [])
+    Data::new([])
 }
 
 /// The checksum recorded for the given path.

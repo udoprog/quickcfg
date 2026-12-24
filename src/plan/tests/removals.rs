@@ -11,7 +11,7 @@ fn setup(t: &Fixture) -> (PathBuf, PathBuf) {
     let root = t.root();
     t.write(root.join(native("src/a.txt")), "a\n");
     t.write(root.join(native("src/sub/b.txt")), "b\n");
-    t.run(DOTS, Data::new(None, []));
+    t.run(DOTS, Data::new([]));
 
     let (a, b) = (
         root.join(native("dst/a.txt")),
@@ -66,7 +66,7 @@ fn removed_at_the_source() {
         BTreeSet::from([uri(&b).to_owned(), uri(&sub).to_owned()])
     );
 
-    t.run(DOTS, Data::new(None, []));
+    t.run(DOTS, Data::new([]));
     assert!(!t.exists(&b));
     assert!(!t.exists(&sub));
     assert!(t.is_file(&a));
@@ -77,7 +77,7 @@ fn removed_at_the_source() {
     assert!(recorded.contains_key(uri(&a)));
 
     // Dropping the system removes everything it wrote.
-    t.run("systems = []\n", Data::new(None, []));
+    t.run("systems = []\n", Data::new([]));
     assert!(!t.exists(&root.join("dst")));
     assert!(t.is_file(&root.join(native("src/a.txt"))));
     assert!(t.files().is_empty());
@@ -99,7 +99,7 @@ fn removed_by_hand_is_forgotten() {
             .all(|u| u.change.as_ref().is_none_or(|c| c.path != b))
     );
 
-    t.run(DOTS, Data::new(None, []));
+    t.run(DOTS, Data::new([]));
     assert!(!t.files().contains_key(uri(&b)));
     // Still copied from `src/sub`, which is empty.
     assert!(t.is_dir(&root.join(native("dst/sub"))));
@@ -129,7 +129,7 @@ fn removing_modified() {
         "{text}"
     );
 
-    let error = t.try_run(&[], DOTS, Data::new(None, [])).unwrap_err();
+    let error = t.try_run(&[], DOTS, Data::new([])).unwrap_err();
     assert!(error.starts_with("1 path(s) were changed"), "{error}");
     assert!(
         error.contains(&format!("! modified    {} (5 bytes)", b.display())),
@@ -142,7 +142,7 @@ fn removing_modified() {
     assert!(!t.exists(&root.join(native("dst/c.txt"))));
     assert!(t.files().contains_key(uri(&b)));
 
-    let out = t.try_run(&["--force"], DOTS, Data::new(None, [])).unwrap();
+    let out = t.try_run(&["--force"], DOTS, Data::new([])).unwrap();
     assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
     assert!(!t.exists(&b));
     assert!(!t.exists(&root.join(native("dst/sub"))));
@@ -168,7 +168,7 @@ fn directory_with_other_files_is_kept() {
             .all(|u| u.change.as_ref().is_none_or(|c| c.path != sub))
     );
 
-    t.run(DOTS, Data::new(None, []));
+    t.run(DOTS, Data::new([]));
     assert!(!t.exists(&b));
     assert_eq!(t.read(sub.join("mine.txt")), "mine\n");
 
@@ -189,7 +189,7 @@ fn removed_links() {
 
     let link = "[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"dots/a\"\n";
     let l = root.join(native("home/l"));
-    t.run(link, Data::new(None, []));
+    t.run(link, Data::new([]));
     assert!(t.is_symlink(&l));
 
     let p = t.plan_with(&["--plan"], "systems = []\n");
@@ -199,7 +199,7 @@ fn removed_links() {
         "{text}"
     );
 
-    t.run("systems = []\n", Data::new(None, []));
+    t.run("systems = []\n", Data::new([]));
     assert!(!t.is_symlink(&l));
     assert!(t.is_file(&root.join(native("dots/a"))));
     assert!(t.files().is_empty());
@@ -216,7 +216,7 @@ fn moved_directory() {
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://config/app\"\n";
 
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
     let old = root.join(native("home/.config/app/a.txt"));
     assert_eq!(t.files()["qc://config/app/a.txt"].path, uri(&old));
 
@@ -230,7 +230,7 @@ fn moved_directory() {
     t.write(&old, "mine\n");
 
     let error = t
-        .try_run_in(&moved, &[], systems, Data::new(None, []))
+        .try_run_in(&moved, &[], systems, Data::new([]))
         .unwrap_err();
     assert!(
         error.contains(&format!("! modified    {}", old.display())),
@@ -238,7 +238,7 @@ fn moved_directory() {
     );
     assert!(!t.exists(&new));
 
-    t.try_run_in(&moved, &["--force"], systems, Data::new(None, []))
+    t.try_run_in(&moved, &["--force"], systems, Data::new([]))
         .unwrap();
 
     assert_eq!(t.read(&new), "a\n");

@@ -19,7 +19,7 @@ url = "https://example.com/program"
 /// Plan and run, returning the ids which have run once, or what failed.
 fn run(t: &Fixture, systems: &str) -> Result<Vec<String>, String> {
     let config = empty_config();
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
     let recorder = Recorder::new();

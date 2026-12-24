@@ -72,8 +72,8 @@ parsed, `qc` reports the error and asks whether to remove it
   `qc` sets the destination's modification time to match the source so it is
   skipped on future runs until either file changes. Contents aren't read to
   make this decision, which keeps runs cheap. Only a destination modified after
-  its row was last updated is read, to correct a checksum which is out of date. If only permissions differ, only
-  permissions are updated.
+  its row was last updated is read, to correct a checksum which is out of date.
+  If only permissions differ, only permissions are updated.
 * **[Templates](templating.md)**: rendered on every run and written when the
   output differs from the destination file's contents; otherwise only
   permissions are synced. Modification times are not used.
@@ -105,7 +105,8 @@ moves it into place once it is complete. If the disk is full or `qc` is killed,
 what was there stays as it was; a temporary file left behind is replaced the
 next time the same file is written. Until it is complete, only you can read a
 file whose permissions are copied from its source. A symlink is replaced in the
-same way.
+same way, except on Windows, where the old one is removed just before the new
+one is moved into place.
 
 Since the result is a new file:
 

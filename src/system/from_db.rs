@@ -99,7 +99,7 @@ mod tests {
     use fanfare::testing::Recorder;
 
     fn data(toml: &str) -> Data {
-        Data::new(None, vec![toml::from_str(toml).unwrap()])
+        Data::new(vec![toml::from_str(toml).unwrap()])
     }
 
     fn from_db() -> FromDb {

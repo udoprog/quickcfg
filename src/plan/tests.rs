@@ -138,7 +138,7 @@ impl Fixture {
     }
 
     fn plan(&self, args: &[&str], systems: &str) -> Planned {
-        self.try_plan(args, systems, Data::new(None, [])).unwrap()
+        self.try_plan(args, systems, Data::new([])).unwrap()
     }
 
     /// Plan without any recorded state, returning the first system error.
@@ -158,7 +158,7 @@ impl Fixture {
             .load()
             .unwrap()
             .into_state(&config, Timestamp::now());
-        let data = Data::new(None, []);
+        let data = Data::new([]);
         let plan = self.build(args, systems, &data, &state).unwrap();
         let report = plan.report(&self.fs(), &state).unwrap();
         Planned { plan, report }
@@ -340,7 +340,7 @@ fn sha256(content: &str) -> Option<String> {
 }
 
 fn hierarchy(toml: &str) -> Data {
-    Data::new(None, [toml::from_str(toml).unwrap()])
+    Data::new([toml::from_str(toml).unwrap()])
 }
 
 impl Planned {
@@ -508,7 +508,7 @@ fn templates_checked_when_fresh() {
     let systems =
         "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\ntemplates = true\n";
     let error = t
-        .try_plan(&["--plan"], systems, Data::new(None, []))
+        .try_plan(&["--plan"], systems, Data::new([]))
         .err()
         .unwrap();
     assert!(error.contains("t.txt"), "{error}");
@@ -519,7 +519,7 @@ fn templates_checked_when_fresh() {
         &root.join(native("dst/t.txt")),
     );
     let error = t
-        .try_plan(&["--plan"], systems, Data::new(None, []))
+        .try_plan(&["--plan"], systems, Data::new([]))
         .err()
         .unwrap();
     assert!(error.contains("missing key `name`"), "{error}");
@@ -743,7 +743,7 @@ fn records_copy_dir() {
 
     let systems =
         "[[systems]]\ntype = \"copy-dir\"\nid = \"dots\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
 
     let files = t.files();
     let uris = files.keys().map(String::as_str).collect::<Vec<_>>();
@@ -782,7 +782,7 @@ fn records_rewrites() {
     t.write(root.join(native("src/b.txt")), "b\n");
 
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"dst\"\n";
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
 
     let before = t.files();
     let a = root.join(native("dst/a.txt"));
@@ -790,12 +790,12 @@ fn records_rewrites() {
     assert_eq!(before[uri].checksum, sha256("one\n"));
 
     // Nothing is written, so nothing is recorded.
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
     assert_eq!(t.files(), before);
 
     t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
 
     let after = t.files();
     assert_eq!(after.len(), before.len());
@@ -925,7 +925,7 @@ type = "copy-dir"
 from = "copied"
 to = "qc://home/copied"
 "#;
-    t.run(systems, Data::new(None, []));
+    t.run(systems, Data::new([]));
     let files = t.files();
 
     let a = &files["qc://home/a"];
@@ -957,13 +957,13 @@ fn check_recorded_and_unmodified() {
     let root = t.root();
 
     t.write(root.join(native("src/a.txt")), "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
 
-    assert_eq!(t.try_run(&[], COPY, Data::new(None, [])), Ok(String::new()));
+    assert_eq!(t.try_run(&[], COPY, Data::new([])), Ok(String::new()));
     assert_eq!(t.read(&a), "two\n");
 }
 
@@ -973,7 +973,7 @@ fn check_modified() {
     let root = t.root();
 
     t.write(root.join(native("src/a.txt")), "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
@@ -981,7 +981,7 @@ fn check_modified() {
     t.write(root.join(native("src/b.txt")), "b\n");
     t.age(&a);
 
-    let error = t.try_run(&[], COPY, Data::new(None, [])).unwrap_err();
+    let error = t.try_run(&[], COPY, Data::new([])).unwrap_err();
     assert!(error.starts_with("1 path(s) were changed"), "{error}");
     assert!(error.contains("--force"), "{error}");
     assert!(
@@ -996,7 +996,7 @@ fn check_modified() {
 
     // Taking the change into the source settles it.
     t.write(root.join(native("src/a.txt")), "mine\n");
-    assert!(t.try_run(&[], COPY, Data::new(None, [])).is_ok());
+    assert!(t.try_run(&[], COPY, Data::new([])).is_ok());
     assert!(t.exists(&root.join(native("dst/b.txt"))));
 }
 
@@ -1006,14 +1006,14 @@ fn check_force() {
     let root = t.root();
 
     t.write(root.join(native("src/a.txt")), "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
     t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
 
-    let out = t.try_run(&["--force"], COPY, Data::new(None, [])).unwrap();
+    let out = t.try_run(&["--force"], COPY, Data::new([])).unwrap();
     assert!(out.contains("-mine\n+two\n"), "{out}");
     assert!(out.contains("overwriting 1 path(s) (--force)"), "{out}");
     assert_eq!(t.read(&a), "two\n");
@@ -1034,7 +1034,7 @@ fn check_untracked() {
     t.write(root.join(native("dst/other.txt")), "mine\n");
     t.age(&root.join(native("dst/other.txt")));
 
-    let error = t.try_run(&[], COPY, Data::new(None, [])).unwrap_err();
+    let error = t.try_run(&[], COPY, Data::new([])).unwrap_err();
     let other = root.join(native("dst/other.txt"));
     assert!(
         error.contains(&format!("! untracked   {}", other.display())),
@@ -1045,7 +1045,7 @@ fn check_untracked() {
 
     // Identical files are adopted.
     t.remove_file(&root.join(native("src/other.txt")));
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let same = root.join(native("dst/same.txt"));
     let files = t.files();
@@ -1059,13 +1059,13 @@ fn check_missing() {
     let root = t.root();
 
     t.write(root.join(native("src/a.txt")), "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.remove_file(&a);
     t.write(root.join(native("src/a.txt")), "two\n");
 
-    assert!(t.try_run(&[], COPY, Data::new(None, [])).is_ok());
+    assert!(t.try_run(&[], COPY, Data::new([])).is_ok());
     assert_eq!(t.read(&a), "two\n");
 }
 
@@ -1082,7 +1082,7 @@ fn check_adopts_unchanged() {
     let p = t.plan_with(&["--plan"], COPY);
     assert_eq!(p.report.systems[0].unchanged, std::slice::from_ref(&a));
 
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
     let recorded = &t.files()[a.to_str().unwrap()];
     assert_eq!(recorded.checksum, sha256("one\n"));
     assert_eq!(recorded.source.as_deref(), Some("src/a.txt"));
@@ -1090,7 +1090,7 @@ fn check_adopts_unchanged() {
     // Once recorded, a later change to the source goes ahead.
     t.write(root.join(native("src/a.txt")), "two\n");
     t.age(&a);
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
     assert_eq!(t.read(&a), "two\n");
 }
 
@@ -1109,7 +1109,7 @@ fn records_follow_renumbered_systems() {
 
     let one = copy_into_dst("one");
     let two = copy_into_dst("two");
-    t.run(&format!("{one}{two}"), Data::new(None, []));
+    t.run(&format!("{one}{two}"), Data::new([]));
 
     let a = root.join(native("dst/sub/a.txt"));
     let sub = root.join(native("dst/sub"));
@@ -1125,10 +1125,7 @@ fn records_follow_renumbered_systems() {
     );
     assert!(p.report.conflicts.is_empty());
 
-    assert_eq!(
-        t.try_run(&[], &reordered, Data::new(None, [])),
-        Ok(String::new())
-    );
+    assert_eq!(t.try_run(&[], &reordered, Data::new([])), Ok(String::new()));
 
     let after = t.files();
 
@@ -1170,7 +1167,7 @@ fn parent_directories_follow_renumbered_systems() {
 
     let one = copy_into_dst("one").replace("\"dst\"", "\"dst/deep\"");
     let two = copy_into_dst("two").replace("\"dst\"", "\"other\"");
-    t.run(&format!("{one}{two}"), Data::new(None, []));
+    t.run(&format!("{one}{two}"), Data::new([]));
 
     // Created for the copy, which never lists it.
     let dst = root.join("dst");
@@ -1179,7 +1176,7 @@ fn parent_directories_follow_renumbered_systems() {
     assert_eq!(before.system_index, 0);
 
     let reordered = format!("{two}{one}");
-    t.run(&reordered, Data::new(None, []));
+    t.run(&reordered, Data::new([]));
 
     let files = t.files();
     let expected = FileRecord {
@@ -1206,7 +1203,7 @@ fn parent_directories_follow_renumbered_systems() {
         ))
     );
 
-    t.run(&reordered, Data::new(None, []));
+    t.run(&reordered, Data::new([]));
     assert_eq!(t.files(), files);
 }
 
@@ -1224,22 +1221,22 @@ fn shared_parent_directory_stays_with_its_system() {
     };
     let (one, two) = (copy("one"), copy("two"));
     let both = format!("{one}{two}");
-    t.run(&two, Data::new(None, []));
+    t.run(&two, Data::new([]));
 
     let dst = root.join("dst");
     let uri = dst.to_str().unwrap();
 
     // A system inserted elsewhere renumbers its owner.
     let elsewhere = copy("one").replace("dst/one", "other");
-    t.run(&format!("{elsewhere}{two}"), Data::new(None, []));
+    t.run(&format!("{elsewhere}{two}"), Data::new([]));
     assert_eq!(t.files()[uri].system_index, 1);
 
     // One which also writes inside of it does not take it over.
-    t.run(&both, Data::new(None, []));
+    t.run(&both, Data::new([]));
     let files = t.files();
     assert_eq!(files[uri].system_index, 1);
 
-    t.run(&both, Data::new(None, []));
+    t.run(&both, Data::new([]));
     assert_eq!(t.files(), files);
 }
 
@@ -1256,7 +1253,7 @@ fn parent_directories_follow_systems_rewriting_inside() {
     let path =
         |paths: &str| format!("[[systems]]\ntype = \"path\"\nid = \"p\"\npaths = [{paths}]\n");
     let two = copy_into_dst("two");
-    t.run(&format!("{}{two}", path("\"a\"")), Data::new(None, []));
+    t.run(&format!("{}{two}", path("\"a\"")), Data::new([]));
 
     let parent = t.dirs().config.join("environment.d");
     let uri = t.dirs().uri(&parent).unwrap();
@@ -1264,7 +1261,7 @@ fn parent_directories_follow_systems_rewriting_inside() {
 
     // Its only file is written, not listed, on the run which reorders.
     let changed = format!("{two}{}", path("\"a\", \"b\""));
-    t.run(&changed, Data::new(None, []));
+    t.run(&changed, Data::new([]));
     assert_eq!(t.files()[&uri].system_index, 1);
 }
 
@@ -1274,12 +1271,12 @@ fn records_follow_moved_sources() {
     let root = t.root();
 
     t.write(root.join(native("one/a.txt")), "a\n");
-    t.run(COPY.replace("src", "one").as_str(), Data::new(None, []));
+    t.run(COPY.replace("src", "one").as_str(), Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.write(root.join(native("two/a.txt")), "a\n");
     t.sync_mtime(&a, &root.join(native("two/a.txt")));
-    t.run(COPY.replace("src", "two").as_str(), Data::new(None, []));
+    t.run(COPY.replace("src", "two").as_str(), Data::new([]));
 
     let files = t.files();
     assert_eq!(
@@ -1298,19 +1295,19 @@ fn shared_directory_stays_with_its_system() {
 
     let one = copy_into_dst("one");
     let two = copy_into_dst("two");
-    t.run(&two, Data::new(None, []));
+    t.run(&two, Data::new([]));
     // The root of a copy is recorded with a trailing separator.
     let dst = root.join("dst").join("");
     let uri = dst.to_str().unwrap();
 
     // Inserting a system which shares the directory renumbers its owner.
     let both = format!("{one}{two}");
-    t.run(&both, Data::new(None, []));
+    t.run(&both, Data::new([]));
     let files = t.files();
     assert_eq!(files[uri].system_index, 1);
     assert_eq!(files[uri].system_id.as_deref(), Some("two"));
 
-    t.run(&both, Data::new(None, []));
+    t.run(&both, Data::new([]));
     assert_eq!(t.files(), files);
 }
 
@@ -1322,8 +1319,8 @@ fn existing_directory_is_not_recorded() {
     t.write(root.join(native("src/a.txt")), "a\n");
     t.mkdir(&root.join("dst"));
 
-    t.run(COPY, Data::new(None, []));
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     assert_eq!(
@@ -1342,7 +1339,7 @@ fn changed_path_keeps_its_record() {
 
     let one = copy_into_dst("one");
     let two = copy_into_dst("two");
-    t.run(&format!("{one}{two}"), Data::new(None, []));
+    t.run(&format!("{one}{two}"), Data::new([]));
 
     // Edited, but still taken as up to date by its modification time.
     let a = root.join(native("dst/a.txt"));
@@ -1351,7 +1348,7 @@ fn changed_path_keeps_its_record() {
 
     let uri = a.to_str().unwrap();
     let before = t.files()[uri].clone();
-    t.run(&format!("{two}{one}"), Data::new(None, []));
+    t.run(&format!("{two}{one}"), Data::new([]));
     assert_eq!(t.files()[uri], before);
 }
 
@@ -1361,7 +1358,7 @@ fn check_plan_report() {
     let root = t.root();
 
     t.write(root.join(native("src/a.txt")), "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
 
     let a = root.join(native("dst/a.txt"));
     t.write(&a, "mine\n");
@@ -1416,13 +1413,11 @@ fn check_links() {
         |to: &str| format!("[[systems]]\ntype = \"link\"\npath = \"home/l\"\nlink = \"{to}\"\n");
     let l = root.join(native("home/l"));
 
-    t.run(&link("dots/a"), Data::new(None, []));
+    t.run(&link("dots/a"), Data::new([]));
     assert_eq!(t.read_link(&l), Path::new("../dots/a"));
 
     // Pointed elsewhere by the configuration: relinked without --force.
-    let out = t
-        .try_run(&[], &link("dots/b"), Data::new(None, []))
-        .unwrap();
+    let out = t.try_run(&[], &link("dots/b"), Data::new([])).unwrap();
     assert_eq!(out, "");
     assert_eq!(t.read_link(&l), Path::new("../dots/b"));
 
@@ -1430,9 +1425,7 @@ fn check_links() {
     t.remove_file(&l);
     t.symlink("elsewhere", &l);
 
-    let error = t
-        .try_run(&[], &link("dots/a"), Data::new(None, []))
-        .unwrap_err();
+    let error = t.try_run(&[], &link("dots/a"), Data::new([])).unwrap_err();
     assert!(
         error.contains(&format!(
             "! modified    {} (elsewhere -> ../dots/a)",
@@ -1442,7 +1435,7 @@ fn check_links() {
     );
     assert_eq!(t.read_link(&l), Path::new("elsewhere"));
 
-    t.try_run(&["--force"], &link("dots/a"), Data::new(None, []))
+    t.try_run(&["--force"], &link("dots/a"), Data::new([]))
         .unwrap();
     assert_eq!(t.read_link(&l), Path::new("../dots/a"));
 
@@ -1450,7 +1443,7 @@ fn check_links() {
     let m = root.join(native("home/m"));
     t.symlink("elsewhere", &m);
     let systems = "[[systems]]\ntype = \"link\"\npath = \"home/m\"\nlink = \"dots/a\"\n";
-    let error = t.try_run(&[], systems, Data::new(None, [])).unwrap_err();
+    let error = t.try_run(&[], systems, Data::new([])).unwrap_err();
     assert!(
         error.contains(&format!("! untracked   {}", m.display())),
         "{error}"
@@ -1584,7 +1577,7 @@ paths = [
         let root = t.root();
 
         t.mkdir(&root.join(native("home/.local/bin")));
-        t.run(&systems(root), Data::new(None, []));
+        t.run(&systems(root), Data::new([]));
 
         let recorded = t.files();
         let conf = &recorded["qc://config/environment.d/00-paths.conf"];
@@ -1608,7 +1601,7 @@ paths = [
         t.mkdir(&root.join("a:b"));
         let systems = "[[systems]]\ntype = \"path\"\npaths = ['a:b']\n";
         let error = t
-            .try_plan(&["--plan"], systems, Data::new(None, []))
+            .try_plan(&["--plan"], systems, Data::new([]))
             .err()
             .unwrap();
         assert!(error.contains("unsupported character ':'"), "{error}");
@@ -1638,7 +1631,7 @@ fn units_are_tasks() {
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
     let config = empty_config();
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
 
@@ -1693,7 +1686,7 @@ fn failed_write_is_reported_and_keeps_the_source() {
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
     let config = empty_config();
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
 
@@ -1744,7 +1737,7 @@ fn unreadable_source_is_reported_and_not_copied() {
     let systems = "[[systems]]\ntype = \"copy-dir\"\nfrom = \"src\"\nto = \"qc://home/dst\"\n";
 
     let config = empty_config();
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let mut state = State::new(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
 
@@ -1801,7 +1794,7 @@ to = "home"
     }
 
     fn try_plan(t: &Fixture, systems: &str) -> Result<Planned, String> {
-        t.try_plan(&["--plan"], systems, Data::new(None, []))
+        t.try_plan(&["--plan"], systems, Data::new([]))
     }
 
     /// The error for the path system and the copy sharing the file.
@@ -1826,7 +1819,7 @@ to = "home"
         assert_eq!(try_plan(&t, SYSTEMS).err().unwrap(), shared(root));
 
         // Forcing it changes nothing.
-        let error = t.try_run(&["--force"], SYSTEMS, Data::new(None, []));
+        let error = t.try_run(&["--force"], SYSTEMS, Data::new([]));
         assert_eq!(error.unwrap_err(), shared(root));
         assert!(!t.exists(&root.join(native(CONF))));
     }

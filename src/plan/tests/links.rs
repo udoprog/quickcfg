@@ -4,7 +4,7 @@
 use super::*;
 
 fn data() -> Data {
-    Data::new(None, [])
+    Data::new([])
 }
 
 fn link(path: &str, link: &str) -> String {

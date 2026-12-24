@@ -5,9 +5,8 @@ use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use crate::error::{Message, Result};
 use crate::{Template, environment as e, facts::Facts};
@@ -24,17 +23,14 @@ const COMMENT_ENDS: [&str; 5] = ["*/", "--}}", "-->", "#}", "%>"];
 
 /// Wrapper for hierarchy data.
 pub struct Data {
-    /// The last modification timestamp for a file in the hierarchy.
-    pub last_modified: Option<SystemTime>,
     /// The hierarchy with data.
     hierarchy: Arc<[Table]>,
 }
 
 impl Data {
     /// Construct a new set of hierarchical data.
-    pub fn new(last_modified: Option<SystemTime>, data: impl IntoIterator<Item = Table>) -> Self {
+    pub fn new(data: impl IntoIterator<Item = Table>) -> Self {
         Data {
-            last_modified,
             hierarchy: data.into_iter().collect(),
         }
     }
@@ -228,7 +224,6 @@ pub fn load<'a>(
     environment: impl e::Environment,
 ) -> Result<Data> {
     let mut stages = Vec::new();
-    let mut last_modified = None;
 
     for h in it {
         let relative = h
@@ -242,37 +237,19 @@ pub fn load<'a>(
 
         let path = path.to_path(root);
 
-        let reading = || Message::ReadingMetadata(path.clone());
-
-        let m = match path.metadata() {
-            Ok(m) => m,
-            Err(e) => match e.kind() {
-                io::ErrorKind::NotFound => {
-                    log::trace!("skipping missing file: {}", path.display());
-                    continue;
-                }
-                _ => return Err(e).with_context(reading),
-            },
+        let source = match fs::read_to_string(&path) {
+            Ok(source) => source,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                log::trace!("skipping missing file: {}", path.display());
+                continue;
+            }
+            Err(e) => return Err(e).with_context(|| Message::Reading(path)),
         };
 
-        let modified = m.modified().with_context(reading)?;
-
-        last_modified = Some(match last_modified {
-            Some(previous) if previous > modified => previous,
-            _ => modified,
-        });
-
-        stages.push(load_mapping(&path)?);
+        stages.push(toml::from_str(&source).with_context(|| Message::ParsingToml(path))?);
     }
 
-    return Ok(Data::new(last_modified, stages));
-
-    fn load_mapping(path: &Path) -> Result<Table> {
-        let source =
-            fs::read_to_string(path).with_context(|| Message::Reading(PathBuf::from(path)))?;
-
-        toml::from_str(&source).with_context(|| Message::ParsingToml(PathBuf::from(path)))
-    }
+    Ok(Data::new(stages))
 }
 
 #[cfg(test)]
@@ -281,17 +258,14 @@ mod tests {
 
     #[test]
     fn invalid_values_name_the_key() {
-        let data = Data::new(None, [toml::from_str::<Table>("seq = [1]").unwrap()]);
+        let data = Data::new([toml::from_str::<Table>("seq = [1]").unwrap()]);
         let error = data.load_array::<String>("seq").unwrap_err();
         assert_eq!(error.to_string(), "loading hierarchy key `seq`");
     }
 
     #[test]
     fn header_in_a_block_comment() {
-        let data = Data::new(
-            None,
-            [toml::from_str::<Table>("name = \"Me\"\nseq = [1]").unwrap()],
-        );
+        let data = Data::new([toml::from_str::<Table>("name = \"Me\"\nseq = [1]").unwrap()]);
 
         let expected = toml::from_str::<Table>("name = \"Me\"\nseq = [1]").unwrap();
 
@@ -326,7 +300,7 @@ mod tests {
         layer2.insert("bar".into(), "bar value".into());
         layer2.insert("seq".into(), vec![Value::from("item2")].into());
 
-        let data = Data::new(None, vec![layer1, layer2]);
+        let data = Data::new(vec![layer1, layer2]);
 
         assert_eq!(
             data.load_first::<String>("foo")

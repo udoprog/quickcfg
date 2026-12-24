@@ -235,10 +235,7 @@ mod tests {
     use std::sync::Arc;
 
     fn data(layers: &[&str]) -> Data {
-        Data::new(
-            None,
-            layers.iter().map(|l| toml::from_str::<Table>(l).unwrap()),
-        )
+        Data::new(layers.iter().map(|l| toml::from_str::<Table>(l).unwrap()))
     }
 
     fn env() -> HashMap<String, String> {

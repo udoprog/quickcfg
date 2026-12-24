@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// fails, like `qc` does.
 fn apply(t: &Fixture, systems: &str) -> Result<(), String> {
     let config = empty_config();
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let mut state = t.db.load().unwrap().into_state(&config, Timestamp::now());
     let plan = t.build(&[], systems, &data, &state).unwrap();
 
@@ -38,7 +38,7 @@ fn changed() -> (Fixture, PathBuf) {
     let dst = t.root().join(native("dst/a"));
 
     t.write(&src, "one\n");
-    t.run(COPY, Data::new(None, []));
+    t.run(COPY, Data::new([]));
     t.write(&src, "two\n");
     t.age(&dst);
     (t, dst)
@@ -85,7 +85,7 @@ fn failed_relink_keeps_the_symlink() {
     loop {
         let t = Fixture::new();
         let l = t.root().join("l");
-        t.run(&link("a"), Data::new(None, []));
+        t.run(&link("a"), Data::new([]));
 
         let _ = t.fs.fail(failures, 1);
         let result = apply(&t, &link("b"));

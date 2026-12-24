@@ -17,7 +17,7 @@ fn setup() -> Fixture {
 }
 
 fn error(t: &Fixture, systems: &str) -> String {
-    let planned = t.try_plan(&["--plan"], systems, Data::new(None, []));
+    let planned = t.try_plan(&["--plan"], systems, Data::new([]));
     planned.err().unwrap()
 }
 
@@ -35,7 +35,7 @@ fn circles_are_errors() {
 
     // Systems which are up to date have no units, so what requires them waits
     // for what they require instead.
-    t.run(&copies("id = \"a\"", "id = \"b\""), Data::new(None, []));
+    t.run(&copies("id = \"a\"", "id = \"b\""), Data::new([]));
     assert_eq!(error(&t, &circle), changed);
 }
 

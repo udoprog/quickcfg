@@ -194,7 +194,7 @@ fn plan_and_apply_after<'a>(
 
     let opts = Opts::try_parse_from(["qc"]).unwrap();
     let facts = Facts::new([]);
-    let data = Data::new(None, []);
+    let data = Data::new([]);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
     let fs = Real.into();

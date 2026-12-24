@@ -441,7 +441,7 @@ mod tests {
 
     fn translated(systems: &str, data: &str) -> Systems {
         let config = toml::from_str::<Config>(systems).unwrap();
-        let data = Data::new(None, [toml::from_str(data).unwrap()]);
+        let data = Data::new([toml::from_str(data).unwrap()]);
         translate(&config.systems, &data, &Recorder::new())
     }
 
