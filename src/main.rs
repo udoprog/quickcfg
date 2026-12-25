@@ -32,7 +32,8 @@ fn main() -> ExitCode {
 
 fn try_main(scope: &Scope, mut opts: Opts) -> Result<ExitCode, Error> {
     // The only one of the program, which everything else is given.
-    let fs = &Filesystem::from(Real);
+    #[allow(clippy::disallowed_types, reason = "this is where it is made")]
+    let fs = &Filesystem::from(Real::new());
     let base_dirs = BaseDirs::new();
 
     if let Some(Action::Edit { path }) = &opts.action {

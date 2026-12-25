@@ -507,7 +507,7 @@ fn permissions_are_kept() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let dir = tempfile::tempdir().unwrap();
-    let real = Real.into();
+    let real = Real::new().into();
     let mut disk = Disk::new(&real, dir.path());
 
     for mode in [0o600, 0o400, 0o644, 0o664] {
@@ -546,7 +546,7 @@ fn created_without_more_permissions() {
     fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
 
     let (file, permissions) =
-        open_like(&Real.into(), &dir.path().join("secrets.toml"), &from).unwrap();
+        open_like(&Real::new().into(), &dir.path().join("secrets.toml"), &from).unwrap();
     assert_eq!(permissions.mode(), 0o600);
 
     let created = file.metadata().unwrap().permissions().mode() & 0o777;
@@ -589,7 +589,7 @@ fn files_which_are_no_longer_ignored_are_warned_about() {
 
     for dry_run in [true, false] {
         let recorder = Recorder::new();
-        run(&recorder, &Real.into(), root, dry_run).unwrap();
+        run(&recorder, &Real::new().into(), root, dry_run).unwrap();
         let described = recorder.end();
 
         let [warning] = &described.warnings()[..] else {

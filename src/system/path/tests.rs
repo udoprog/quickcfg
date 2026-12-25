@@ -197,7 +197,7 @@ fn plan_and_apply_after<'a>(
     let data = Data::new([]);
     let packages = <packages::Provider as Default>::default();
     let allocator = UnitAllocator::default();
-    let fs = Real.into();
+    let fs = Real::new().into();
     let file_system = FileSystem::new(&fs, &root.join(".state"), &allocator);
     let git_system = git::setup().unwrap();
     let environment = HashMap::from([("HOME".to_string(), "/home/me".to_string())]);
@@ -239,7 +239,7 @@ fn plan_and_apply_after<'a>(
         let mut local = State::new(config, now);
 
         unit.apply(UnitInput {
-            fs: &Real.into(),
+            fs: &Real::new().into(),
             packages: &packages,
             state: &mut local,
             now,
